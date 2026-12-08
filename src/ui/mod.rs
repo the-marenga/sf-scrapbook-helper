@@ -650,6 +650,8 @@ pub fn view_crawling<'a>(
 
             if config.show_crawling_restrict
                 || !lock.lvl_skipped_accounts.is_empty()
+                || lock.only_in_guild
+                || !lock.guild_skipped_accounts.is_empty()
             {
                 let old_max = lock.max_level;
                 let old_min = lock.min_level;
@@ -679,6 +681,15 @@ pub fn view_crawling<'a>(
                     row!(text("Max Lvl: "), horizontal_space(), set_min_lvl)
                         .align_items(Alignment::Center);
                 left_col = left_col.push(thread_num);
+
+                let only_in_guild =
+                    checkbox("Only in Guild", lock.only_in_guild).on_toggle(
+                        move |nv| Message::CrawlerSetOnlyInGuild {
+                            server: sid,
+                            only_in_guild: nv,
+                        },
+                    );
+                left_col = left_col.push(only_in_guild);
             }
 
             let clear = button("Clear HoF").on_press(Message::ClearHof(sid));

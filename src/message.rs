@@ -42,6 +42,10 @@ pub enum Message {
         min: u32,
         max: u32,
     },
+    CrawlerSetOnlyInGuild {
+        server: ServerID,
+        only_in_guild: bool,
+    },
     UpdateResult(bool),
     PlayerSetMaxUndergroundLvl {
         ident: AccountIdent,
@@ -656,6 +660,7 @@ impl Helper {
                         que.invalid_accounts = status.invalid_accounts;
                         que.invalid_pages = status.invalid_pages;
                         que.order = status.order;
+                        que.guild_skipped_accounts.clear();
                         que.in_flight_pages = vec![];
                         que.in_flight_accounts = Default::default();
                         *que_id = status.que_id;
@@ -1661,6 +1666,21 @@ impl Helper {
                             continue;
                         };
                         que.todo_accounts.append(&mut todo);
+                    }
+                }
+            }
+            Message::CrawlerSetOnlyInGuild {
+                server,
+                only_in_guild,
+            } => {
+                let Some(server) = self.servers.get_mut(&server) else {
+                    return Command::none();
+                };
+                if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
+                    let mut que = que.lock().unwrap();
+                    que.only_in_guild = only_in_guild;
+                    if !only_in_guild {
+                        que.drain_guild_skipped();
                     }
                 }
             }
