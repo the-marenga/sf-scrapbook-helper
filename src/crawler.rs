@@ -94,16 +94,18 @@ impl Crawler {
 
                 let mut lock = self.que.lock().unwrap();
                 for acc in gs.hall_of_fames.players.drain(..) {
-                    if acc.level > lock.max_level || acc.level < lock.min_level
+                    if lock.only_in_guild && acc.guild.is_none() {
+                        lock.guild_skipped_accounts
+                            .entry(acc.level)
+                            .or_default()
+                            .push(acc.name);
+                    } else if acc.level > lock.max_level
+                        || acc.level < lock.min_level
                     {
-                        match lock.lvl_skipped_accounts.entry(acc.level) {
-                            std::collections::btree_map::Entry::Vacant(vac) => {
-                                vac.insert(vec![acc.name]);
-                            }
-                            std::collections::btree_map::Entry::Occupied(
-                                mut occ,
-                            ) => occ.get_mut().push(acc.name),
-                        }
+                        lock.lvl_skipped_accounts
+                            .entry(acc.level)
+                            .or_default()
+                            .push(acc.name);
                     } else {
                         lock.todo_accounts.push(acc.name);
                     }
@@ -351,12 +353,30 @@ pub struct WorkerQue {
     pub in_flight_accounts: HashSet<String>,
     pub order: CrawlingOrder,
     pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    pub only_in_guild: bool,
     pub min_level: u32,
     pub max_level: u32,
     pub self_init: bool,
 }
 
 impl WorkerQue {
+    /// Re-queues accounts previously skipped for lacking a guild into either
+    /// `todo_accounts` or `lvl_skipped_accounts` based on `min_level..=max_level`.
+    pub fn drain_guild_skipped(&mut self) {
+        for (lvl, mut names) in std::mem::take(&mut self.guild_skipped_accounts)
+        {
+            if (self.min_level..=self.max_level).contains(&lvl) {
+                self.todo_accounts.append(&mut names);
+            } else {
+                self.lvl_skipped_accounts
+                    .entry(lvl)
+                    .or_default()
+                    .append(&mut names);
+            }
+        }
+    }
+
     pub fn create_backup(
         &self,
         player_info: &IntMap<u32, CharacterInfo>,
@@ -370,6 +390,8 @@ impl WorkerQue {
             export_time: Some(Utc::now()),
             characters: player_info.values().cloned().collect(),
             lvl_skipped_accounts: self.lvl_skipped_accounts.clone(),
+            guild_skipped_accounts: self.guild_skipped_accounts.clone(),
+            only_in_guild: self.only_in_guild,
             min_level: self.min_level,
             max_level: self.max_level,
         };
