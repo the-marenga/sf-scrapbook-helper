@@ -275,7 +275,7 @@ pub fn toolbar_active_button_style(
     let palette = theme.extended_palette();
     button::Style {
         background: Some(Background::Color(palette.primary.weak.color)),
-        text_color: palette.primary.base.color,
+        text_color: palette.primary.weak.text,
         border: Border {
             color: palette.primary.base.color.scale_alpha(0.3),
             width: 1.0,

@@ -1,31 +1,70 @@
-use iced::{
-    Alignment, Element, Length, Renderer, Theme,
-    widget::{
-        self, button, checkbox, column, container, row, text, text_input,
-    },
-};
-use sf_api::session::ServerConnection;
+use std::collections::{HashMap, HashSet};
+
+use iced::widget::combo_box;
+use sf_api::session::{PWHash, ServerConnection};
 
 use crate::{
-    AccountID, AccountIdent, AccountInfo, View,
+    AccountID, AccountIdent, AccountInfo, AttemptID, View,
     backend::{ImportEntry, ImportID},
     config::SFCharIdent,
-    message::{LoginMessage, Message, SystemMessage},
     server::{ServerIdent, Servers},
 };
+
+pub const ADD_ACCOUNT_USERNAME_ID: &str = "add-account-username";
 
 pub struct LoginState {
     pub login_typ: LoginType,
     pub name: String,
     pub password: String,
     pub server: String,
-    pub remember_me: bool,
     pub error: Option<String>,
     pub active_sso: Vec<SSOLogin>,
     pub import_que: Vec<ImportEntry>,
     pub pending_sf_import: Option<SFCharIdent>,
     pub google_sso: SSOStatus,
     pub steam_sso: SSOStatus,
+    pub add_account_open: bool,
+    pub selected_sf: Option<String>,
+    pub import_select: Option<ImportSelection>,
+    pub imported_entries: HashSet<ImportID>,
+    pub server_options: Vec<ServerOption>,
+    pub server_combo: combo_box::State<ServerOption>,
+    pub server_list_loading: bool,
+    pub server_list_error: Option<String>,
+    pub next_attempt: u64,
+    pub add_account_attempt: Option<ModalAttempt>,
+    pub import_attempts: Vec<ImportAttempt>,
+}
+
+#[derive(Debug)]
+pub enum ModalAttempt {
+    Regular { id: AttemptID, ident: AccountIdent },
+    Sf { id: AttemptID, name: String },
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ImportAttempt {
+    pub id: AttemptID,
+    pub import_id: ImportID,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerOption {
+    pub url: String,
+    pub label: String,
+}
+
+impl ServerOption {
+    pub fn new(url: String) -> Self {
+        let label = format!("{} · {url}", crate::get_server_code(&url));
+        Self { url, label }
+    }
+}
+
+impl std::fmt::Display for ServerOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +77,7 @@ pub enum SSOStatus {
 pub struct SSOLogin {
     pub ident: SSOIdent,
     pub status: SSOLoginStatus,
+    pub entries: Vec<ImportEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,10 +87,85 @@ pub enum SSOIdent {
     Steam(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SSOLoginStatus {
     Loading,
     Success,
+}
+
+/// The second step of the Add Account dialog: choose which of the freshly
+/// fetched SF account characters should be imported.
+#[derive(Debug)]
+pub struct ImportSelection {
+    pub sso_name: String,
+    pub password: Option<PWHash>,
+    pub remember: bool,
+    pub entries: Vec<ImportEntry>,
+    pub selected: HashSet<ImportID>,
+    pub pending: HashSet<ImportID>,
+    pub errors: HashMap<ImportID, String>,
+}
+
+impl ImportSelection {
+    pub fn new(
+        sso_name: String,
+        password: Option<PWHash>,
+        remember: bool,
+        entries: Vec<ImportEntry>,
+        imported: &HashSet<ImportID>,
+    ) -> Self {
+        let selected = entries
+            .iter()
+            .filter(|entry| !imported.contains(&entry.id))
+            .map(|entry| entry.id)
+            .collect();
+        Self {
+            sso_name,
+            password,
+            remember,
+            entries,
+            selected,
+            pending: HashSet::new(),
+            errors: HashMap::new(),
+        }
+    }
+
+    pub fn toggle(
+        &mut self,
+        id: ImportID,
+        selected: bool,
+        imported: &HashSet<ImportID>,
+    ) {
+        if imported.contains(&id) || self.pending.contains(&id) {
+            return;
+        }
+        self.errors.remove(&id);
+        if selected {
+            self.selected.insert(id);
+        } else {
+            self.selected.remove(&id);
+        }
+    }
+
+    pub fn selected_count(&self, imported: &HashSet<ImportID>) -> usize {
+        self.selected
+            .iter()
+            .filter(|id| {
+                !imported.contains(id) && !self.pending.contains(id)
+            })
+            .count()
+    }
+}
+
+impl LoginState {
+    pub fn next_attempt_id(&mut self) -> AttemptID {
+        self.next_attempt += 1;
+        AttemptID(self.next_attempt)
+    }
+
+    pub fn modal_login_pending(&self) -> bool {
+        self.add_account_attempt.is_some() || !self.import_attempts.is_empty()
+    }
 }
 
 impl LoginState {
@@ -73,165 +188,6 @@ impl LoginState {
     pub fn take_import_entry(&mut self, id: ImportID) -> Option<ImportEntry> {
         let pos = self.import_que.iter().position(|entry| entry.id == id)?;
         Some(self.import_que.remove(pos))
-    }
-
-    pub fn view(&self) -> Element<'_, Message> {
-        let login_type_button = |label, filter, current_filter| {
-            let label: widget::text::Text<'_, Theme, Renderer> = text(label);
-            let button = button(label).style(if filter == current_filter {
-                button::primary
-            } else {
-                button::secondary
-            });
-            button
-                .on_press(Message::Login(LoginMessage::LoginViewChanged(
-                    filter,
-                )))
-                .padding(4)
-        };
-
-        let login_selection = row![
-            login_type_button("Regular", LoginType::Regular, self.login_typ),
-            login_type_button(
-                "S&F Account",
-                LoginType::SFAccount,
-                self.login_typ
-            ),
-            login_type_button("Steam", LoginType::Steam, self.login_typ),
-            login_type_button("Google", LoginType::Google, self.login_typ),
-        ]
-        .align_y(Alignment::Center)
-        .spacing(10);
-
-        let current_login = match self.login_typ {
-            LoginType::SFAccount => {
-                let name_input =
-                    text_input("Username", &self.name).on_input(|v| {
-                        Message::Login(LoginMessage::LoginNameInputChange(v))
-                    });
-
-                let pw_input = text_input("Password", &self.password)
-                    .on_input(|v| {
-                        Message::Login(LoginMessage::LoginPWInputChange(v))
-                    })
-                    .on_submit(Message::Login(LoginMessage::LoginSFSubmit))
-                    .secure(true);
-
-                let sso_login_button = button("Login")
-                    .on_press(Message::Login(LoginMessage::LoginSFSubmit))
-                    .padding(4);
-
-                let remember_me = checkbox(self.remember_me)
-                    .label("Remember me")
-                    .on_toggle(|v| Message::Login(LoginMessage::RememberMe(v)));
-                let options_row = row!(remember_me)
-                    .width(Length::Fill)
-                    .align_y(Alignment::Start);
-
-                column![name_input, pw_input, options_row, sso_login_button]
-            }
-            LoginType::Regular => {
-                let name_input =
-                    text_input("Username", &self.name).on_input(|v| {
-                        Message::Login(LoginMessage::LoginNameInputChange(v))
-                    });
-                let pw_input = text_input("Password", &self.password)
-                    .on_input(|v| {
-                        Message::Login(LoginMessage::LoginPWInputChange(v))
-                    })
-                    .on_submit(Message::Login(LoginMessage::LoginRegularSubmit))
-                    .secure(true);
-                let server_input = text_input("f1.sfgame.net", &self.server)
-                    .on_input(|v| {
-                        Message::Login(LoginMessage::LoginServerChange(v))
-                    })
-                    .on_submit(Message::Login(
-                        LoginMessage::LoginRegularSubmit,
-                    ));
-                let regular_login_button = button("Login")
-                    .on_press(Message::Login(LoginMessage::LoginRegularSubmit))
-                    .padding(4);
-
-                let remember_me = checkbox(self.remember_me)
-                    .label("Remember me")
-                    .on_toggle(|v| Message::Login(LoginMessage::RememberMe(v)));
-                let options_row = row!(remember_me)
-                    .width(Length::Fill)
-                    .align_y(Alignment::Start);
-
-                column![
-                    name_input, pw_input, server_input, options_row,
-                    regular_login_button
-                ]
-            }
-            LoginType::Steam => {
-                let info: Element<Message> = match &self.steam_sso {
-                    SSOStatus::Waiting { url } => button(text("Login"))
-                        .on_press(Message::System(SystemMessage::OpenLink(
-                            url.to_string(),
-                        )))
-                        .into(),
-                    _ => text("Waiting...").into(),
-                };
-                let info = container(info).padding(20);
-                column!(info)
-            }
-            LoginType::Google => {
-                let info: Element<Message> = match &self.google_sso {
-                    SSOStatus::Waiting { url } => button(text("Login"))
-                        .on_press(Message::System(SystemMessage::OpenLink(
-                            url.to_string(),
-                        )))
-                        .into(),
-                    _ => text("Waiting...").into(),
-                };
-                let info = container(info).padding(20);
-                column!(info)
-            }
-        };
-
-        let error_msg = text(
-            self.error
-                .as_ref()
-                .map(|error| format!("Error: {error}"))
-                .unwrap_or_default(),
-        );
-
-        let mut body_column = column![current_login, error_msg]
-            .padding(20)
-            .spacing(10)
-            .width(Length::Fixed(400.0))
-            .align_x(Alignment::Center);
-        if !self.active_sso.is_empty() {
-            let mut sso_statuses = column!().spacing(4).align_x(Alignment::Center);
-            for active in &self.active_sso {
-                let name = match &active.ident {
-                    SSOIdent::SF(name)
-                    | SSOIdent::Google(name)
-                    | SSOIdent::Steam(name) => name,
-                };
-                let status = match active.status {
-                    SSOLoginStatus::Loading => "Loading...",
-                    SSOLoginStatus::Success => "Success",
-                };
-                sso_statuses = sso_statuses.push(text(format!(
-                    "{}: {status}",
-                    titlecase::titlecase(name)
-                )));
-            }
-            body_column = body_column.push(sso_statuses);
-        }
-
-        column![
-            container(login_selection)
-                .width(Length::Fill)
-                .align_x(Alignment::Center),
-            container(body_column).align_y(Alignment::Center)
-        ]
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .spacing(20)
-        .into()
     }
 }
 
@@ -284,9 +240,17 @@ pub fn prepare_login(
     if let Some(_existing) =
         server_entry.accounts.values().find(|a| a.name == name)
     {
+        login_state.add_account_open = false;
+        login_state.import_select = None;
+        login_state.selected_sf = None;
+        login_state.error = None;
         *view = View::Overview;
         return None;
     }
+    login_state.add_account_open = false;
+    login_state.import_select = None;
+    login_state.selected_sf = None;
+    login_state.error = None;
     *view = View::Overview;
     let _ = auto_login;
     server_entry.accounts.insert(account_id, info);
@@ -311,16 +275,26 @@ mod tests {
             name: String::new(),
             password: String::new(),
             server: String::new(),
-            remember_me: false,
             error: None,
             active_sso: vec![],
             import_que: vec![],
             pending_sf_import: None,
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
+            add_account_open: false,
+            selected_sf: None,
+            import_select: None,
+            imported_entries: HashSet::new(),
+            server_options: vec![],
+            server_combo: combo_box::State::default(),
+            server_list_loading: false,
+            server_list_error: None,
+            next_attempt: 0,
+            add_account_attempt: None,
+            import_attempts: vec![],
         };
         let mut servers = Servers::default();
-        let mut view = View::AddAccount;
+        let mut view = View::Overview;
 
         let target = prepare_login(
             &mut state, &mut servers, &mut view, " Alice ", "f1.sfgame.net",
@@ -357,13 +331,48 @@ mod tests {
     }
 
     #[test]
+    fn import_selection_selects_available_entries_by_default() {
+        let entries = vec![
+            ImportEntry {
+                id: ImportID(1),
+                ident: SFCharIdent {
+                    name: "Alice".to_string(),
+                    server: "https://f1.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(2),
+                ident: SFCharIdent {
+                    name: "Bob".to_string(),
+                    server: "https://f1.sfgame.net".to_string(),
+                },
+            },
+        ];
+        let imported = HashSet::from([ImportID(2)]);
+        let mut selection = ImportSelection::new(
+            "master".to_string(),
+            None,
+            true,
+            entries,
+            &imported,
+        );
+        assert!(selection.selected.contains(&ImportID(1)));
+        assert!(!selection.selected.contains(&ImportID(2)));
+        assert_eq!(selection.selected_count(&imported), 1);
+
+        selection.toggle(ImportID(2), true, &imported);
+        assert!(!selection.selected.contains(&ImportID(2)));
+        selection.toggle(ImportID(1), false, &imported);
+        assert_eq!(selection.selected_count(&imported), 0);
+    }
+
+    #[test]
     fn import_metadata_is_looked_up_by_identity_and_id() {
         let mut state = LoginState {
             login_typ: LoginType::Regular,
             name: String::new(),
             password: String::new(),
             server: String::new(),
-            remember_me: false,
             error: None,
             active_sso: vec![],
             import_que: vec![
@@ -385,6 +394,17 @@ mod tests {
             pending_sf_import: None,
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
+            add_account_open: false,
+            selected_sf: None,
+            import_select: None,
+            imported_entries: HashSet::new(),
+            server_options: vec![],
+            server_combo: combo_box::State::default(),
+            server_list_loading: false,
+            server_list_error: None,
+            next_attempt: 0,
+            add_account_attempt: None,
+            import_attempts: vec![],
         };
 
         let id = state

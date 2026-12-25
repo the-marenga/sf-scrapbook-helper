@@ -1,10 +1,10 @@
 use chrono::{DateTime, Local};
 use iced::{
-    Alignment, Element, Font, Length, Theme,
+    Alignment, Element, Font, Length, Padding, Theme,
     alignment::Horizontal,
     widget::{
-        self, button, checkbox, column, container, mouse_area, pick_list,
-        progress_bar, row, rule, space, text, text_input, tooltip,
+        self, button, checkbox, column, combo_box, container, mouse_area,
+        pick_list, progress_bar, row, rule, space, text, text_input, tooltip,
     },
 };
 use iced_aw::number_input;
@@ -15,10 +15,13 @@ use options::view_options;
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::{
     AccountIdent, AccountPage, ClassImages, ServerID, View,
-    config::{CharacterConfig, Config},
+    config::{AccountConfig, CharacterConfig, Config},
     domain::crawl_queue::CrawlingOrder,
     get_server_code,
-    login::LoginState,
+    login::{
+        ADD_ACCOUNT_USERNAME_ID, LoginState, LoginType, ModalAttempt,
+        SSOIdent, SSOLoginStatus, SSOStatus, ServerOption,
+    },
     message::{
         AccountMessage, CrawlingMessage, LoginMessage, Message,
         OverviewMessage, SettingsMessage, SystemMessage,
@@ -29,7 +32,7 @@ use crate::{
         SortSpec, TriChange, build_rows, row_config, setting_summary,
         visible_rows,
     },
-    server::{CrawlingStatus, ServerInfo, Servers},
+    server::{CrawlingStatus, ServerIdent, ServerInfo, Servers},
 };
 
 mod modal;
@@ -170,10 +173,7 @@ fn app_bar<'a>(
 ) -> Element<'a, Message> {
     let overview_active = matches!(
         current_view,
-        View::Overview
-            | View::Account { .. }
-            | View::AddAccount
-            | View::SavedConfig { .. }
+        View::Overview | View::Account { .. } | View::SavedConfig { .. }
     );
     let settings_active = matches!(current_view, View::Settings);
     let tab = |label: &'static str,
@@ -314,7 +314,6 @@ pub fn view<'a>(
         View::Account { ident, page } => view_account(
             *ident, *page, servers, config, class_images,
         ),
-        View::AddAccount => view_add_account(login_state),
         View::Overview => {
             view_overview(servers, overview, config, login_state)
         }
@@ -326,17 +325,28 @@ pub fn view<'a>(
         View::Settings => view_settings(config),
     };
     let view = if matches!(current_view, View::Overview) {
-        let settings_overlay = account_settings_modal_content(
-            servers, config, login_state, overview,
-        );
-        modal::modal(
-            view,
-            settings_overlay,
-            overview.settings_draft.is_some(),
-            Some(Message::Overview(
-                OverviewMessage::CloseAccountSettings,
-            )),
-        )
+        if login_state.add_account_open {
+            let add_overlay =
+                add_account_modal_content(config, login_state);
+            modal::modal(
+                view,
+                add_overlay,
+                true,
+                Some(Message::Login(LoginMessage::CloseAddAccount)),
+            )
+        } else {
+            let settings_overlay = account_settings_modal_content(
+                servers, config, login_state, overview,
+            );
+            modal::modal(
+                view,
+                settings_overlay,
+                overview.settings_draft.is_some(),
+                Some(Message::Overview(
+                    OverviewMessage::CloseAccountSettings,
+                )),
+            )
+        }
     } else {
         view
     };
@@ -375,21 +385,6 @@ pub fn view<'a>(
         ));
     }
     res.push(main_part).into()
-}
-
-fn view_add_account<'a>(
-    login_state: &'a LoginState,
-) -> Element<'a, Message> {
-    column!(
-        subview_header(
-            "Add Account",
-            Message::Overview(OverviewMessage::ViewOverview),
-        ),
-        login_state.view()
-    )
-    .height(Length::Fill)
-    .align_x(Alignment::Center)
-    .into()
 }
 
 fn view_saved_config<'a>(
@@ -657,6 +652,736 @@ fn view_overview<'a>(
         .padding([8, 16])
         .width(Length::Fill)
         .height(Length::Fill)
+        .into()
+}
+
+fn saved_sf_accounts(config: &Config) -> Vec<String> {
+    let mut names: Vec<String> = config
+        .accounts
+        .iter()
+        .filter_map(|account| match account {
+            AccountConfig::SF { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.dedup_by(|a, b| a.trim().eq_ignore_ascii_case(b.trim()));
+    names
+}
+
+fn sf_loading_name(login_state: &LoginState) -> Option<String> {
+    login_state.active_sso.iter().find_map(|sso| {
+        let SSOIdent::SF(name) = &sso.ident else {
+            return None;
+        };
+        if !matches!(sso.status, SSOLoginStatus::Loading) {
+            return None;
+        }
+        let selected = login_state
+            .selected_sf
+            .as_deref()
+            .is_some_and(|value| {
+                value.trim().eq_ignore_ascii_case(name.trim())
+            });
+        let manual = login_state.name.trim().eq_ignore_ascii_case(name.trim());
+        (selected || manual).then(|| name.clone())
+    })
+}
+
+fn modal_or_divider<'a>() -> Element<'a, Message> {
+    row!(
+        container(rule::horizontal(1).style(style::separator_style))
+            .width(Length::Fill),
+        muted_text("or").size(11),
+        container(rule::horizontal(1).style(style::separator_style))
+            .width(Length::Fill),
+    )
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .into()
+}
+
+fn modal_primary_button<'a>(
+    label: impl Into<String>,
+    enabled: bool,
+    message: Message,
+) -> Element<'a, Message> {
+    let button = button(text(label.into()).size(12))
+        .padding([4, 10])
+        .style(button::primary);
+    if enabled {
+        button.on_press(message).into()
+    } else {
+        button.into()
+    }
+}
+
+fn add_account_modal_content<'a>(
+    config: &'a Config,
+    login_state: &'a LoginState,
+) -> Element<'a, Message> {
+    let importing = login_state.import_select.is_some();
+    let mut header_row = row!(text(if importing {
+        "Import Accounts"
+    } else {
+        "Add Account"
+    })
+    .size(14))
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    if let Some(selection) = login_state.import_select.as_ref() {
+        header_row = header_row
+            .push(space::horizontal())
+            .push(muted_text(selection.sso_name.clone()).size(12));
+    }
+    let header = container(header_row)
+        .padding([10, 14])
+        .style(style::table_header_style)
+        .width(Length::Fill);
+
+    let (body, footer): (Element<'a, Message>, Element<'a, Message>) =
+        if let Some(selection) = login_state.import_select.as_ref() {
+            let imported = &login_state.imported_entries;
+            let total = selection.entries.len();
+            let selected_count = selection.selected_count(imported);
+            let mut sorted: Vec<_> = selection.entries.iter().collect();
+            sorted.sort_by_key(|entry| {
+                (
+                    get_server_code(&entry.ident.server),
+                    entry.ident.name.to_lowercase(),
+                )
+            });
+
+            let body: Element<'a, Message> = if sorted.is_empty() {
+                container(
+                    muted_text(
+                        "No accounts were found for this account.",
+                    )
+                    .size(12),
+                )
+                .width(Length::Fill)
+                .into()
+            } else {
+                let mut list = column!().width(Length::Fill);
+                for (index, entry) in sorted.iter().enumerate() {
+                    if index > 0 {
+                        list = list.push(
+                            rule::horizontal(1)
+                                .style(style::separator_style),
+                        );
+                    }
+                    let name =
+                        titlecase::titlecase(&entry.ident.name).to_string();
+                    let code = get_server_code(&entry.ident.server);
+                    let line: Element<'a, Message> = if imported
+                        .contains(&entry.id)
+                    {
+                        row!(
+                            lucide::circle_check().size(14.0).style(
+                                |theme: &Theme| text::Style {
+                                    color: Some(
+                                        theme
+                                            .extended_palette()
+                                            .success
+                                            .base
+                                            .color
+                                    ),
+                                }
+                            ),
+                            text(name).size(12).style(|theme: &Theme| {
+                                text::Style {
+                                    color: Some(style::muted_color(theme)),
+                                }
+                            }),
+                            space::horizontal(),
+                            muted_text(format!("{code} · Added")).size(11),
+                        )
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else if selection.pending.contains(&entry.id) {
+                        row!(
+                            lucide::loader().size(14.0),
+                            text(name).size(12),
+                            space::horizontal(),
+                            muted_text(format!("{code} · Logging in..."))
+                                .size(11),
+                        )
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else if let Some(error) =
+                        selection.errors.get(&entry.id)
+                    {
+                        column!(
+                            row!(
+                                lucide::triangle_alert().size(14.0).style(
+                                    |theme: &Theme| text::Style {
+                                        color: Some(
+                                            theme
+                                                .extended_palette()
+                                                .danger
+                                                .base
+                                                .color
+                                        ),
+                                    }
+                                ),
+                                text(name).size(12),
+                                space::horizontal(),
+                                muted_text(code).size(11),
+                            )
+                            .spacing(8)
+                            .align_y(Alignment::Center)
+                            .width(Length::Fill),
+                            text(format!("Failed: {error}"))
+                                .size(11)
+                                .style(|theme: &Theme| text::Style {
+                                    color: Some(
+                                        theme
+                                            .extended_palette()
+                                            .danger
+                                            .base
+                                            .color
+                                    ),
+                                }),
+                        )
+                        .spacing(2)
+                        .width(Length::Fill)
+                        .into()
+                    } else {
+                        let id = entry.id;
+                        let checked = selection.selected.contains(&id);
+                        row!(
+                            checkbox(checked).on_toggle(move |value| {
+                                Message::Login(
+                                    LoginMessage::ToggleImportEntry {
+                                        id,
+                                        selected: value,
+                                    },
+                                )
+                            }),
+                            text(name).size(12),
+                            space::horizontal(),
+                            muted_text(code).size(11),
+                        )
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into()
+                    };
+                    list = list.push(
+                        container(line)
+                            .padding(Padding {
+                                top: 6.0,
+                                right: 18.0,
+                                bottom: 6.0,
+                                left: 8.0,
+                            })
+                            .width(Length::Fill),
+                    );
+                }
+                let selectable: Vec<_> = sorted
+                    .iter()
+                    .filter(|entry| {
+                        !imported.contains(&entry.id)
+                            && !selection.pending.contains(&entry.id)
+                            && !selection.errors.contains_key(&entry.id)
+                    })
+                    .collect();
+                let available_count = selectable.len();
+                let all_selected = available_count > 0
+                    && selectable.iter().all(|entry| {
+                        selection.selected.contains(&entry.id)
+                    });
+                let mut select_all = checkbox(all_selected)
+                    .label("Select all");
+                if available_count > 0 {
+                    select_all = select_all.on_toggle(|value| {
+                        Message::Login(
+                            LoginMessage::SetAllImportEntries {
+                                selected: value,
+                            },
+                        )
+                    });
+                }
+                let failed_count = selection.errors.len();
+                let height = (sorted.len().clamp(1, 7) as f32) * 33.0
+                    + failed_count as f32 * 16.0;
+                let mut summary = row!(
+                    text(format!(
+                        "{total} account{} found",
+                        if total == 1 { "" } else { "s" }
+                    ))
+                    .size(12),
+                    space::horizontal(),
+                    muted_text(format!("{selected_count} selected")).size(11),
+                )
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Length::Fill);
+                if failed_count > 0 {
+                    summary = summary.push(
+                        text(format!("{failed_count} failed"))
+                            .size(11)
+                            .style(|theme: &Theme| text::Style {
+                                color: Some(
+                                    theme
+                                        .extended_palette()
+                                        .danger
+                                        .base
+                                        .color,
+                                ),
+                            }),
+                    );
+                }
+                summary = summary.push(select_all);
+                column!(
+                    summary,
+                    container(
+                        widget::scrollable(list)
+                            .height(Length::Fixed(height))
+                            .width(Length::Fill)
+                    )
+                    .style(style::card_style)
+                    .width(Length::Fill),
+                )
+                .spacing(8)
+                .width(Length::Fill)
+                .into()
+            };
+
+            let back = button(
+                row!(lucide::arrow_left().size(14.0), text("Back"))
+                    .spacing(4),
+            )
+            .padding([4, 10])
+            .style(style::toolbar_button_style)
+            .on_press(Message::Login(LoginMessage::BackToLogin));
+            let cancel = button(text("Cancel").size(12))
+                .padding([4, 10])
+                .style(style::toolbar_button_style)
+                .on_press(Message::Login(
+                    LoginMessage::CloseAddAccount,
+                ));
+            let pending_count = selection.pending.len();
+            let add_label = if pending_count > 0 {
+                format!("Adding {pending_count}...")
+            } else if selected_count == 1 {
+                "Add 1 account".to_string()
+            } else {
+                format!("Add {selected_count} accounts")
+            };
+            let add = modal_primary_button(
+                add_label,
+                selected_count > 0 && pending_count == 0,
+                Message::Login(LoginMessage::ApplyImportSelection),
+            );
+            let footer = container(
+                row!(back, space::horizontal(), cancel, add)
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .padding([10, 14])
+            .width(Length::Fill)
+            .into();
+            (body, footer)
+        } else {
+            let logging_in = login_state.add_account_attempt.is_some();
+            let tab = |kind: LoginType,
+                       label: &'static str|
+             -> Element<'static, Message> {
+                let tab = button(text(label).size(12))
+                    .padding([4, 10])
+                    .style(if kind == login_state.login_typ {
+                        style::toolbar_active_button_style
+                            as fn(&Theme, button::Status) -> button::Style
+                    } else {
+                        style::toolbar_button_style
+                    });
+                if logging_in {
+                    tab.into()
+                } else {
+                    tab.on_press(Message::Login(
+                        LoginMessage::LoginViewChanged(kind),
+                    ))
+                    .into()
+                }
+            };
+            let tabs = row!(
+                tab(LoginType::SFAccount, "S&F Account"),
+                tab(LoginType::Regular, "Regular"),
+                tab(LoginType::Steam, "Steam"),
+                tab(LoginType::Google, "Google"),
+            )
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
+
+            let error_style = |theme: &Theme| text::Style {
+                color: Some(theme.extended_palette().danger.base.color),
+            };
+            let error: Option<Element<'a, Message>> = login_state
+                .error
+                .as_ref()
+                .map(|error| {
+                    row!(
+                        lucide::triangle_alert()
+                            .size(14.0)
+                            .style(error_style),
+                        text(error.clone()).size(12).style(error_style),
+                    )
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill)
+                    .into()
+                });
+
+            let input_style = style::search_input_style;
+            let content: Element<'a, Message> = match login_state.login_typ {
+                LoginType::SFAccount => {
+                    let saved = saved_sf_accounts(config);
+                    let placeholder = if saved.is_empty() {
+                        "No saved S&F accounts"
+                    } else {
+                        "Select saved S&F account..."
+                    };
+                    let picker = pick_list(
+                        saved,
+                        login_state.selected_sf.clone(),
+                        |name| {
+                            Message::Login(
+                                LoginMessage::SelectSfAccount(name),
+                            )
+                        },
+                    )
+                    .placeholder(placeholder)
+                    .width(Length::Fill);
+                    let username =
+                        text_input("S&F username", &login_state.name)
+                            .id(ADD_ACCOUNT_USERNAME_ID)
+                            .on_input(|value| {
+                                Message::Login(
+                                    LoginMessage::LoginNameInputChange(
+                                        value,
+                                    ),
+                                )
+                            })
+                            .padding([7, 10])
+                            .size(12)
+                            .style(input_style)
+                            .width(Length::Fill);
+                    let password =
+                        text_input("Password", &login_state.password)
+                            .on_input(|value| {
+                                Message::Login(
+                                    LoginMessage::LoginPWInputChange(
+                                        value,
+                                    ),
+                                )
+                            })
+                            .on_submit(Message::Login(
+                                LoginMessage::LoginSFSubmit,
+                            ))
+                            .secure(true)
+                            .padding([7, 10])
+                            .size(12)
+                            .style(input_style)
+                            .width(Length::Fill);
+                    let mut sf = column!(
+                        header_label("Log in with username"),
+                        username,
+                        password,
+                    )
+                    .spacing(8)
+                    .width(Length::Fill);
+                    sf = sf.push(modal_or_divider());
+                    sf = sf
+                        .push(header_label("Saved accounts"))
+                        .push(picker);
+                    if let Some(name) = sf_loading_name(login_state) {
+                        sf = sf.push(
+                            row!(
+                                lucide::loader().size(14.0),
+                                muted_text(format!(
+                                    "Logging in as {name}..."
+                                ))
+                                .size(12),
+                            )
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+                    }
+                    sf.into()
+                }
+                LoginType::Regular => {
+                    let username =
+                        text_input("Username", &login_state.name)
+                            .id(ADD_ACCOUNT_USERNAME_ID)
+                            .on_input(|value| {
+                                Message::Login(
+                                    LoginMessage::LoginNameInputChange(
+                                        value,
+                                    ),
+                                )
+                            })
+                            .padding([7, 10])
+                            .size(12)
+                            .style(input_style)
+                            .width(Length::Fill);
+                    let password =
+                        text_input("Password", &login_state.password)
+                            .on_input(|value| {
+                                Message::Login(
+                                    LoginMessage::LoginPWInputChange(
+                                        value,
+                                    ),
+                                )
+                            })
+                            .on_submit(Message::Login(
+                                LoginMessage::LoginRegularSubmit,
+                            ))
+                            .secure(true)
+                            .padding([7, 10])
+                            .size(12)
+                            .style(input_style)
+                            .width(Length::Fill);
+                    let server_picker: Element<'a, Message> =
+                        if !login_state.server_options.is_empty() {
+                            let selected: Option<ServerOption> =
+                                login_state
+                                    .server_options
+                                    .iter()
+                                    .find(|option| {
+                                        ServerIdent::new(&option.url)
+                                            == ServerIdent::new(
+                                                &login_state.server,
+                                            )
+                                    })
+                                    .cloned();
+                            combo_box(
+                                &login_state.server_combo,
+                                "Search servers...",
+                                selected.as_ref(),
+                                |option: ServerOption| {
+                                    Message::Login(
+                                        LoginMessage::SelectServer(
+                                            option.url,
+                                        ),
+                                    )
+                                },
+                            )
+                            .padding([7, 10])
+                            .size(12)
+                            .input_style(input_style)
+                            .width(Length::Fill)
+                            .menu_height(Length::Fixed(220.0))
+                            .into()
+                        } else if login_state.server_list_loading {
+                            row!(
+                                lucide::loader().size(14.0),
+                                muted_text("Loading servers...").size(12),
+                            )
+                            .spacing(6)
+                            .align_y(Alignment::Center)
+                            .into()
+                        } else if let Some(error) =
+                            &login_state.server_list_error
+                        {
+                            column!(
+                                row!(
+                                    lucide::triangle_alert().size(14.0).style(
+                                        |theme: &Theme| text::Style {
+                                            color: Some(
+                                                theme
+                                                    .extended_palette()
+                                                    .danger
+                                                    .base
+                                                    .color
+                                            ),
+                                        }
+                                    ),
+                                    text(format!(
+                                        "Could not load servers: {error}"
+                                    ))
+                                    .size(11),
+                                )
+                                .spacing(6)
+                                .align_y(Alignment::Center),
+                                button(text("Retry").size(12))
+                                    .padding([4, 10])
+                                    .style(style::toolbar_button_style)
+                                    .on_press(Message::Login(
+                                        LoginMessage::LoadServers,
+                                    )),
+                            )
+                            .spacing(6)
+                            .width(Length::Fill)
+                            .into()
+                        } else {
+                            row!(
+                                muted_text("No servers available.").size(12),
+                                space::horizontal(),
+                                button(text("Retry").size(12))
+                                    .padding([4, 10])
+                                    .style(style::toolbar_button_style)
+                                    .on_press(Message::Login(
+                                        LoginMessage::LoadServers,
+                                    )),
+                            )
+                            .spacing(6)
+                            .align_y(Alignment::Center)
+                            .width(Length::Fill)
+                            .into()
+                        };
+                    let mut regular = column!(
+                        username,
+                        password,
+                        header_label("Server"),
+                        server_picker,
+                    )
+                    .spacing(8)
+                    .width(Length::Fill);
+                    if matches!(
+                        login_state.add_account_attempt,
+                        Some(ModalAttempt::Regular { .. })
+                    ) {
+                        regular = regular.push(
+                            row!(
+                                lucide::loader().size(14.0),
+                                muted_text(format!(
+                                    "Logging in as {}...",
+                                    login_state.name
+                                ))
+                                .size(12),
+                            )
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                        );
+                    }
+                    regular.into()
+                }
+                LoginType::Steam | LoginType::Google => {
+                    let (status, provider) = match login_state.login_typ {
+                        LoginType::Steam => {
+                            (&login_state.steam_sso, "Steam")
+                        }
+                        _ => (&login_state.google_sso, "Google"),
+                    };
+                    match status {
+                        SSOStatus::Waiting { .. } => column!(
+                            text(format!(
+                                "Sign in through {provider} in your browser."
+                            ))
+                            .size(12),
+                            muted_text(
+                                "This step finishes automatically once authorization completes."
+                            )
+                            .size(11),
+                        )
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                        SSOStatus::Initializing => row!(
+                            lucide::loader().size(14.0),
+                            muted_text(format!(
+                                "Preparing {provider} login..."
+                            ))
+                            .size(12),
+                        )
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .into(),
+                    }
+                }
+            };
+
+            let mut body_col = column!(tabs).spacing(14).width(Length::Fill);
+            if let Some(error) = error {
+                body_col = body_col.push(error);
+            }
+            body_col = body_col.push(content);
+
+            let cancel = button(text("Cancel").size(12))
+                .padding([4, 10])
+                .style(style::toolbar_button_style)
+                .on_press(Message::Login(
+                    LoginMessage::CloseAddAccount,
+                ));
+            let action: Element<'a, Message> = match login_state.login_typ {
+                LoginType::SFAccount => modal_primary_button(
+                    if logging_in { "Logging in..." } else { "Log in" },
+                    !logging_in
+                        && !login_state.name.trim().is_empty()
+                        && !login_state.password.is_empty(),
+                    Message::Login(LoginMessage::LoginSFSubmit),
+                ),
+                LoginType::Regular => modal_primary_button(
+                    if logging_in { "Logging in..." } else { "Log in" },
+                    !logging_in
+                        && !login_state.name.trim().is_empty()
+                        && !login_state.password.is_empty()
+                        && !login_state.server.trim().is_empty(),
+                    Message::Login(LoginMessage::LoginRegularSubmit),
+                ),
+                LoginType::Steam | LoginType::Google => {
+                    let status = match login_state.login_typ {
+                        LoginType::Steam => &login_state.steam_sso,
+                        _ => &login_state.google_sso,
+                    };
+                    match status {
+                        SSOStatus::Waiting { url } => {
+                            modal_primary_button(
+                                "Open login page",
+                                true,
+                                Message::System(
+                                    SystemMessage::OpenLink(url.clone()),
+                                ),
+                            )
+                        }
+                        SSOStatus::Initializing => modal_primary_button(
+                            "Waiting...",
+                            false,
+                            Message::Login(LoginMessage::SSORetry),
+                        ),
+                    }
+                }
+            };
+            let footer = container(
+                row!(space::horizontal(), cancel, action)
+                    .spacing(8)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+            )
+            .padding([10, 14])
+            .width(Length::Fill)
+            .into();
+            (body_col.into(), footer)
+        };
+
+    let card = container(
+        column![
+            header,
+            rule::horizontal(1).style(style::separator_style),
+            container(body)
+                .padding([12, 14])
+                .width(Length::Fill),
+            rule::horizontal(1).style(style::separator_style),
+            footer,
+        ]
+        .width(Length::Fill),
+    )
+    .style(style::modal_card_style)
+    .width(Length::Fixed(480.0));
+
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
+        .padding(20)
+        .style(style::modal_scrim_style)
         .into()
 }
 

@@ -20,7 +20,7 @@ use super::{
     crawler::{self, CrawlCommand, CrawlEvent},
 };
 use crate::{
-    AccountIdent, AttackTarget, CharacterInfo, Message, ServerID,
+    AccountIdent, AttemptID, AttackTarget, CharacterInfo, Message, ServerID,
     config::{CharacterConfig, SFCharIdent},
     domain::{
         crawl_queue::CrawlJobState,
@@ -114,12 +114,14 @@ pub enum Command {
         pw_hash: PWHash,
         remember: bool,
         char_config: CharacterConfig,
+        attempt: Option<AttemptID>,
     },
     LoginSf {
         name: String,
         pwhash: PWHash,
         remember: bool,
         auto_login: bool,
+        attempt: Option<AttemptID>,
     },
     LoginImported {
         import_id: ImportID,
@@ -128,6 +130,7 @@ pub enum Command {
         server_url: String,
         name: String,
         char_config: CharacterConfig,
+        attempt: Option<AttemptID>,
     },
     AddAccount(Box<AccountInit>),
     RemoveAccount(AccountIdent),
@@ -666,6 +669,7 @@ impl Runtime {
                 pw_hash,
                 remember,
                 char_config,
+                attempt,
             } => {
                 let commands = self.command_tx.clone();
                 let inputs = self.input_tx.clone();
@@ -683,6 +687,7 @@ impl Runtime {
                     auth,
                     remember,
                     char_config,
+                    attempt,
                 ));
             }
             Command::LoginSf {
@@ -690,12 +695,14 @@ impl Runtime {
                 pwhash,
                 remember,
                 auto_login,
+                attempt,
             } => {
                 auth::spawn_sf_login(
                     name,
                     pwhash,
                     remember,
                     auto_login,
+                    attempt,
                     self.import_store.clone(),
                     self.input_tx.clone(),
                 );
@@ -707,12 +714,14 @@ impl Runtime {
                 server_url,
                 name,
                 char_config,
+                attempt,
             } => {
                 let Some(session) = self.import_store.take(import_id) else {
                     messages.push(Message::Login(
                         LoginMessage::LoggininFailure {
                             ident,
                             error: "imported session missing".to_string(),
+                            attempt,
                         },
                     ));
                     return;
@@ -733,6 +742,7 @@ impl Runtime {
                     PlayerAuth::SSO,
                     false,
                     char_config,
+                    attempt,
                 ));
             }
             Command::AddAccount(init) => {

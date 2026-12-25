@@ -34,6 +34,9 @@ pub struct QueID(pub(crate) u64);
 impl_unique_id!(QueID);
 
 #[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
+pub struct AttemptID(pub u64);
+
+#[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
 pub struct AccountID(pub(crate) u64);
 impl_unique_id!(AccountID);
 

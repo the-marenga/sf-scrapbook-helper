@@ -91,12 +91,14 @@ where
         renderer: &iced::Renderer,
         operation: &mut dyn Operation,
     ) {
-        self.content.as_widget_mut().operate(
-            &mut tree.children[0],
-            layout,
-            renderer,
-            operation,
-        );
+        if !self.open {
+            self.content.as_widget_mut().operate(
+                &mut tree.children[0],
+                layout,
+                renderer,
+                operation,
+            );
+        }
     }
 
     fn update(
@@ -254,6 +256,13 @@ where
                 ..
             })
         );
+        let is_tab = matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Tab),
+                ..
+            })
+        );
         if is_escape {
             if let Some(message) = self.on_dismiss {
                 shell.publish(message.clone());
@@ -294,6 +303,11 @@ where
             shell,
             &self.viewport,
         );
+        if is_tab {
+            // Let the app-level Tab subscription drive focus traversal;
+            // the modal base is excluded from operations while open.
+            return;
+        }
         shell.capture_event();
     }
 

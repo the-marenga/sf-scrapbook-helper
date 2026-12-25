@@ -17,7 +17,7 @@ use super::{
     runtime::{ImportStore, RuntimeInput},
 };
 use crate::{
-    AccountIdent, Message, PER_PAGE, PlayerAuth, ServerID,
+    AccountIdent, AttemptID, Message, PER_PAGE, PlayerAuth, ServerID,
     config::CharacterConfig, login::SSOStatus, message::LoginMessage,
 };
 
@@ -164,6 +164,7 @@ pub(super) fn spawn_sf_login(
     pwhash: PWHash,
     remember: bool,
     auto_login: bool,
+    attempt: Option<AttemptID>,
     import_store: ImportStore,
     inputs: UnboundedSender<RuntimeInput>,
 ) {
@@ -183,10 +184,12 @@ pub(super) fn spawn_sf_login(
                 entries,
                 remember,
                 auto_login,
+                attempt,
             },
             Err(error) => LoginMessage::SSOLoginFailure {
                 name,
                 error: error.to_string(),
+                attempt,
             },
         };
         emit_login(&inputs, msg);
@@ -207,7 +210,10 @@ pub(super) async fn finish_login(
     auth: PlayerAuth,
     remember: bool,
     char_config: CharacterConfig,
+    attempt: Option<AttemptID>,
 ) {
+    let server_url_for_msg = server_url.clone();
+    let name_for_msg = name.clone();
     wait_for_login_slot().await;
     let result = async {
         let session = match session.take() {
@@ -246,10 +252,14 @@ pub(super) async fn finish_login(
             total_pages,
             auth,
             remember,
+            server_url: server_url_for_msg,
+            name: name_for_msg,
+            attempt,
         },
         Err(error) => LoginMessage::LoggininFailure {
             ident,
             error: error.to_string(),
+            attempt,
         },
     };
     emit_login(&inputs, msg);
