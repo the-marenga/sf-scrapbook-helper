@@ -13,7 +13,6 @@ use num_format::ToFormattedString;
 use options::view_options;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
-use crate::overview::{ActionSelection, OverviewAction, OverviewState};
 use crate::{
     AccountIdent, AccountPage, ClassImages, View,
     config::Config,
@@ -24,6 +23,7 @@ use crate::{
         AccountMessage, CrawlingMessage, LoginMessage, Message,
         OverviewMessage, SettingsMessage, SystemMessage,
     },
+    overview::{ActionSelection, OverviewAction, OverviewState},
     player::{AccountInfo, AccountStatus},
     server::{CrawlingStatus, ServerInfo, Servers},
     top_bar,

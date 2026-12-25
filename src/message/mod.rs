@@ -7,12 +7,11 @@ pub mod system;
 
 pub use account::Message as AccountMessage;
 pub use crawling::Message as CrawlingMessage;
+use iced::Task;
 pub use login::Message as LoginMessage;
 pub use overview::Message as OverviewMessage;
 pub use settings::Message as SettingsMessage;
 pub use system::Message as SystemMessage;
-
-use iced::Task;
 
 use crate::App;
 

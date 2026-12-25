@@ -1,8 +1,7 @@
 use iced::Task;
 
-use crate::{ClassIconData, ClassImages};
-
 use super::Message as AppMessage;
+use crate::{ClassIconData, ClassImages};
 
 #[derive(Debug, Clone)]
 pub enum Message {

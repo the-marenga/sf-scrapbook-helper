@@ -1,5 +1,6 @@
 use iced::Task;
 
+use super::Message as AppMessage;
 use crate::{
     AccountIdent, AccountPage, AttackTarget, LureTarget, View,
     backend::{Command, RuntimeHandle, account::AccountCommand},
@@ -7,8 +8,6 @@ use crate::{
     player::AccountInfo,
     server::Servers,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {

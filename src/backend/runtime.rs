@@ -213,7 +213,8 @@ impl PartialEq for RuntimeKey {
     }
 }
 
-impl Eq for RuntimeKey {}
+impl Eq for RuntimeKey {
+}
 
 impl Hash for RuntimeKey {
     fn hash<H: Hasher>(&self, state: &mut H) {

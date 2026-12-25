@@ -1,13 +1,12 @@
 use iced::Task;
 
+use super::Message as AppMessage;
 use crate::{
     AccountIdent, ActionSelection, Servers, View,
     backend::{Command, RuntimeHandle, crawler::CrawlCommand},
     overview::{OverviewAction, OverviewState},
     server::CrawlingStatus,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {

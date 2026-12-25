@@ -4,6 +4,7 @@ use iced::Task;
 use log::error;
 use sf_api::{session::PWHash, sso::SSOProvider};
 
+use super::Message as AppMessage;
 use crate::{
     View,
     backend::{Command, ImportEntry, ImportID, RuntimeHandle},
@@ -16,8 +17,6 @@ use crate::{
     server::{CrawlingStatus, ServerIdent, Servers},
     *,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {

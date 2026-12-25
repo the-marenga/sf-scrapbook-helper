@@ -8,21 +8,20 @@ pub mod player;
 pub mod server;
 pub mod ui;
 
-pub use domain::backup;
-pub use domain::config;
-pub use domain::crawl_queue::{
-    CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder, FailureOutcome,
-    PagePlayer, WorkerQue,
-};
-pub use domain::hof::{CharacterInfo, HofIndex};
-pub use domain::ids::{AccountID, AccountIdent, QueID, ServerID};
-pub use domain::ranking::{AttackTarget, calc_per_player_count, find_best};
-pub use domain::summary::CrawlView;
-pub use player::{LureTarget, PlayerAuth};
-
 use std::{collections::HashMap, time::Duration};
 
 use domain::config::{AccountConfig, Config};
+pub use domain::{
+    backup, config,
+    crawl_queue::{
+        CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
+        FailureOutcome, PagePlayer, WorkerQue,
+    },
+    hof::{CharacterInfo, HofIndex},
+    ids::{AccountID, AccountIdent, QueID, ServerID},
+    ranking::{AttackTarget, calc_per_player_count, find_best},
+    summary::CrawlView,
+};
 use iced::{
     Alignment, Element, Length, Subscription, Task, Theme,
     futures::{Stream, stream},
@@ -39,6 +38,7 @@ use log4rs::{
 };
 use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
+pub use player::{LureTarget, PlayerAuth};
 use serde::Deserialize;
 use server::Servers;
 use sf_api::gamestate::character::Class;

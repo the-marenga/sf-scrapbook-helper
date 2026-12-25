@@ -1,12 +1,10 @@
-use iced::Task;
-use iced::Theme;
+use iced::{Task, Theme};
 
+use super::Message as AppMessage;
 use crate::{
     Config, ServerID, View,
     backend::{Command, RuntimeHandle},
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {

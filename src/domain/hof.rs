@@ -109,8 +109,9 @@ pub fn is_naked(character: &CharacterInfo) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use sf_api::gamestate::items::EquipmentSlot;
+
+    use super::*;
 
     fn test_char(
         uid: u32,

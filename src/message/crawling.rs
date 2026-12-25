@@ -1,6 +1,7 @@
 use iced::Task;
 use log::warn;
 
+use super::Message as AppMessage;
 use crate::{
     Config,
     backend::{Command, RuntimeHandle, crawler::CrawlCommand},
@@ -8,8 +9,6 @@ use crate::{
     server::{CrawlingStatus, Servers},
     *,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {

@@ -205,7 +205,8 @@ impl Config {
                         ),
                         Ok(None) => {}
                         Err(backup_err) => error!(
-                            "Failed to preserve unreadable config {}: {backup_err}",
+                            "Failed to preserve unreadable config {}: \
+                             {backup_err}",
                             path.display()
                         ),
                     }
