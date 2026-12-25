@@ -16,7 +16,6 @@ use std::{
 };
 
 use chrono::{Local, NaiveDate, Utc};
-use clap::{Parser, Subcommand};
 use config::{AccountConfig, Config};
 use crawler::{CrawlAction, Crawler, CrawlerState, CrawlingOrder, WorkerQue};
 use iced::{
@@ -24,7 +23,6 @@ use iced::{
     futures::{Stream, stream},
     widget::{button, container, row, space, text},
 };
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use log::{debug, info, trace};
 use log4rs::{
     append::{
@@ -41,11 +39,10 @@ use player::{
     ScrapbookInfo,
 };
 use serde::{Deserialize, Serialize};
-use server::{CrawlingStatus, ServerIdent, ServerInfo, Servers};
+use server::{CrawlingStatus, ServerInfo, Servers};
 use sf_api::{
     gamestate::{character::Class, unlockables::EquipmentIdent},
-    session::ServerConnection,
-    sso::{SSOProvider, ServerLookup},
+    sso::SSOProvider,
 };
 use tokio::time::sleep;
 
@@ -55,52 +52,8 @@ use crate::{
 };
 pub const PER_PAGE: usize = 51;
 
-#[derive(Debug, Parser, Clone)]
-#[command(version, about, long_about = None)]
-struct Args {
-    #[command(subcommand)]
-    pub sub: Option<CLICommand>,
-}
-
-#[derive(Debug, Subcommand, Clone)]
-enum CLICommand {
-    Crawl {
-        /// The amount of servers that will be simultaniously crawled
-        #[arg(short, long, default_value_t = 4, value_parser=concurrency_limits)]
-        concurrency: usize,
-        /// The amount of threads per server used to
-        #[arg(short, long, default_value_t = 1, value_parser=concurrency_limits)]
-        threads: usize,
-        #[clap(flatten)]
-        servers: ServerSelect,
-    },
-}
-fn concurrency_limits(s: &str) -> Result<usize, String> {
-    clap_num::number_range(s, 1, 50)
-}
-
-#[derive(Debug, clap::Args, Clone)]
-#[group(required = true, multiple = false)]
-pub struct ServerSelect {
-    /// Fetches a list of all servers and crawls all of them. Supercedes urls
-    #[arg(short, long)]
-    all: bool,
-    /// The list of all server urls to fetch
-    #[arg(short, long, value_delimiter = ' ', num_args = 1..)]
-    urls: Option<Vec<String>>,
-}
-
-impl Args {
-    pub fn is_headless(&self) -> bool {
-        self.sub.is_some()
-    }
-}
-
 fn main() -> iced::Result {
-    let args = Args::parse();
-
-    let is_headless = args.is_headless();
-    let config = get_log_config(is_headless);
+    let config = get_log_config();
     log4rs::init_config(config).unwrap();
     info!("Starting up");
 
@@ -111,7 +64,6 @@ fn main() -> iced::Result {
 
     let mut window = iced::window::Settings {
         min_size: Some(iced::Size::new(700.0, 700.0)),
-        visible: !is_headless,
         ..Default::default()
     };
 
@@ -127,18 +79,14 @@ fn main() -> iced::Result {
         window.icon = icon;
     }
 
-    iced::application(
-        move || Helper::new(args.clone()),
-        Helper::update,
-        Helper::view,
-    )
-    .title(Helper::title)
-    .theme(Helper::theme)
-    .subscription(Helper::subscription)
-    .settings(settings)
-    .window(window)
-    .font(iced_aw::ICED_AW_FONT_BYTES)
-    .run()
+    iced::application(Helper::new, Helper::update, Helper::view)
+        .title(Helper::title)
+        .theme(Helper::theme)
+        .subscription(Helper::subscription)
+        .settings(settings)
+        .window(window)
+        .font(iced_aw::ICED_AW_FONT_BYTES)
+        .run()
 }
 
 struct Helper {
@@ -148,14 +96,6 @@ struct Helper {
     config: Config,
     should_update: bool,
     class_images: ClassImages,
-    cli_crawling: Option<CLICrawling>,
-}
-
-struct CLICrawling {
-    todo_servers: Vec<String>,
-    mbp: MultiProgress,
-    threads: usize,
-    active: usize,
 }
 
 // Disambiguates running subscriptions
@@ -408,7 +348,7 @@ impl Ord for CharacterInfo {
 }
 
 impl Helper {
-    fn new(flags: Args) -> (Self, Task<Message>) {
+    fn new() -> (Self, Task<Message>) {
         let config = Config::restore().unwrap_or_default();
         let mut helper = Helper {
             servers: Default::default(),
@@ -432,7 +372,6 @@ impl Helper {
             should_update: false,
             class_images: ClassImages::new(),
             config,
-            cli_crawling: None,
         };
 
         let fetch_update =
@@ -441,47 +380,6 @@ impl Helper {
             });
         let mut commands = vec![fetch_update];
 
-        if let Some(CLICommand::Crawl {
-            concurrency,
-            threads,
-            servers,
-        }) = flags.sub
-        {
-            let mut info = CLICrawling {
-                todo_servers: Vec::new(),
-                mbp: MultiProgress::new(),
-                active: concurrency,
-                threads,
-            };
-
-            if let Some(servers) = servers.urls {
-                info.todo_servers = servers;
-
-                for _ in 0..concurrency {
-                    commands.push(Task::perform(async {}, move |_| {
-                        Message::NextCLICrawling
-                    }))
-                }
-            } else if servers.all {
-                let c = Task::perform(
-                    async {
-                        ServerLookup::fetch().await.ok().map(|a| {
-                            a.all()
-                                .into_iter()
-                                .map(|a| a.to_string())
-                                .filter(|a| a != "https://speed.sfgame.net/")
-                                .collect()
-                        })
-                    },
-                    move |servers| Message::CrawlAllRes {
-                        servers,
-                        concurrency,
-                    },
-                );
-                commands.push(c);
-            }
-            helper.cli_crawling = Some(info);
-        }
         commands.push(
             iced::font::load(iced_fonts::BOOTSTRAP_FONT_BYTES)
                 .map(Message::FontLoaded),
@@ -676,56 +574,6 @@ impl Helper {
 }
 
 impl Helper {
-    fn force_init_crawling(
-        &mut self,
-        url: &str,
-        threads: usize,
-        pb: ProgressBar,
-    ) -> Option<Task<Message>> {
-        let ident = ServerIdent::new(url);
-        let connection = ServerConnection::new(url)?;
-        pb.enable_steady_tick(Duration::from_millis(30));
-        pb.set_prefix(ident.ident.to_string());
-        set_full_bar(&pb, "Crawling", 0);
-        let server = self.servers.get_or_insert_default(
-            ident,
-            connection,
-            Some(pb.clone()),
-        );
-
-        let que_id = QueID::new();
-
-        let que = WorkerQue {
-            que_id,
-            todo_pages: Default::default(),
-            todo_accounts: Default::default(),
-            invalid_pages: Default::default(),
-            invalid_accounts: Default::default(),
-            in_flight_pages: Default::default(),
-            in_flight_accounts: Default::default(),
-            order: Default::default(),
-            lvl_skipped_accounts: Default::default(),
-            guild_skipped_accounts: Default::default(),
-            only_in_guild: false,
-            min_level: Default::default(),
-            max_level: 9999,
-            self_init: true,
-        };
-
-        server.crawling = CrawlingStatus::Crawling {
-            que_id,
-            threads: 0,
-            que: Arc::new(Mutex::new(que)),
-            player_info: Default::default(),
-            equipment: Default::default(),
-            naked: Default::default(),
-            last_update: Local::now(),
-            crawling_session: None,
-            recent_failures: Default::default(),
-        };
-        Some(server.set_threads(threads, &self.config.base_name))
-    }
-
     fn has_accounts(&self) -> bool {
         self.servers.0.iter().any(|a| !a.1.accounts.is_empty())
     }
@@ -1124,7 +972,7 @@ pub fn handle_new_char_info(
     }
 }
 
-fn get_log_config(is_headless: bool) -> log4rs::Config {
+fn get_log_config() -> log4rs::Config {
     let pattern = PatternEncoder::new(
         "{d(%Y-%m-%d %H:%M:%S)} | {({l}):5.5} | {M}:{L} | {m}{n}",
     );
@@ -1138,15 +986,10 @@ fn get_log_config(is_headless: bool) -> log4rs::Config {
         .build("helper.log")
         .unwrap();
 
-    let mut logger = log4rs::Config::builder()
-        .appender(Appender::builder().build("logfile", Box::new(logfile)));
-    let mut root = Root::builder();
-
-    if !is_headless {
-        logger = logger
-            .appender(Appender::builder().build("stderr", Box::new(stderr)));
-        root = root.appender("stderr");
-    }
+    let logger = log4rs::Config::builder()
+        .appender(Appender::builder().build("logfile", Box::new(logfile)))
+        .appender(Appender::builder().build("stderr", Box::new(stderr)));
+    let root = Root::builder().appender("stderr");
 
     logger
         .logger(
@@ -1190,19 +1033,4 @@ async fn check_update() -> Result<bool, Box<dyn std::error::Error + Send + Sync>
         should_update = own_version < git_version;
     }
     Ok(should_update)
-}
-
-pub fn set_full_bar(bar: &ProgressBar, title: &str, length: usize) {
-    let style = ProgressStyle::default_spinner()
-        .template(
-            "{spinner} {prefix:17.red} - {msg:25.blue} {wide_bar:.green} \
-             [{elapsed_precise}/{duration_precise}] [{pos:6}/{len:6}]",
-        )
-        .unwrap_or_else(|_| ProgressStyle::default_spinner());
-
-    bar.set_style(style);
-    bar.reset_elapsed();
-    bar.set_message(title.to_string());
-    bar.set_length(length as u64);
-    bar.set_position(0);
 }

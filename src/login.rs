@@ -18,8 +18,9 @@ use sf_api::{
 use tokio::time::sleep;
 
 use crate::{
-    AccountID, AccountIdent, AccountInfo, AccountPage, Helper, ServerIdent,
-    View, config::AccountConfig, get_server_code, message::Message, top_bar,
+    AccountID, AccountIdent, AccountInfo, AccountPage, Helper, View,
+    config::AccountConfig, get_server_code, message::Message,
+    server::ServerIdent, top_bar,
 };
 
 pub struct LoginState {
@@ -474,9 +475,8 @@ impl Helper {
             account: account_id,
         };
         let info = AccountInfo::new(&name, auth, account_ident);
-        let server = self
-            .servers
-            .get_or_insert_default(server_ident, connection, None);
+        let server =
+            self.servers.get_or_insert_default(server_ident, connection);
 
         if let Some((_, existing)) =
             server.accounts.iter().find(|(_, a)| a.name == name)

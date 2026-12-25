@@ -21,6 +21,7 @@ use self::{
 use crate::{
     crawler::CrawlerState,
     player::{ScrapbookInfo, UnderworldInfo},
+    server::ServerIdent,
     *,
 };
 
@@ -30,11 +31,6 @@ pub enum Message {
         action: OverviewAction,
     },
     FontLoaded(Result<(), iced::font::Error>),
-    CrawlAllRes {
-        servers: Option<Vec<String>>,
-        concurrency: usize,
-    },
-    NextCLICrawling,
     AdvancedLevelRestrict(bool),
     ShowClasses(bool),
     CrawlerSetMinMax {
@@ -198,7 +194,7 @@ pub enum Message {
     ShowPlayer {
         ident: AccountIdent,
     },
-    CrawlerIdle(ServerID),
+    CrawlerIdle,
     CrawlerNoPlayerResult,
     CrawlerUnable {
         server: ServerID,
@@ -294,13 +290,6 @@ impl Helper {
 
                 let crawler_finished = {
                     let mut lock = que.lock().unwrap();
-                    if let Some(pb) = &server.headless_progress {
-                        let remaining = lock.count_remaining();
-                        let crawled = player_info.len();
-                        let total = remaining + crawled;
-                        pb.set_length(total as u64);
-                        pb.set_position(crawled as u64);
-                    };
                     lock.in_flight_accounts.remove(&character.name);
                     lock.todo_pages.is_empty() && lock.todo_accounts.is_empty()
                 };
@@ -336,36 +325,7 @@ impl Helper {
                     return self.update_best(ident, true);
                 }
             }
-            Message::CrawlerIdle(server_id) => {
-                let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Task::none();
-                };
-                let CrawlingStatus::Crawling {
-                    player_info, que, ..
-                } = &mut server.crawling
-                else {
-                    return Task::none();
-                };
-                let lock = que.lock().unwrap();
-                if server.headless_progress.is_none()
-                    || !lock.todo_pages.is_empty()
-                    || !lock.todo_accounts.is_empty()
-                    || player_info.is_empty()
-                {
-                    return Task::none();
-                }
-                let backup = lock.create_backup(player_info);
-                let ident = server.ident.ident.to_string();
-                let id = server.ident.id;
-
-                return Task::perform(
-                    async move { backup.write(&ident).await },
-                    move |res| Message::BackupRes {
-                        server: id,
-                        error: res.err().map(|a| a.to_string()),
-                    },
-                );
-            }
+            Message::CrawlerIdle => {}
             Message::CrawlerNoPlayerResult => {
                 // Maybe we want to count this as an error?
                 warn!("No player result");
@@ -1363,23 +1323,10 @@ impl Helper {
                     },
                 );
             }
-            Message::BackupRes {
-                server: server_id,
-                error,
-            } => {
-                // TODO: Display error?
-                let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Task::none();
-                };
-                let Some(pb) = server.headless_progress.clone() else {
-                    return Task::none();
-                };
-                if let Some(err) = error {
-                    pb.println(err)
+            Message::BackupRes { server, error } => {
+                if let Some(error) = error {
+                    warn!("Failed to save backup for {server}: {error}");
                 }
-                self.servers.0.remove(&server_id);
-                pb.finish_and_clear();
-                return Task::perform(async {}, |_| Message::NextCLICrawling);
             }
             Message::CopyBattleOrder { ident } => {
                 let Some((server, account)) = self.servers.get_ident(&ident)
@@ -1684,57 +1631,6 @@ impl Helper {
             Message::ShowClasses(val) => {
                 self.config.show_class_icons = val;
                 _ = self.config.write();
-            }
-            Message::NextCLICrawling => {
-                let Some(cli) = &mut self.cli_crawling else {
-                    return Task::none();
-                };
-                let pb = cli.mbp.add(ProgressBar::new_spinner());
-
-                let Some(url) = cli.todo_servers.pop() else {
-                    cli.active -= 1;
-                    if cli.active == 0 {
-                        pb.println("Finished Crawling all servers");
-                        pb.finish_and_clear();
-                        std::process::exit(0);
-                    }
-                    pb.finish_and_clear();
-                    return Task::none();
-                };
-                let threads = cli.threads;
-                return match self.force_init_crawling(&url, threads, pb.clone())
-                {
-                    Some(s) => s,
-                    None => {
-                        pb.println(format!(
-                            "Could not init crawling on: {url}"
-                        ));
-                        pb.finish_and_clear();
-                        return Task::perform(async {}, |_| {
-                            Message::NextCLICrawling
-                        });
-                    }
-                };
-            }
-            Message::CrawlAllRes {
-                servers,
-                concurrency,
-            } => {
-                let Some(cli) = &mut self.cli_crawling else {
-                    return Task::none();
-                };
-                let Some(servers) = servers else {
-                    _ = cli.mbp.println("Could not fetch server list");
-                    std::process::exit(1);
-                };
-                cli.todo_servers = servers;
-                let mut res = vec![];
-                for _ in 0..concurrency {
-                    res.push(Task::perform(async {}, |_| {
-                        Message::NextCLICrawling
-                    }))
-                }
-                return Task::batch(res);
             }
             Message::FontLoaded(_) => {}
             Message::PlayerRelogDelay { ident, session } => {
