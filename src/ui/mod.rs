@@ -87,7 +87,7 @@ fn batch_actions<'a>(
         text("Log in").size(12)
     ).spacing(4))
     .padding([4, 8])
-    .style(style::toolbar_button_style);
+    .style(style::toolbar_success_button_style);
     if login_enabled {
         login = login.on_press(Message::Overview(OverviewMessage::BatchLogin));
     }
@@ -97,7 +97,7 @@ fn batch_actions<'a>(
         text("Log out").size(12)
     ).spacing(4))
     .padding([4, 8])
-    .style(style::toolbar_button_style);
+    .style(style::toolbar_danger_button_style);
     if logout_enabled {
         logout = logout.on_press(Message::Overview(OverviewMessage::BatchLogout));
     }
@@ -121,7 +121,7 @@ fn batch_actions<'a>(
     actions = actions.push(settings_button);
 
     let forget_label = if overview.confirm_batch_forget {
-        "Confirm Forget"
+        "Forget?"
     } else {
         "Forget"
     };
@@ -153,19 +153,11 @@ fn search_box<'a>(overview: &'a OverviewState) -> Element<'a, Message> {
             .size(12)
             .style(style::search_input_style)
             .width(Length::Fill);
-    let mut search = row!(lucide::search().size(14.0), input)
+    row!(lucide::search().size(14.0), input)
         .spacing(6)
         .align_y(Alignment::Center)
-        .width(Length::Fill);
-    if !overview.search.is_empty() {
-        search = search.push(icon_button(
-            lucide::x().size(13.0),
-            Message::Overview(OverviewMessage::SearchChanged(
-                String::new(),
-            )),
-        ));
-    }
-    search.into()
+        .width(Length::Fill)
+        .into()
 }
 
 fn app_bar<'a>(
@@ -1283,23 +1275,16 @@ fn crawl_cell(
                     CRAWLING_STATUS_WIDTH,
                     row!(icon, label).spacing(3).align_y(Alignment::Center),
                 ),
-                format!("Crawler: {} remaining", crawling.label),
+                crawling.tooltip.clone(),
             )
         }
-        CrawlKind::Waiting => {
-            fixed_cell(CRAWLING_STATUS_WIDTH, tip(icon, "Crawler waiting"))
-        }
-        CrawlKind::Restoring => fixed_cell(
+        CrawlKind::Waiting
+        | CrawlKind::Restoring
+        | CrawlKind::Finished
+        | CrawlKind::Error => fixed_cell(
             CRAWLING_STATUS_WIDTH,
-            tip(icon, "Restoring crawler state"),
+            tip(icon, crawling.tooltip.clone()),
         ),
-        CrawlKind::Finished => fixed_cell(
-            CRAWLING_STATUS_WIDTH,
-            tip(icon, "Crawl finished"),
-        ),
-        CrawlKind::Error => {
-            fixed_cell(CRAWLING_STATUS_WIDTH, tip(icon, "Crawl failed"))
-        }
     }
 }
 
@@ -1349,11 +1334,14 @@ fn table_row<'a>(
         }
         _ => name_cell(muted_text(name).size(13)),
     };
-    let server_cell = fixed_cell(
-        SERVER_CODE_WIDTH,
-        muted_text(get_server_code(&entry.server_url))
-            .size(11)
-            .font(Font::MONOSPACE),
+    let server_cell = tip(
+        fixed_cell(
+            SERVER_CODE_WIDTH,
+            muted_text(get_server_code(&entry.server_url))
+                .size(11)
+                .font(Font::MONOSPACE),
+        ),
+        entry.server_url.clone(),
     );
     let active_ident = match &entry.kind {
         RowKind::Active(ident) => Some(*ident),

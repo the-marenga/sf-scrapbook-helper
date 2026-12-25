@@ -176,6 +176,61 @@ pub fn toolbar_button_style(
     }
 }
 
+fn toolbar_tinted_button_style(
+    theme: &Theme,
+    status: button::Status,
+    accent: Color,
+    hover_background: Color,
+) -> button::Style {
+    let palette = theme.extended_palette();
+    let (background, text_color) = match status {
+        button::Status::Hovered | button::Status::Pressed => (
+            Some(Background::Color(hover_background)),
+            accent,
+        ),
+        button::Status::Disabled => {
+            (None, palette.background.base.text.scale_alpha(0.3))
+        }
+        button::Status::Active => (None, accent),
+    };
+    button::Style {
+        background,
+        text_color,
+        border: Border {
+            radius: 5.0.into(),
+            ..Default::default()
+        },
+        shadow: Shadow::default(),
+        ..Default::default()
+    }
+}
+
+pub fn toolbar_success_button_style(
+    theme: &Theme,
+    status: button::Status,
+) -> button::Style {
+    let palette = theme.extended_palette();
+    toolbar_tinted_button_style(
+        theme,
+        status,
+        palette.success.base.color,
+        palette.success.weak.color,
+    )
+}
+
+pub fn toolbar_danger_button_style(
+    theme: &Theme,
+    status: button::Status,
+) -> button::Style {
+    let palette = theme.extended_palette();
+    toolbar_tinted_button_style(
+        theme,
+        status,
+        palette.danger.base.color,
+        palette.danger.weak.color,
+    )
+}
+
 pub fn toolbar_accent_button_style(
     theme: &Theme,
     status: button::Status,

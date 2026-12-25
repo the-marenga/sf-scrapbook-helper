@@ -173,6 +173,7 @@ pub enum CrawlKind {
 pub struct CrawlingDisplay {
     pub kind: CrawlKind,
     pub label: String,
+    pub tooltip: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -452,14 +453,17 @@ fn crawling_display(
         CrawlingStatus::Waiting => CrawlingDisplay {
             kind: CrawlKind::Waiting,
             label: "Waiting".into(),
+            tooltip: "Crawler waiting".into(),
         },
         CrawlingStatus::Restoring => CrawlingDisplay {
             kind: CrawlKind::Restoring,
             label: "Restoring".into(),
+            tooltip: "Restoring crawler state".into(),
         },
         CrawlingStatus::CrawlingFailed(_) => CrawlingDisplay {
             kind: CrawlKind::Error,
             label: "Error".into(),
+            tooltip: "Crawl failed".into(),
         },
         CrawlingStatus::Crawling { view, .. } => {
             let remaining = view.remaining;
@@ -467,15 +471,34 @@ fn crawling_display(
                 CrawlingDisplay {
                     kind: CrawlKind::Finished,
                     label: "Finished".into(),
+                    tooltip: "Crawl finished".into(),
                 }
             } else {
                 CrawlingDisplay {
                     kind: CrawlKind::Crawling,
-                    label: remaining
-                        .to_formatted_string(&config.num_format),
+                    label: compact_count(remaining),
+                    tooltip: format!(
+                        "Crawler: {} remaining",
+                        remaining
+                            .to_formatted_string(&config.num_format)
+                    ),
                 }
             }
         }
+    }
+}
+
+fn compact_count(count: usize) -> String {
+    if count < 1_000 {
+        count.to_string()
+    } else if count < 10_000 {
+        format!("{:.1}k", count as f64 / 1_000.0)
+    } else if count < 1_000_000 {
+        format!("{}k", count / 1_000)
+    } else if count < 10_000_000 {
+        format!("{:.1}M", count as f64 / 1_000_000.0)
+    } else {
+        format!("{}M", count / 1_000_000)
     }
 }
 
@@ -689,6 +712,14 @@ mod tests {
         assert_eq!(draft.get(BulkSetting::AutoBattle), TriChange::Disable);
         assert_eq!(TriChange::Disable.desired(), Some(false));
         assert_eq!(TriChange::Unchanged.desired(), None);
+    }
+
+    #[test]
+    fn compacts_large_crawl_counts() {
+        assert_eq!(compact_count(999), "999");
+        assert_eq!(compact_count(1_260), "1.3k");
+        assert_eq!(compact_count(12_400), "12k");
+        assert_eq!(compact_count(1_260_000), "1.3M");
     }
 
 }
