@@ -40,7 +40,9 @@ impl Helper {
             Message::Account(msg) => account::update(
                 &mut self.servers, &self.config, &mut self.current_view, msg,
             ),
-            Message::Crawling(msg) => self.handle_crawling(msg),
+            Message::Crawling(msg) => crawling::update(
+                &mut self.servers, &self.config, &self.current_view, msg,
+            ),
             Message::Settings(msg) => {
                 settings::update(&mut self.config, &mut self.current_view, msg)
             }
