@@ -529,7 +529,7 @@ async fn save_backup_command_emits_result_event() {
     .await
     .expect("timed out waiting for backup result");
     assert_eq!(error, None);
-    assert!(std::path::PathBuf::from(format!("{ident}.zhof")).exists());
+    assert!(std::path::PathBuf::from(format!("{ident}.zhof3")).exists());
 
     h.shutdown().await;
 }

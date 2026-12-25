@@ -7,7 +7,6 @@ edition = "2024"
 ahash = "0.8"
 chrono = "0.4"
 fastrand = "2.5"
-flate2 = { version = "1", features = ["zlib-rs"] }
 iced = { version = "0.14", default-features = false, features = [
     "tokio",
     "lazy",
@@ -35,6 +34,7 @@ log4rs = { version = "1.4.0", default-features = false, features = [
 nohash-hasher = "0.2"
 num-format = "0.4.4"
 open = "5.4"
+postcard = { version = "1", features = ["use-std"] }
 reqwest = { version = "0.13", features = ["gzip", "deflate", "json"] }
 semver = "1.0.28"
 serde = "1.0"
@@ -44,6 +44,7 @@ sf-api = { git = "https://github.com/the-marenga/sf-api" }
 titlecase = "3.6"
 tokio = { version = "1.55", default-features = false, features = ["fs", "macros", "rt", "sync", "time"] }
 toml = "1.2"
+zstd = { version = "0.14", default-features = false }
 
 [profile.release]
 strip = true
