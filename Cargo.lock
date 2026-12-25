@@ -3718,9 +3718,9 @@ version = "0.2.10"
 dependencies = [
  "ahash",
  "anyhow",
- "async-compression",
  "chrono",
  "fastrand",
+ "flate2",
  "iced",
  "iced_aw",
  "iced_fonts",

@@ -5,9 +5,9 @@ edition = "2024"
 
 [dependencies]
 ahash = "0.8"
-async-compression = { version = "0.4", features = ["zlib"] }
 chrono = "0.4"
 fastrand = "2.5"
+flate2 = { version = "1", features = ["zlib-rs"] }
 iced = { version = "0.14", default-features = false, features = [
     "tokio",
     "lazy",
