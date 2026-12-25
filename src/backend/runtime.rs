@@ -7,7 +7,7 @@ use std::{
 };
 
 use iced::futures::{SinkExt, Stream, future};
-use sf_api::session::Session;
+use sf_api::session::{PWHash, ServerConnection, Session};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::{MissedTickBehavior, interval},
@@ -17,16 +17,19 @@ use super::{
     account::{
         AccountCommand, AccountCriteria, AccountEvent, AccountInit, run_account,
     },
-    crawler::CrawlerHandle,
+    auth,
+    crawler::{self, CrawlCommand, CrawlEvent},
 };
 use crate::{
     AccountIdent, AttackTarget, CharacterInfo, Message, ServerID,
-    config::SFCharIdent,
+    config::{CharacterConfig, SFCharIdent},
     domain::{
+        crawl_queue::CrawlJobState,
         hof::{HofIndex, SharedHof},
         ranking::{calc_per_player_count, find_best},
     },
-    player::{AccountInfo, LureTarget},
+    message::{AccountMessage, CrawlingMessage, LoginMessage},
+    player::PlayerAuth,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -100,75 +103,52 @@ impl ImportStore {
     }
 }
 
-#[derive(Debug, Clone)]
-pub enum BackendEvent {
-    AccountSnapshot(Box<AccountInfo>),
-    ImportEntryAdded(ImportEntry),
-    PreferenceChanged {
+/// Everything the background runtime receives from the UI or from
+/// internally spawned tasks.
+pub enum Command {
+    LoginRegular {
         ident: AccountIdent,
-        auto_battle: Option<bool>,
-        auto_lure: Option<bool>,
+        server_id: ServerID,
+        server_url: String,
+        username: String,
+        name: String,
+        pw_hash: PWHash,
+        remember: bool,
+        char_config: CharacterConfig,
     },
-    CrawlThreadsChanged {
-        server: ServerID,
-        threads: usize,
+    LoginSf {
+        name: String,
+        pwhash: PWHash,
+        remember: bool,
+        auto_login: bool,
     },
-    ClipboardText(String),
-}
-
-enum BackendCommand {
+    LoginImported {
+        import_id: ImportID,
+        ident: AccountIdent,
+        server_id: ServerID,
+        server_url: String,
+        name: String,
+        char_config: CharacterConfig,
+    },
     AddAccount(Box<AccountInit>),
     RemoveAccount(AccountIdent),
-    Attack {
+    Account {
         ident: AccountIdent,
-        target: AttackTarget,
-    },
-    Lure {
-        ident: AccountIdent,
-        target: LureTarget,
-    },
-    SetMaxLevel {
-        ident: AccountIdent,
-        level: u16,
-    },
-    SetMaxUndergroundLevel {
-        ident: AccountIdent,
-        level: u16,
-    },
-    SetMaxAttributes {
-        ident: AccountIdent,
-        attributes: u32,
-    },
-    SetAutoBattle {
-        ident: AccountIdent,
-        state: bool,
-    },
-    SetAutoLure {
-        ident: AccountIdent,
-        state: bool,
+        command: AccountCommand,
     },
     CopyBattleOrder(AccountIdent),
     CopyBestLures(AccountIdent),
     RefreshRanking(AccountIdent),
-    RegisterCrawler {
-        server: ServerID,
-        crawler: CrawlerHandle,
-        hof: SharedHof,
+    StartCrawler {
+        server_id: ServerID,
+        job: Box<CrawlJobState>,
+        connection: ServerConnection,
+        base_name: String,
         threads: usize,
     },
-    UnregisterCrawler(ServerID),
-    SetCrawlThreads {
+    Crawl {
         server: ServerID,
-        threads: usize,
-    },
-    HofBatch {
-        server: ServerID,
-        invalid_accounts: Vec<String>,
-        finished: bool,
-    },
-    HofReset {
-        server: ServerID,
-        invalid_accounts: Vec<String>,
+        command: CrawlCommand,
     },
     SetAutoPoll(bool),
     SetBlacklistThreshold(usize),
@@ -180,212 +160,78 @@ enum BackendCommand {
     },
 }
 
+pub(super) enum RuntimeInput {
+    Account(AccountEvent),
+    Crawl(CrawlEvent),
+    Ui(Message),
+}
+
 #[derive(Clone)]
-pub struct BackendHandle {
-    commands: UnboundedSender<BackendCommand>,
-    import_store: ImportStore,
+pub struct RuntimeHandle {
+    commands: UnboundedSender<Command>,
 }
 
-impl BackendHandle {
-    pub fn add_account(&self, init: AccountInit) {
-        let _ = self
-            .commands
-            .send(BackendCommand::AddAccount(Box::new(init)));
-    }
-
-    pub fn remove_account(&self, ident: AccountIdent) {
-        let _ = self.commands.send(BackendCommand::RemoveAccount(ident));
-    }
-
-    pub fn attack(&self, ident: AccountIdent, target: AttackTarget) {
-        let _ = self.commands.send(BackendCommand::Attack { ident, target });
-    }
-
-    pub fn lure(&self, ident: AccountIdent, target: LureTarget) {
-        let _ = self.commands.send(BackendCommand::Lure { ident, target });
-    }
-
-    pub fn set_max_level(&self, ident: AccountIdent, level: u16) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetMaxLevel { ident, level });
-    }
-
-    pub fn set_max_underground_level(&self, ident: AccountIdent, level: u16) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetMaxUndergroundLevel { ident, level });
-    }
-
-    pub fn set_max_attributes(&self, ident: AccountIdent, attributes: u32) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetMaxAttributes { ident, attributes });
-    }
-
-    pub fn set_auto_battle(&self, ident: AccountIdent, state: bool) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetAutoBattle { ident, state });
-    }
-
-    pub fn set_auto_lure(&self, ident: AccountIdent, state: bool) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetAutoLure { ident, state });
-    }
-
-    pub fn copy_battle_order(&self, ident: AccountIdent) {
-        let _ = self.commands.send(BackendCommand::CopyBattleOrder(ident));
-    }
-
-    pub fn copy_best_lures(&self, ident: AccountIdent) {
-        let _ = self.commands.send(BackendCommand::CopyBestLures(ident));
-    }
-
-    pub fn refresh_ranking(&self, ident: AccountIdent) {
-        let _ = self.commands.send(BackendCommand::RefreshRanking(ident));
-    }
-
-    pub fn register_crawler(
-        &self,
-        server: ServerID,
-        crawler: CrawlerHandle,
-        hof: SharedHof,
-        threads: usize,
-    ) {
-        let _ = self.commands.send(BackendCommand::RegisterCrawler {
-            server,
-            crawler,
-            hof,
-            threads,
-        });
-    }
-
-    pub fn unregister_crawler(&self, server: ServerID) {
-        let _ = self
-            .commands
-            .send(BackendCommand::UnregisterCrawler(server));
-    }
-
-    pub fn set_crawl_threads(&self, server: ServerID, threads: usize) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetCrawlThreads { server, threads });
-    }
-
-    pub fn hof_batch(
-        &self,
-        server: ServerID,
-        invalid_accounts: Vec<String>,
-        finished: bool,
-    ) {
-        let _ = self.commands.send(BackendCommand::HofBatch {
-            server,
-            invalid_accounts,
-            finished,
-        });
-    }
-
-    pub fn hof_reset(&self, server: ServerID, invalid_accounts: Vec<String>) {
-        let _ = self.commands.send(BackendCommand::HofReset {
-            server,
-            invalid_accounts,
-        });
-    }
-
-    pub fn set_auto_poll(&self, value: bool) {
-        let _ = self.commands.send(BackendCommand::SetAutoPoll(value));
-    }
-
-    pub fn set_blacklist_threshold(&self, threshold: usize) {
-        let _ = self
-            .commands
-            .send(BackendCommand::SetBlacklistThreshold(threshold));
-    }
-
-    pub fn set_preference_by_name(
-        &self,
-        server: ServerID,
-        name: String,
-        auto_battle: Option<bool>,
-        auto_lure: Option<bool>,
-    ) {
-        let _ = self.commands.send(BackendCommand::SetPreferenceByName {
-            server,
-            name,
-            auto_battle,
-            auto_lure,
-        });
-    }
-
-    pub fn store_import_sessions(
-        &self,
-        sessions: Vec<Session>,
-    ) -> Vec<ImportEntry> {
-        self.import_store.store_sessions(sessions)
-    }
-
-    pub fn take_import_session(&self, id: ImportID) -> Option<Session> {
-        self.import_store.take(id)
+impl RuntimeHandle {
+    pub fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
     }
 }
 
-struct HubParts {
-    commands: UnboundedReceiver<BackendCommand>,
-    account_events: UnboundedReceiver<AccountEvent>,
-    account_event_tx: UnboundedSender<AccountEvent>,
+struct RuntimeParts {
+    commands: UnboundedReceiver<Command>,
+    command_tx: UnboundedSender<Command>,
+    inputs: UnboundedReceiver<RuntimeInput>,
+    input_tx: UnboundedSender<RuntimeInput>,
     import_store: ImportStore,
     blacklist_threshold: usize,
     auto_poll: bool,
 }
 
 #[derive(Clone)]
-pub struct BackendKey {
-    parts: Arc<Mutex<Option<HubParts>>>,
+pub struct RuntimeKey {
+    parts: Arc<Mutex<Option<RuntimeParts>>>,
 }
 
-impl PartialEq for BackendKey {
+impl PartialEq for RuntimeKey {
     fn eq(&self, _other: &Self) -> bool {
         true
     }
 }
 
-impl Eq for BackendKey {}
+impl Eq for RuntimeKey {}
 
-impl Hash for BackendKey {
+impl Hash for RuntimeKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         0x5f3759df_u32.hash(state);
     }
 }
 
-pub fn start_backend(
+pub fn start_runtime(
     blacklist_threshold: usize,
     auto_poll: bool,
-) -> (BackendHandle, BackendKey) {
-    let (commands_tx, commands) = unbounded_channel();
-    let (account_event_tx, account_events) = unbounded_channel();
-    let import_store = ImportStore::default();
-    let handle = BackendHandle {
-        commands: commands_tx,
-        import_store: import_store.clone(),
+) -> (RuntimeHandle, RuntimeKey) {
+    let (command_tx, commands) = unbounded_channel();
+    let (input_tx, inputs) = unbounded_channel();
+    let handle = RuntimeHandle {
+        commands: command_tx.clone(),
     };
-    let parts = HubParts {
+    let parts = RuntimeParts {
         commands,
-        account_events,
-        account_event_tx,
-        import_store,
+        command_tx,
+        inputs,
+        input_tx,
+        import_store: ImportStore::default(),
         blacklist_threshold,
         auto_poll,
     };
-    let key = BackendKey {
+    let key = RuntimeKey {
         parts: Arc::new(Mutex::new(Some(parts))),
     };
     (handle, key)
 }
 
-pub fn backend_stream(
-    key: &BackendKey,
+pub fn runtime_stream(
+    key: &RuntimeKey,
 ) -> impl Stream<Item = Message> + Send + use<> {
     let parts = key.parts.lock().unwrap().take();
     iced::stream::channel(64, async move |mut output| {
@@ -393,7 +239,7 @@ pub fn backend_stream(
             future::pending::<()>().await;
             return;
         };
-        run_hub(parts, &mut output).await;
+        run_runtime(parts, &mut output).await;
     })
 }
 
@@ -403,10 +249,11 @@ struct RankedResults {
     underworld_best: Vec<CharacterInfo>,
 }
 
-struct Hub {
-    commands: UnboundedReceiver<BackendCommand>,
-    account_events: UnboundedReceiver<AccountEvent>,
-    account_event_tx: UnboundedSender<AccountEvent>,
+struct Runtime {
+    commands: UnboundedReceiver<Command>,
+    command_tx: UnboundedSender<Command>,
+    inputs: UnboundedReceiver<RuntimeInput>,
+    input_tx: UnboundedSender<RuntimeInput>,
     import_store: ImportStore,
     blacklist_threshold: usize,
     auto_poll: bool,
@@ -416,18 +263,19 @@ struct Hub {
     hof: HashMap<ServerID, SharedHof>,
     invalid: HashMap<ServerID, HashSet<String>>,
     ranked: HashMap<AccountIdent, RankedResults>,
-    crawlers: HashMap<ServerID, CrawlerHandle>,
+    crawlers: HashMap<ServerID, UnboundedSender<CrawlCommand>>,
     crawl_threads: HashMap<ServerID, usize>,
     dirty: HashSet<AccountIdent>,
     last_ranked: HashMap<AccountIdent, Instant>,
 }
 
-impl Hub {
-    fn new(parts: HubParts) -> Self {
+impl Runtime {
+    fn new(parts: RuntimeParts) -> Self {
         Self {
             commands: parts.commands,
-            account_events: parts.account_events,
-            account_event_tx: parts.account_event_tx,
+            command_tx: parts.command_tx,
+            inputs: parts.inputs,
+            input_tx: parts.input_tx,
             import_store: parts.import_store,
             blacklist_threshold: parts.blacklist_threshold,
             auto_poll: parts.auto_poll,
@@ -462,7 +310,7 @@ impl Hub {
         &mut self,
         ident: AccountIdent,
         force: bool,
-    ) -> Option<BackendEvent> {
+    ) -> Option<Message> {
         if !force
             && self
                 .last_ranked
@@ -553,19 +401,19 @@ impl Hub {
         if !to_add.is_empty()
             && let Some(crawler) = self.crawlers.get(&server)
         {
-            crawler.enqueue_accounts(to_add);
+            let _ = crawler.send(CrawlCommand::EnqueueAccounts(to_add));
         }
 
         if (has_old || hof_is_empty)
             && threads == 0
             && let Some(crawler) = self.crawlers.get(&server)
         {
-            crawler.set_threads(1);
+            let _ = crawler.send(CrawlCommand::SetThreads(1));
             self.crawl_threads.insert(server, 1);
-            return Some(BackendEvent::CrawlThreadsChanged {
+            return Some(Message::Crawling(CrawlingMessage::ThreadsChanged {
                 server,
                 threads: 1,
-            });
+            }));
         }
         None
     }
@@ -574,15 +422,15 @@ impl Hub {
         &mut self,
         server: ServerID,
         force: bool,
-    ) -> Vec<BackendEvent> {
+    ) -> Vec<Message> {
         let ids = self.accounts_on_server(server);
-        let mut events = Vec::new();
+        let mut messages = Vec::new();
         for ident in ids {
-            if let Some(event) = self.rank_account(ident, force) {
-                events.push(event);
+            if let Some(msg) = self.rank_account(ident, force) {
+                messages.push(msg);
             }
         }
-        events
+        messages
     }
 
     fn copy_battle_order(&mut self, ident: AccountIdent) -> Option<String> {
@@ -668,261 +516,347 @@ impl Hub {
             self.send_account(ident, command());
         }
     }
-}
 
-async fn emit<S>(output: &mut S, event: BackendEvent) -> bool
-where
-    S: iced::futures::Sink<Message> + Unpin,
-{
-    output.send(Message::Backend(event)).await.is_ok()
-}
-
-async fn run_hub<S>(parts: HubParts, output: &mut S)
-where
-    S: iced::futures::Sink<Message> + Unpin,
-{
-    let mut hub = Hub::new(parts);
-    let mut rank_tick = interval(Duration::from_millis(250));
-    rank_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-
-    loop {
-        let mut events = Vec::new();
-        tokio::select! {
-            command = hub.commands.recv() => {
-                let Some(command) = command else {
-                    break;
+    fn handle_command(
+        &mut self,
+        command: Command,
+        messages: &mut Vec<Message>,
+    ) {
+        match command {
+            Command::LoginRegular {
+                ident,
+                server_id,
+                server_url,
+                username,
+                name,
+                pw_hash,
+                remember,
+                char_config,
+            } => {
+                let commands = self.command_tx.clone();
+                let inputs = self.input_tx.clone();
+                let auth = PlayerAuth::Normal(pw_hash.clone());
+                tokio::spawn(auth::finish_login(
+                    commands,
+                    inputs,
+                    ident,
+                    server_id,
+                    server_url,
+                    username,
+                    name,
+                    Some(pw_hash),
+                    None,
+                    auth,
+                    remember,
+                    char_config,
+                ));
+            }
+            Command::LoginSf {
+                name,
+                pwhash,
+                remember,
+                auto_login,
+            } => {
+                auth::spawn_sf_login(
+                    name,
+                    pwhash,
+                    remember,
+                    auto_login,
+                    self.import_store.clone(),
+                    self.input_tx.clone(),
+                );
+            }
+            Command::LoginImported {
+                import_id,
+                ident,
+                server_id,
+                server_url,
+                name,
+                char_config,
+            } => {
+                let Some(session) = self.import_store.take(import_id) else {
+                    messages.push(Message::Login(
+                        LoginMessage::LoggininFailure {
+                            ident,
+                            error: "imported session missing".to_string(),
+                        },
+                    ));
+                    return;
                 };
-                match command {
-                    BackendCommand::AddAccount(init) => {
-                        let mut init = *init;
-                        let ident = init.ident;
-                        init.auto_poll = hub.auto_poll;
-                        init.crawl_active =
-                            hub.crawlers.contains_key(&init.server_id);
-                        let (tx, rx) = unbounded_channel();
-                        hub.accounts.insert(ident, tx);
-                        hub.account_servers.insert(ident, init.server_id);
-                        tokio::spawn(run_account(
-                            init,
-                            rx,
-                            hub.account_event_tx.clone(),
-                        ));
-                    }
-                    BackendCommand::RemoveAccount(ident) => {
-                        if let Some(tx) = hub.accounts.remove(&ident) {
-                            let _ = tx.send(AccountCommand::Logout);
-                        }
-                        hub.account_servers.remove(&ident);
-                        hub.criteria.remove(&ident);
-                        hub.ranked.remove(&ident);
-                        hub.dirty.remove(&ident);
-                        hub.last_ranked.remove(&ident);
-                    }
-                    BackendCommand::Attack { ident, target } => {
-                        hub.send_account(ident, AccountCommand::Attack(target));
-                    }
-                    BackendCommand::Lure { ident, target } => {
-                        hub.send_account(ident, AccountCommand::Lure(target));
-                    }
-                    BackendCommand::SetMaxLevel { ident, level } => {
-                        hub.send_account(
-                            ident,
-                            AccountCommand::SetMaxLevel(level),
-                        );
-                    }
-                    BackendCommand::SetMaxUndergroundLevel { ident, level } => {
-                        hub.send_account(
-                            ident,
-                            AccountCommand::SetMaxUndergroundLevel(level),
-                        );
-                    }
-                    BackendCommand::SetMaxAttributes {
-                        ident, attributes,
-                    } => {
-                        hub.send_account(
-                            ident,
-                            AccountCommand::SetMaxAttributes(attributes),
-                        );
-                    }
-                    BackendCommand::SetAutoBattle { ident, state } => {
-                        hub.send_account(
+                let username = session.username().to_string();
+                let commands = self.command_tx.clone();
+                let inputs = self.input_tx.clone();
+                tokio::spawn(auth::finish_login(
+                    commands,
+                    inputs,
+                    ident,
+                    server_id,
+                    server_url,
+                    username,
+                    name,
+                    None,
+                    Some(session),
+                    PlayerAuth::SSO,
+                    false,
+                    char_config,
+                ));
+            }
+            Command::AddAccount(init) => {
+                let mut init = *init;
+                let ident = init.ident;
+                init.auto_poll = self.auto_poll;
+                init.crawl_active = self.crawlers.contains_key(&init.server_id);
+                let (tx, rx) = unbounded_channel();
+                self.accounts.insert(ident, tx);
+                self.account_servers.insert(ident, init.server_id);
+                tokio::spawn(run_account(init, rx, self.input_tx.clone()));
+            }
+            Command::RemoveAccount(ident) => {
+                if let Some(tx) = self.accounts.remove(&ident) {
+                    let _ = tx.send(AccountCommand::Logout);
+                }
+                self.account_servers.remove(&ident);
+                self.criteria.remove(&ident);
+                self.ranked.remove(&ident);
+                self.dirty.remove(&ident);
+                self.last_ranked.remove(&ident);
+            }
+            Command::Account { ident, command } => {
+                self.send_account(ident, command);
+            }
+            Command::CopyBattleOrder(ident) => {
+                if let Some(text) = self.copy_battle_order(ident) {
+                    messages.push(Message::Account(
+                        AccountMessage::ClipboardText(text),
+                    ));
+                }
+            }
+            Command::CopyBestLures(ident) => {
+                if let Some(text) = self.copy_best_lures(ident) {
+                    messages.push(Message::Account(
+                        AccountMessage::ClipboardText(text),
+                    ));
+                }
+            }
+            Command::RefreshRanking(ident) => {
+                if let Some(msg) = self.rank_account(ident, true) {
+                    messages.push(msg);
+                }
+            }
+            Command::StartCrawler {
+                server_id,
+                job,
+                connection,
+                base_name,
+                threads,
+            } => {
+                let job = *job;
+                let invalid: HashSet<String> =
+                    job.que.invalid_accounts.iter().cloned().collect();
+                let shared_hof = job.hof.clone();
+                let crawler = crawler::spawn_crawler(
+                    server_id,
+                    job,
+                    connection,
+                    base_name,
+                    threads,
+                    self.input_tx.clone(),
+                );
+                self.crawlers.insert(server_id, crawler);
+                self.hof.insert(server_id, shared_hof);
+                self.crawl_threads.insert(server_id, threads);
+                self.invalid.insert(server_id, invalid);
+                self.emit_accounts_on_server(server_id, || {
+                    AccountCommand::SetCrawlActive(true)
+                });
+                messages.extend(self.rank_accounts_on_server(server_id, true));
+            }
+            Command::Crawl { server, command } => {
+                if let CrawlCommand::SetThreads(threads) = &command {
+                    self.crawl_threads.insert(server, *threads);
+                }
+                if let Some(crawler) = self.crawlers.get(&server) {
+                    let _ = crawler.send(command);
+                }
+            }
+            Command::SetAutoPoll(enabled) => {
+                self.auto_poll = enabled;
+                for ident in self.accounts.keys().copied().collect::<Vec<_>>() {
+                    self.send_account(
+                        ident,
+                        AccountCommand::SetAutoPoll(enabled),
+                    );
+                }
+            }
+            Command::SetBlacklistThreshold(threshold) => {
+                self.blacklist_threshold = threshold;
+                for ident in self.accounts.keys().copied().collect::<Vec<_>>() {
+                    self.dirty.insert(ident);
+                }
+            }
+            Command::SetPreferenceByName {
+                server,
+                name,
+                auto_battle,
+                auto_lure,
+            } => {
+                let target = self.criteria.iter().find_map(|(ident, c)| {
+                    (c.server_id == server
+                        && c.name.trim().eq_ignore_ascii_case(name.trim()))
+                    .then_some(*ident)
+                });
+                if let Some(ident) = target {
+                    if let Some(state) = auto_battle {
+                        self.send_account(
                             ident,
                             AccountCommand::SetAutoBattle(state),
                         );
                     }
-                    BackendCommand::SetAutoLure { ident, state } => {
-                        hub.send_account(
+                    if let Some(state) = auto_lure {
+                        self.send_account(
                             ident,
                             AccountCommand::SetAutoLure(state),
                         );
                     }
-                    BackendCommand::CopyBattleOrder(ident) => {
-                        if let Some(text) = hub.copy_battle_order(ident) {
-                            events.push(BackendEvent::ClipboardText(text));
-                        }
+                }
+            }
+        }
+    }
+
+    fn handle_input(
+        &mut self,
+        input: RuntimeInput,
+        messages: &mut Vec<Message>,
+    ) {
+        match input {
+            RuntimeInput::Account(event) => match event {
+                AccountEvent::Snapshot(snapshot) => {
+                    let snapshot = *snapshot;
+                    if self.accounts.contains_key(&snapshot.ident) {
+                        messages.push(Message::Account(
+                            AccountMessage::Snapshot(Box::new(snapshot)),
+                        ));
                     }
-                    BackendCommand::CopyBestLures(ident) => {
-                        if let Some(text) = hub.copy_best_lures(ident) {
-                            events.push(BackendEvent::ClipboardText(text));
-                        }
-                    }
-                    BackendCommand::RefreshRanking(ident) => {
-                        if let Some(event) = hub.rank_account(ident, true) {
-                            events.push(event);
-                        }
-                    }
-                    BackendCommand::RegisterCrawler {
-                        server,
-                        crawler,
-                        hof,
-                        threads,
-                    } => {
-                        hub.crawlers.insert(server, crawler);
-                        hub.hof.insert(server, hof);
-                        hub.crawl_threads.insert(server, threads);
-                        hub.emit_accounts_on_server(server, || {
-                            AccountCommand::SetCrawlActive(true)
-                        });
-                        events.extend(hub.rank_accounts_on_server(server, true));
-                    }
-                    BackendCommand::UnregisterCrawler(server) => {
-                        hub.crawlers.remove(&server);
-                        hub.crawl_threads.remove(&server);
-                        hub.hof.remove(&server);
-                        hub.invalid.remove(&server);
-                        hub.emit_accounts_on_server(server, || {
-                            AccountCommand::SetCrawlActive(false)
-                        });
-                    }
-                    BackendCommand::SetCrawlThreads { server, threads } => {
-                        hub.crawl_threads.insert(server, threads);
-                    }
-                    BackendCommand::HofBatch {
-                        server,
-                        invalid_accounts,
-                        finished,
-                    } => {
-                        hub.invalid.insert(
-                            server,
-                            invalid_accounts.into_iter().collect(),
-                        );
-                        let ids = hub.accounts_on_server(server);
-                        for ident in ids {
-                            if let Some(event) =
-                                hub.rank_account(ident, finished)
-                            {
-                                events.push(event);
-                            }
-                        }
-                    }
-                    BackendCommand::HofReset {
-                        server,
-                        invalid_accounts,
-                    } => {
-                        hub.invalid.insert(
-                            server,
-                            invalid_accounts.into_iter().collect(),
-                        );
-                        events.extend(hub.rank_accounts_on_server(server, true));
-                    }
-                    BackendCommand::SetAutoPoll(enabled) => {
-                        hub.auto_poll = enabled;
-                        for ident in hub.accounts.keys().copied().collect::<Vec<_>>() {
-                            hub.send_account(
+                }
+                AccountEvent::Criteria(criteria) => {
+                    let ident = criteria.ident;
+                    let server = criteria.server_id;
+                    if self.accounts.contains_key(&ident) {
+                        self.criteria.insert(ident, criteria);
+                        if self.crawlers.contains_key(&server) {
+                            self.send_account(
                                 ident,
-                                AccountCommand::SetAutoPoll(enabled),
+                                AccountCommand::SetCrawlActive(true),
                             );
                         }
-                    }
-                    BackendCommand::SetBlacklistThreshold(threshold) => {
-                        hub.blacklist_threshold = threshold;
-                        for ident in hub.accounts.keys().copied().collect::<Vec<_>>() {
-                            hub.dirty.insert(ident);
-                        }
-                    }
-                    BackendCommand::SetPreferenceByName {
-                        server,
-                        name,
-                        auto_battle,
-                        auto_lure,
-                    } => {
-                        let target = hub.criteria.iter().find_map(|(ident, c)| {
-                            (c.server_id == server
-                                && c.name.trim().eq_ignore_ascii_case(name.trim()))
-                                .then_some(*ident)
-                        });
-                        if let Some(ident) = target {
-                            if let Some(state) = auto_battle {
-                                hub.send_account(
-                                    ident,
-                                    AccountCommand::SetAutoBattle(state),
-                                );
-                            }
-                            if let Some(state) = auto_lure {
-                                hub.send_account(
-                                    ident,
-                                    AccountCommand::SetAutoLure(state),
-                                );
-                            }
+                        if let Some(msg) = self.rank_account(ident, false) {
+                            messages.push(msg);
                         }
                     }
                 }
-            }
-            event = hub.account_events.recv() => {
-                let Some(event) = event else {
-                    break;
-                };
-                match event {
-                    AccountEvent::Snapshot(snapshot) => {
-                        let snapshot = *snapshot;
-                        if hub.accounts.contains_key(&snapshot.ident) {
-                            events.push(BackendEvent::AccountSnapshot(
-                                Box::new(snapshot),
-                            ));
-                        }
-                    }
-                    AccountEvent::Criteria(criteria) => {
-                        let ident = criteria.ident;
-                        let server = criteria.server_id;
-                        if hub.accounts.contains_key(&ident) {
-                            hub.criteria.insert(ident, criteria);
-                            if hub.crawlers.contains_key(&server) {
-                                hub.send_account(
-                                    ident,
-                                    AccountCommand::SetCrawlActive(true),
-                                );
-                            }
-                            if let Some(event) = hub.rank_account(ident, false) {
-                                events.push(event);
-                            }
-                        }
-                    }
-                    AccountEvent::PreferenceChanged {
-                        ident,
-                        auto_battle,
-                        auto_lure,
-                    } => {
-                        if hub.accounts.contains_key(&ident) {
-                            events.push(BackendEvent::PreferenceChanged {
+                AccountEvent::PreferenceChanged {
+                    ident,
+                    auto_battle,
+                    auto_lure,
+                } => {
+                    if self.accounts.contains_key(&ident) {
+                        messages.push(Message::Account(
+                            AccountMessage::PreferenceChanged {
                                 ident,
                                 auto_battle,
                                 auto_lure,
-                            });
-                        }
-                    }
-                    AccountEvent::SessionReleased { session, .. } => {
-                        let entry = hub.import_store.push(*session);
-                        events.push(BackendEvent::ImportEntryAdded(entry));
+                            },
+                        ));
                     }
                 }
+                AccountEvent::SessionReleased { session, .. } => {
+                    let entry = self.import_store.push(*session);
+                    messages.push(Message::Login(
+                        LoginMessage::ImportEntryAdded(entry),
+                    ));
+                }
+            },
+            RuntimeInput::Crawl(event) => match event {
+                CrawlEvent::HofBatch {
+                    server,
+                    invalid_accounts,
+                    finished,
+                } => {
+                    self.invalid
+                        .insert(server, invalid_accounts.into_iter().collect());
+                    let ids = self.accounts_on_server(server);
+                    for ident in ids {
+                        if let Some(msg) = self.rank_account(ident, finished) {
+                            messages.push(msg);
+                        }
+                    }
+                }
+                CrawlEvent::HofReset {
+                    server,
+                    invalid_accounts,
+                } => {
+                    self.invalid
+                        .insert(server, invalid_accounts.into_iter().collect());
+                    messages.extend(self.rank_accounts_on_server(server, true));
+                }
+                CrawlEvent::Failed { server, error } => {
+                    self.crawlers.remove(&server);
+                    self.crawl_threads.remove(&server);
+                    self.hof.remove(&server);
+                    self.invalid.remove(&server);
+                    self.emit_accounts_on_server(server, || {
+                        AccountCommand::SetCrawlActive(false)
+                    });
+                    messages.push(Message::Crawling(
+                        CrawlingMessage::CrawlFailed { server, error },
+                    ));
+                }
+                CrawlEvent::BackupDone { server, error } => {
+                    messages.push(Message::Crawling(
+                        CrawlingMessage::BackupRes { server, error },
+                    ));
+                }
+            },
+            RuntimeInput::Ui(message) => messages.push(message),
+        }
+    }
+}
+
+async fn run_runtime<S>(parts: RuntimeParts, output: &mut S)
+where
+    S: iced::futures::Sink<Message> + Unpin,
+{
+    let mut runtime = Runtime::new(parts);
+    auth::spawn_sso_providers(
+        runtime.import_store.clone(),
+        runtime.input_tx.clone(),
+    );
+    let mut rank_tick = interval(Duration::from_millis(250));
+    rank_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        let mut messages = Vec::new();
+        tokio::select! {
+            command = runtime.commands.recv() => {
+                let Some(command) = command else {
+                    break;
+                };
+                runtime.handle_command(command, &mut messages);
+            }
+            input = runtime.inputs.recv() => {
+                let Some(input) = input else {
+                    break;
+                };
+                runtime.handle_input(input, &mut messages);
             }
             _ = rank_tick.tick() => {
-                let due: Vec<_> = hub
+                let due: Vec<_> = runtime
                     .dirty
                     .iter()
                     .copied()
                     .filter(|ident| {
-                        hub.last_ranked
+                        runtime
+                            .last_ranked
                             .get(ident)
                             .is_none_or(|time| {
                                 time.elapsed() >= Duration::from_millis(500)
@@ -930,16 +864,16 @@ where
                     })
                     .collect();
                 for ident in due {
-                    hub.dirty.remove(&ident);
-                    if let Some(event) = hub.rank_account(ident, true) {
-                        events.push(event);
+                    runtime.dirty.remove(&ident);
+                    if let Some(msg) = runtime.rank_account(ident, true) {
+                        messages.push(msg);
                     }
                 }
             }
         }
 
-        for event in events {
-            if !emit(output, event).await {
+        for message in messages {
+            if output.send(message).await.is_err() {
                 return;
             }
         }
@@ -1000,15 +934,14 @@ mod tests {
         }
     }
 
-    fn test_hub(threshold: usize) -> Hub {
-        let (_commands_tx, commands) = unbounded_channel();
-        let (account_event_tx, account_events) = unbounded_channel();
-        let (actor_tx, _actor_rx) = unbounded_channel::<AccountCommand>();
-        drop(actor_tx);
-        Hub::new(HubParts {
+    fn test_runtime(threshold: usize) -> Runtime {
+        let (command_tx, commands) = unbounded_channel();
+        let (input_tx, inputs) = unbounded_channel();
+        Runtime::new(RuntimeParts {
             commands,
-            account_events,
-            account_event_tx,
+            command_tx,
+            inputs,
+            input_tx,
             import_store: ImportStore::default(),
             blacklist_threshold: threshold,
             auto_poll: false,
@@ -1052,21 +985,22 @@ mod tests {
     fn rank_account_sends_ranked_best_and_uses_invalid_list() {
         let server = ServerID(7);
         let account = ident(server, 1);
-        let mut hub = test_hub(2);
+        let mut runtime = test_runtime(2);
         let (tx, mut rx) = unbounded_channel();
-        hub.accounts.insert(account, tx);
-        hub.account_servers.insert(account, server);
-        hub.criteria.insert(account, criteria(account, server));
+        runtime.accounts.insert(account, tx);
+        runtime.account_servers.insert(account, server);
+        runtime.criteria.insert(account, criteria(account, server));
         let mut hof = HofIndex::default();
         hof.insert(character(1, "best", 100, &[1, 2], false));
         hof.insert(character(2, "invalid", 110, &[1, 2, 3, 4], false));
         hof.insert(character(3, "too-high", 200, &[1, 2, 3, 4], false));
-        hub.hof.insert(server, shared_hof(hof));
-        hub.invalid
+        runtime.hof.insert(server, shared_hof(hof));
+        runtime
+            .invalid
             .insert(server, ["invalid".to_string()].into_iter().collect());
 
-        let event = hub.rank_account(account, true);
-        assert!(event.is_none());
+        let msg = runtime.rank_account(account, true);
+        assert!(msg.is_none());
 
         let command = rx.try_recv().expect("SetBest command");
         match command {
@@ -1083,26 +1017,26 @@ mod tests {
             }
             other => panic!("unexpected command: {other:?}"),
         }
-        assert!(hub.ranked.contains_key(&account));
+        assert!(runtime.ranked.contains_key(&account));
     }
 
     #[test]
     fn copy_battle_order_and_best_lures_format_ranked_results() {
         let server = ServerID(8);
         let account = ident(server, 1);
-        let mut hub = test_hub(2);
+        let mut runtime = test_runtime(2);
         let (tx, _rx) = unbounded_channel();
-        hub.accounts.insert(account, tx);
-        hub.account_servers.insert(account, server);
+        runtime.accounts.insert(account, tx);
+        runtime.account_servers.insert(account, server);
         let mut crit = criteria(account, server);
         crit.underworld_max_level = Some(250);
-        hub.criteria.insert(account, crit);
+        runtime.criteria.insert(account, crit);
         let mut hof = HofIndex::default();
         hof.insert(character(1, "best", 100, &[1, 2], true));
-        hub.hof.insert(server, shared_hof(hof.clone()));
-        hub.invalid.insert(server, HashSet::new());
+        runtime.hof.insert(server, shared_hof(hof.clone()));
+        runtime.invalid.insert(server, HashSet::new());
         let best_info = hof.player_info.get(&1).unwrap().clone();
-        hub.ranked.insert(
+        runtime.ranked.insert(
             account,
             RankedResults {
                 scrapbook_best: vec![AttackTarget {
@@ -1116,9 +1050,9 @@ mod tests {
             },
         );
 
-        let order = hub.copy_battle_order(account).unwrap();
+        let order = runtime.copy_battle_order(account).unwrap();
         assert!(order.starts_with("best"));
-        let lures = hub.copy_best_lures(account).unwrap();
+        let lures = runtime.copy_best_lures(account).unwrap();
         assert!(lures.contains("lvl: 100"));
         assert!(lures.contains("name: best"));
         assert!(!lures.contains("name: old"));

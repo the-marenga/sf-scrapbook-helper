@@ -40,7 +40,7 @@ use log4rs::{
 use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
 use serde::Deserialize;
-use server::{CrawlingStatus, ServerInfo, Servers};
+use server::Servers;
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
@@ -95,10 +95,8 @@ struct App {
     config: Config,
     should_update: bool,
     class_images: ClassImages,
-    backend: backend::BackendHandle,
-    backend_key: backend::BackendKey,
-    auth: backend::AuthHandle,
-    auth_key: backend::AuthKey,
+    runtime: backend::RuntimeHandle,
+    runtime_key: backend::RuntimeKey,
 }
 
 // Disambiguates running subscriptions
@@ -311,10 +309,9 @@ fn get_server_code(server: &str) -> String {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
-        let (backend, backend_key) = backend::start_backend(
+        let (runtime, runtime_key) = backend::start_runtime(
             config.blacklist_threshold, config.auto_poll,
         );
-        let (auth, auth_key) = backend::start_auth(backend.clone());
         let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
@@ -338,10 +335,8 @@ impl App {
             should_update: false,
             class_images: ClassImages::new(),
             config,
-            backend,
-            backend_key,
-            auth,
-            auth_key,
+            runtime,
+            runtime_key,
         };
 
         let fetch_update =
@@ -463,30 +458,11 @@ impl App {
         }
 
         subs.push(Subscription::run_with(
-            self.backend_key.clone(),
-            backend::backend_stream,
-        ));
-        subs.push(Subscription::run_with(
-            self.auth_key.clone(),
-            backend::auth_stream,
+            self.runtime_key.clone(),
+            backend::runtime_stream,
         ));
 
         Subscription::batch(subs)
-    }
-}
-
-impl ServerInfo {
-    pub fn set_threads(&mut self, new_count: usize) -> Task<Message> {
-        let CrawlingStatus::Crawling {
-            threads, crawler, ..
-        } = &mut self.crawling
-        else {
-            return Task::none();
-        };
-
-        *threads = new_count;
-        crawler.set_threads(new_count);
-        Task::none()
     }
 }
 
