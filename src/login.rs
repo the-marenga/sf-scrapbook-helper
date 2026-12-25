@@ -19,8 +19,11 @@ use tokio::time::sleep;
 
 use crate::{
     AccountID, AccountIdent, AccountInfo, AccountPage, Helper, View,
-    config::AccountConfig, get_server_code, message::Message,
-    server::ServerIdent, top_bar,
+    config::AccountConfig,
+    get_server_code,
+    message::{LoginMessage, Message, OverviewMessage, SystemMessage},
+    server::ServerIdent,
+    top_bar,
 };
 
 pub struct LoginState {
@@ -74,7 +77,9 @@ impl LoginState {
                 button::secondary
             });
             button
-                .on_press(Message::LoginViewChanged(filter))
+                .on_press(Message::Login(LoginMessage::LoginViewChanged(
+                    filter,
+                )))
                 .padding(4)
         };
 
@@ -118,7 +123,7 @@ impl LoginState {
         let top_bar = top_bar(
             login_selection.into(),
             if has_active {
-                Some(Message::ViewOverview)
+                Some(Message::Overview(OverviewMessage::ViewOverview))
             } else {
                 None
             },
@@ -127,20 +132,25 @@ impl LoginState {
         let current_login = match self.login_typ {
             LoginType::SFAccount => {
                 let title = text("S&F Account Login").size(20);
-                let name_input = text_input("Username", &self.name)
-                    .on_input(Message::LoginNameInputChange);
+                let name_input =
+                    text_input("Username", &self.name).on_input(|v| {
+                        Message::Login(LoginMessage::LoginNameInputChange(v))
+                    });
 
                 let pw_input = text_input("Password", &self.password)
-                    .on_input(Message::LoginPWInputChange)
-                    .on_submit(Message::LoginSFSubmit)
+                    .on_input(|v| {
+                        Message::Login(LoginMessage::LoginPWInputChange(v))
+                    })
+                    .on_submit(Message::Login(LoginMessage::LoginSFSubmit))
                     .secure(true);
 
-                let sso_login_button =
-                    button("Login").on_press(Message::LoginSFSubmit).padding(4);
+                let sso_login_button = button("Login")
+                    .on_press(Message::Login(LoginMessage::LoginSFSubmit))
+                    .padding(4);
 
                 let remember_me = checkbox(self.remember_me)
                     .label("Remember me")
-                    .on_toggle(Message::RememberMe);
+                    .on_toggle(|v| Message::Login(LoginMessage::RememberMe(v)));
                 let options_row = row!(remember_me)
                     .width(Length::Fill)
                     .align_y(Alignment::Start);
@@ -165,22 +175,30 @@ impl LoginState {
             LoginType::Regular => {
                 let title: widget::text::Text<'_, Theme, Renderer> =
                     text("Login").size(20);
-                let name_input = text_input("Username", &self.name)
-                    .on_input(Message::LoginNameInputChange);
+                let name_input =
+                    text_input("Username", &self.name).on_input(|v| {
+                        Message::Login(LoginMessage::LoginNameInputChange(v))
+                    });
                 let pw_input = text_input("Password", &self.password)
-                    .on_input(Message::LoginPWInputChange)
-                    .on_submit(Message::LoginRegularSubmit)
+                    .on_input(|v| {
+                        Message::Login(LoginMessage::LoginPWInputChange(v))
+                    })
+                    .on_submit(Message::Login(LoginMessage::LoginRegularSubmit))
                     .secure(true);
                 let server_input = text_input("f1.sfgame.net", &self.server)
-                    .on_input(Message::LoginServerChange)
-                    .on_submit(Message::LoginRegularSubmit);
+                    .on_input(|v| {
+                        Message::Login(LoginMessage::LoginServerChange(v))
+                    })
+                    .on_submit(Message::Login(
+                        LoginMessage::LoginRegularSubmit,
+                    ));
                 let regular_login_button = button("Login")
-                    .on_press(Message::LoginRegularSubmit)
+                    .on_press(Message::Login(LoginMessage::LoginRegularSubmit))
                     .padding(4);
 
                 let remember_me = checkbox(self.remember_me)
                     .label("Remember me")
-                    .on_toggle(Message::RememberMe);
+                    .on_toggle(|v| Message::Login(LoginMessage::RememberMe(v)));
                 let options_row = row!(remember_me)
                     .width(Length::Fill)
                     .align_y(Alignment::Start);
@@ -197,7 +215,9 @@ impl LoginState {
                 let info: Element<Message> =
                     match &*self.steam_sso.lock().unwrap() {
                         SSOStatus::Waiting { url } => button(text("Login"))
-                            .on_press(Message::OpenLink(url.to_string()))
+                            .on_press(Message::System(SystemMessage::OpenLink(
+                                url.to_string(),
+                            )))
                             .into(),
                         _ => text("Waiting...").into(),
                     };
@@ -212,7 +232,9 @@ impl LoginState {
                 let info: Element<Message> =
                     match &*self.google_sso.lock().unwrap() {
                         SSOStatus::Waiting { url } => button(text("Login"))
-                            .on_press(Message::OpenLink(url.to_string()))
+                            .on_press(Message::System(SystemMessage::OpenLink(
+                                url.to_string(),
+                            )))
                             .into(),
                         _ => text("Waiting...").into(),
                     };
@@ -230,10 +252,11 @@ impl LoginState {
                 for acc in accounts {
                     match &acc {
                         AccountConfig::Regular { name, server, .. } => {
-                            let login_msg = Message::Login {
-                                account: acc.clone(),
-                                auto_login: false,
-                            };
+                            let login_msg =
+                                Message::Login(LoginMessage::Login {
+                                    account: acc.clone(),
+                                    auto_login: false,
+                                });
 
                             // TODO: Make sure they can not login twice
 
@@ -254,10 +277,11 @@ impl LoginState {
                             accounts_col = accounts_col.push(button);
                         }
                         AccountConfig::SF { name, .. } => {
-                            let login_msg = Message::Login {
-                                account: acc.clone(),
-                                auto_login: false,
-                            };
+                            let login_msg =
+                                Message::Login(LoginMessage::Login {
+                                    account: acc.clone(),
+                                    auto_login: false,
+                                });
 
                             let button = button(
                                 row!(
@@ -317,9 +341,9 @@ impl LoginState {
                     })
                     .on_press_maybe(match active.status {
                         SSOLoginStatus::Loading => None,
-                        SSOLoginStatus::Success => {
-                            Some(Message::LoginViewChanged(LoginType::SSOChars))
-                        }
+                        SSOLoginStatus::Success => Some(Message::Login(
+                            LoginMessage::LoginViewChanged(LoginType::SSOChars),
+                        )),
                     });
 
                     col = col.push(button);
@@ -351,7 +375,7 @@ impl LoginState {
                         .width(Length::Fill),
                     )
                     .width(Length::Fill)
-                    .on_press(Message::SSOImport { pos });
+                    .on_press(Message::Login(LoginMessage::SSOImport { pos }));
 
                     col = col.push(button);
                 }
@@ -512,16 +536,18 @@ impl Helper {
                 Ok((gs, Box::new(session)))
             },
             move |a: Result<_, SFError>| match a {
-                Ok((gs, session)) => Message::LoggininSuccess {
-                    ident: account_ident,
-                    gs,
-                    session,
-                    remember,
-                },
-                Err(err) => Message::LoggininFailure {
+                Ok((gs, session)) => {
+                    Message::Login(LoginMessage::LoggininSuccess {
+                        ident: account_ident,
+                        gs,
+                        session,
+                        remember,
+                    })
+                }
+                Err(err) => Message::Login(LoginMessage::LoggininFailure {
                     ident: account_ident,
                     error: err.to_string(),
-                },
+                }),
             },
         )
     }
@@ -556,17 +582,17 @@ impl Helper {
                 account.characters().await.into_iter().flatten().collect()
             },
             move |res| match res {
-                Ok(chars) => Message::SSOLoginSuccess {
+                Ok(chars) => Message::Login(LoginMessage::SSOLoginSuccess {
                     name,
                     pass: pwhash,
                     chars,
                     remember: remember_sf,
                     auto_login,
-                },
-                Err(error) => Message::SSOLoginFailure {
+                }),
+                Err(error) => Message::Login(LoginMessage::SSOLoginFailure {
                     name,
                     error: error.to_string(),
-                },
+                }),
             },
         )
     }

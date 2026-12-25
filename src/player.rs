@@ -13,8 +13,10 @@ use sf_api::{
 use tokio::time::sleep;
 
 use crate::{
-    AccountIdent, AttackTarget, CharacterInfo, config::CharacterConfig,
-    login::PlayerAuth, message::Message,
+    AccountIdent, AttackTarget, CharacterInfo,
+    config::CharacterConfig,
+    login::PlayerAuth,
+    message::{AccountMessage, Message},
 };
 
 pub struct AccountInfo {
@@ -168,7 +170,9 @@ impl AutoAttackChecker {
         tokio::time::sleep(Duration::from_millis(fastrand::u64(1000..=3000)))
             .await;
 
-        Message::AutoBattlePossible { ident: self.ident }
+        Message::Account(AccountMessage::AutoBattlePossible {
+            ident: self.ident,
+        })
     }
 }
 
@@ -194,13 +198,13 @@ impl AutoLureChecker {
                 5000..=10_000,
             )))
             .await;
-            return Message::AutoLureIdle;
+            return Message::Account(AccountMessage::AutoLureIdle);
         };
 
         tokio::time::sleep(Duration::from_millis(fastrand::u64(3000..=5000)))
             .await;
 
-        Message::AutoLurePossible { ident: self.ident }
+        Message::Account(AccountMessage::AutoLurePossible { ident: self.ident })
     }
 }
 
@@ -218,7 +222,11 @@ impl AutoPoll {
             let res = lock.take_session("Auto Poll");
             match res {
                 Some(res) => res,
-                None => return Message::PlayerNotPolled { ident: self.ident },
+                None => {
+                    return Message::Account(AccountMessage::PlayerNotPolled {
+                        ident: self.ident,
+                    });
+                }
             }
         };
 
@@ -228,28 +236,30 @@ impl AutoPoll {
             .send_command(&sf_api::command::Command::Update)
             .await
         else {
-            return Message::PlayerCommandFailed {
+            return Message::Account(AccountMessage::PlayerCommandFailed {
                 ident: self.ident,
                 session,
                 attempt: 0,
-            };
+            });
         };
         let mut lock = self.player_status.lock().unwrap();
         let gs = match &mut *lock {
             AccountStatus::Busy(gs, _) => gs,
             _ => {
                 lock.put_session(session);
-                return Message::PlayerNotPolled { ident: self.ident };
+                return Message::Account(AccountMessage::PlayerNotPolled {
+                    ident: self.ident,
+                });
             }
         };
         if gs.update(resp).is_err() {
-            return Message::PlayerCommandFailed {
+            return Message::Account(AccountMessage::PlayerCommandFailed {
                 ident: self.ident,
                 session,
                 attempt: 0,
-            };
+            });
         }
         lock.put_session(session);
-        Message::PlayerPolled { ident: self.ident }
+        Message::Account(AccountMessage::PlayerPolled { ident: self.ident })
     }
 }

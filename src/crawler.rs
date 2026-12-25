@@ -12,7 +12,7 @@ use sf_api::{
 use tokio::{sync::RwLock, time::sleep};
 
 use self::backup::ZHofBackup;
-use crate::*;
+use crate::{message::CrawlingMessage, *};
 
 #[derive(Clone)]
 pub struct Crawler {
@@ -64,7 +64,7 @@ impl Crawler {
             CrawlAction::Wait => {
                 drop(session);
                 sleep(Duration::from_secs(1)).await;
-                Message::CrawlerIdle
+                Message::Crawling(CrawlingMessage::CrawlerIdle)
             }
             CrawlAction::Page(page, _) => {
                 let cmd = Command::HallOfFamePage { page: *page };
@@ -75,22 +75,24 @@ impl Crawler {
                         if error == CrawlerError::RateLimit {
                             sleep_until_rate_limit_reset().await;
                         }
-                        return Message::CrawlerUnable {
-                            server: self.server_id,
-                            action,
-                            error,
-                        };
+                        return Message::Crawling(
+                            CrawlingMessage::CrawlerUnable {
+                                server: self.server_id,
+                                action,
+                                error,
+                            },
+                        );
                     }
                 };
                 drop(session);
                 let mut gs = self.state.gs.lock().unwrap();
                 if let Err(e) = gs.update(resp) {
                     let error = CrawlerError::from_err(e);
-                    return Message::CrawlerUnable {
+                    return Message::Crawling(CrawlingMessage::CrawlerUnable {
                         server: self.server_id,
                         action,
                         error,
-                    };
+                    });
                 };
 
                 let mut lock = self.que.lock().unwrap();
@@ -112,7 +114,7 @@ impl Crawler {
                     }
                 }
                 lock.in_flight_pages.retain(|a| a != page);
-                Message::PageCrawled
+                Message::Crawling(CrawlingMessage::PageCrawled)
             }
             CrawlAction::Character(name, que_id) => {
                 let cmd = Command::ViewPlayer {
@@ -125,22 +127,24 @@ impl Crawler {
                         if error == CrawlerError::RateLimit {
                             sleep_until_rate_limit_reset().await;
                         }
-                        return Message::CrawlerUnable {
-                            server: self.server_id,
-                            action,
-                            error,
-                        };
+                        return Message::Crawling(
+                            CrawlingMessage::CrawlerUnable {
+                                server: self.server_id,
+                                action,
+                                error,
+                            },
+                        );
                     }
                 };
                 drop(session);
                 let mut gs = self.state.gs.lock().unwrap();
                 if let Err(e) = gs.update(&resp) {
                     let error = CrawlerError::from_err(e);
-                    return Message::CrawlerUnable {
+                    return Message::Crawling(CrawlingMessage::CrawlerUnable {
                         server: self.server_id,
                         action,
                         error,
-                    };
+                    });
                 }
 
                 let character = match gs.lookup.remove_name(name) {
@@ -181,14 +185,16 @@ impl Crawler {
                             lock.in_flight_accounts.remove(name);
                             lock.invalid_accounts.push(name.to_string());
                         }
-                        return Message::CrawlerNoPlayerResult;
+                        return Message::Crawling(
+                            CrawlingMessage::CrawlerNoPlayerResult,
+                        );
                     }
                 };
-                Message::CharacterCrawled {
+                Message::Crawling(CrawlingMessage::CharacterCrawled {
                     server: self.server_id,
                     que_id: *que_id,
                     character,
-                }
+                })
             }
             CrawlAction::InitTodo => {
                 drop(session);
@@ -200,7 +206,7 @@ impl Crawler {
                 que.todo_pages = (0..pages).collect();
                 let order = que.order;
                 order.apply_order(&mut que.todo_pages);
-                Message::CrawlerIdle
+                Message::Crawling(CrawlingMessage::CrawlerIdle)
             }
         }
     }

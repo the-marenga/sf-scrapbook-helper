@@ -1,0 +1,40 @@
+pub mod account;
+pub mod crawling;
+pub mod login;
+pub mod overview;
+pub mod settings;
+pub mod system;
+
+pub use account::Message as AccountMessage;
+pub use crawling::Message as CrawlingMessage;
+pub use login::Message as LoginMessage;
+pub use overview::Message as OverviewMessage;
+pub use settings::Message as SettingsMessage;
+pub use system::Message as SystemMessage;
+
+use iced::Task;
+
+use crate::Helper;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Login(login::Message),
+    Overview(overview::Message),
+    Account(account::Message),
+    Crawling(crawling::Message),
+    Settings(settings::Message),
+    System(system::Message),
+}
+
+impl Helper {
+    pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Login(msg) => self.handle_login(msg),
+            Message::Overview(msg) => self.handle_overview(msg),
+            Message::Account(msg) => self.handle_account(msg),
+            Message::Crawling(msg) => self.handle_crawling(msg),
+            Message::Settings(msg) => self.handle_settings(msg),
+            Message::System(msg) => self.handle_system(msg),
+        }
+    }
+}

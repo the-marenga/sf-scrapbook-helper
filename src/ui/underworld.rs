@@ -9,7 +9,7 @@ use super::view_crawling;
 use crate::{
     ClassImages,
     config::Config,
-    message::Message,
+    message::{AccountMessage, Message},
     player::{AccountInfo, AccountStatus},
     server::ServerInfo,
 };
@@ -76,10 +76,10 @@ pub fn view_underworld<'a>(
     ));
     let aid = player.ident;
     let max_lvl = number_input(&info.max_level, 0..=9999, move |nv| {
-        Message::PlayerSetMaxUndergroundLvl {
+        Message::Account(AccountMessage::PlayerSetMaxUndergroundLvl {
             ident: aid,
             lvl: nv,
-        }
+        })
     });
     let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
         .align_y(Alignment::Center);
@@ -87,16 +87,18 @@ pub fn view_underworld<'a>(
     left_col = left_col.push(
         checkbox(info.auto_lure)
             .label("Auto Lure")
-            .on_toggle(|a| Message::AutoLure {
-                ident: player.ident,
-                state: a,
+            .on_toggle(|a| {
+                Message::Account(AccountMessage::AutoLure {
+                    ident: player.ident,
+                    state: a,
+                })
             })
             .size(20),
     );
     left_col = left_col.push(button("Copy Targets").on_press(
-        Message::CopyBestLures {
+        Message::Account(AccountMessage::CopyBestLures {
             ident: player.ident,
-        },
+        }),
     ));
 
     if !info.attack_log.is_empty() {
@@ -164,13 +166,13 @@ pub fn view_underworld<'a>(
                 if info.underworld.lured_today >= 5 {
                     None
                 } else {
-                    Some(Message::PlayerLure {
+                    Some(Message::Account(AccountMessage::PlayerLure {
                         ident: player.ident,
                         target: LureTarget {
                             uid: v.uid,
                             name: v.name.clone(),
                         },
-                    })
+                    }))
                 }
             ))
             .align_x(Alignment::Center)

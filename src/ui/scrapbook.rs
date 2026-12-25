@@ -13,7 +13,7 @@ use super::{remaining_minutes, view_crawling};
 use crate::{
     ClassImages,
     config::Config,
-    message::Message,
+    message::{AccountMessage, Message},
     player::{AccountInfo, AccountStatus},
     server::ServerInfo,
 };
@@ -87,10 +87,10 @@ pub fn view_scrapbook<'a>(
 
     let aid = player.ident;
     let max_lvl = number_input(&si.max_level, 0..=9999, move |nv| {
-        Message::PlayerSetMaxLvl {
+        Message::Account(AccountMessage::PlayerSetMaxLvl {
             ident: aid,
             max: nv,
-        }
+        })
     });
 
     let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
@@ -99,10 +99,10 @@ pub fn view_scrapbook<'a>(
 
     let max_attributes =
         number_input(&si.max_attributes, 0..=9_999_999, move |nv| {
-            Message::PlayerSetMaxAttributes {
+            Message::Account(AccountMessage::PlayerSetMaxAttributes {
                 ident: aid,
                 max: nv,
-            }
+            })
         });
 
     let max_attributes =
@@ -127,17 +127,19 @@ pub fn view_scrapbook<'a>(
     left_col = left_col.push(
         checkbox(si.auto_battle)
             .label("Auto Battle")
-            .on_toggle(|a| Message::AutoBattle {
-                ident: player.ident,
-                state: a,
+            .on_toggle(|a| {
+                Message::Account(AccountMessage::AutoBattle {
+                    ident: player.ident,
+                    state: a,
+                })
             })
             .size(20),
     );
 
     left_col = left_col.push(button("Copy Optimal Battle Order").on_press(
-        Message::CopyBattleOrder {
+        Message::Account(AccountMessage::CopyBattleOrder {
             ident: player.ident,
-        },
+        }),
     ));
 
     if !si.attack_log.is_empty() {
@@ -208,10 +210,12 @@ pub fn view_scrapbook<'a>(
         );
 
         target_list = target_list.push(row!(
-            column!(button("Attack").on_press(Message::PlayerAttack {
-                ident: player.ident,
-                target: v.to_owned()
-            }))
+            column!(button("Attack").on_press(Message::Account(
+                AccountMessage::PlayerAttack {
+                    ident: player.ident,
+                    target: v.to_owned()
+                }
+            )))
             .align_x(Alignment::Center)
             .width(Length::FillPortion(5)),
             text(v.missing)
