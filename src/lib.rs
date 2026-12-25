@@ -45,10 +45,7 @@ use server::Servers;
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
-use crate::{
-    message::{LoginMessage, Message, SystemMessage},
-    overview::ActionSelection,
-};
+use crate::message::{LoginMessage, Message, SystemMessage};
 pub const PER_PAGE: usize = 51;
 
 pub fn run() -> iced::Result {
@@ -268,6 +265,7 @@ pub enum View {
         server_url: String,
         name: String,
     },
+    AccountSettings,
     Settings,
 }
 
@@ -279,20 +277,46 @@ pub enum AccountPage {
 }
 
 fn get_server_code(server: &str) -> String {
-    let server = server.trim_start_matches("https:");
-    let server = server.trim_start_matches("http:");
-    let server = server.replace('/', "");
-    let mut parts = server.split('.');
-    let a = parts.next();
-    _ = parts.next();
-    let b = parts.next();
+    let lower = server.trim().to_ascii_lowercase();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let host = host.split('/').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    let labels: Vec<&str> = host
+        .trim_matches('.')
+        .split('.')
+        .filter(|label| !label.is_empty())
+        .collect();
+    let Some(&label) = labels.first() else {
+        return String::new();
+    };
+    let tld = labels.last().copied().unwrap_or("");
 
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            format!("{a}.{b}")
-        }
-        _ => String::new(),
+    // Country servers like s10.sfgame.eu -> EU10 (s1.sfgame.de -> DE1).
+    if tld != "net"
+        && tld.len() <= 3
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && let Some(number) = label.strip_prefix('s')
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+    {
+        return format!("{}{number}", tld.to_ascii_uppercase());
     }
+
+    // Numbered server codes like f21, am1, w54.
+    if label.chars().any(|c| c.is_ascii_digit()) {
+        return label.to_ascii_uppercase();
+    }
+
+    // Named servers get a compact three-letter code: gnarogrim -> GNA.
+    label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase()
 }
 
 impl App {
@@ -525,4 +549,22 @@ fn get_log_config() -> log4rs::Config {
         )
         .build(root.build(log::LevelFilter::Error))
         .unwrap()
+}
+
+#[cfg(test)]
+mod server_code_tests {
+    use super::get_server_code;
+
+    #[test]
+    fn formats_server_codes() {
+        assert_eq!(get_server_code("https://f21.sfgame.net/"), "F21");
+        assert_eq!(get_server_code("f1.sfgame.net"), "F1");
+        assert_eq!(get_server_code("https://s10.sfgame.eu/"), "EU10");
+        assert_eq!(get_server_code("s16.sfgame.eu"), "EU16");
+        assert_eq!(get_server_code("https://gnarogrim.sfgame.net/"), "GNA");
+        assert_eq!(get_server_code("stumblesteppe.sfgame.net"), "STU");
+        assert_eq!(get_server_code("am1.sfgame.net"), "AM1");
+        assert_eq!(get_server_code("s1.sfgame.de"), "DE1");
+        assert_eq!(get_server_code(""), "");
+    }
 }
