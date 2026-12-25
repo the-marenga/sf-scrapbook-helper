@@ -360,21 +360,25 @@ impl WorkerQue {
     }
 
     /// Queue account names for fetching, skipping names already queued,
-    /// in-flight, or known invalid.
+    /// in-flight, or known invalid. The input order is preserved for
+    /// `next_action` (which pops from the end of the stack).
     pub fn enqueue_accounts(
         &mut self,
         names: impl IntoIterator<Item = String>,
     ) -> bool {
         let mut changed = false;
+        let mut added = Vec::new();
         for name in names {
             if !self.todo_accounts.contains(&name)
                 && !self.invalid_accounts.contains(&name)
                 && !self.in_flight_accounts.contains(&name)
+                && !added.contains(&name)
             {
-                self.todo_accounts.push(name);
+                added.push(name);
                 changed = true;
             }
         }
+        self.todo_accounts.extend(added.into_iter().rev());
         changed
     }
 
@@ -741,6 +745,22 @@ mod tests {
         assert!(changed);
         assert_eq!(que.todo_accounts, names(&["todo", "new"]));
         assert!(!que.enqueue_accounts(names(&["todo", "new", "bad"])));
+    }
+
+    #[test]
+    fn enqueue_accounts_preserves_input_priority_order() {
+        let mut que = queue_with(vec![], vec![]);
+        assert!(que.enqueue_accounts(names(&[
+            "best", "second", "third", "best",
+        ])));
+
+        for expected in ["best", "second", "third"] {
+            assert!(matches!(
+                que.next_action(),
+                CrawlAction::Character(name, _) if name == expected
+            ));
+        }
+        assert!(matches!(que.next_action(), CrawlAction::Wait));
     }
 
     #[test]
