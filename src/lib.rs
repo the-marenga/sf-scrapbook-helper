@@ -394,7 +394,7 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
-        self.config.theme.theme()
+        self.config.theme.clone()
     }
 
     fn title(&self) -> String {
@@ -542,8 +542,7 @@ fn get_log_config() -> log4rs::Config {
         .unwrap()
 }
 
-async fn check_update() -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
-{
+async fn check_update() -> anyhow::Result<bool> {
     sleep(Duration::from_millis(fastrand::u64(500..=5000))).await;
     let client = reqwest::ClientBuilder::new()
         .user_agent("sf-scrapbook-helper")

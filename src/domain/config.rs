@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use anyhow::{Context, Result};
 use iced::Theme;
 use log::{debug, error};
 use num_format::CustomFormat;
@@ -13,7 +14,8 @@ pub const CONFIG_FILE: &str = "helper.toml";
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub accounts: Vec<AccountConfig>,
-    pub theme: AvailableTheme,
+    #[serde(with = "theme_serde")]
+    pub theme: Theme,
     pub base_name: String,
     pub auto_fetch_newest: bool,
     #[serde(default)]
@@ -70,7 +72,7 @@ impl Default for Config {
 
         Self {
             accounts: vec![],
-            theme: AvailableTheme::Dark,
+            theme: Theme::Dark,
             base_name,
             auto_fetch_newest: true,
             max_threads: default_threads(),
@@ -153,16 +155,15 @@ impl Config {
         })
     }
 
-    pub fn write(&self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn write(&self) -> Result<()> {
         self.write_to(Path::new(CONFIG_FILE))
     }
 
-    pub fn write_to(
-        &self,
-        path: &Path,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let serialized = toml::to_string_pretty(self)?;
-        atomic_write(path, serialized.as_bytes())?;
+    pub fn write_to(&self, path: &Path) -> Result<()> {
+        let serialized =
+            toml::to_string_pretty(self).context("serialize config")?;
+        atomic_write(path, serialized.as_bytes())
+            .with_context(|| format!("write config to {}", path.display()))?;
         Ok(())
     }
 
@@ -173,9 +174,7 @@ impl Config {
         }
     }
 
-    pub fn restore_from(
-        path: &Path,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn restore_from(path: &Path) -> Result<Self> {
         let val = std::fs::read_to_string(path)?;
         Ok(toml::from_str(&val)?)
     }
@@ -398,75 +397,35 @@ pub struct SFCharIdent {
     pub server: String,
 }
 
-#[derive(
-    Debug, Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq,
-)]
-pub enum AvailableTheme {
-    Light,
-    #[default]
-    Dark,
-    Dracula,
-    Nord,
-    SolarizedLight,
-    SolarizedDark,
-    GruvboxLight,
-    GruvboxDark,
-    CatppuccinLatte,
-    CatppuccinFrappe,
-    CatppuccinMacchiato,
-    CatppuccinMocha,
-    TokyoNight,
-    TokyoNightStorm,
-    TokyoNightLight,
-    KanagawaWave,
-    KanagawaDragon,
-    KanagawaLotus,
-    Moonfly,
-    Nightfly,
-    Oxocarbon,
-}
+mod theme_serde {
+    use iced::Theme;
+    use serde::{Deserialize, Deserializer, Serializer};
 
-#[allow(clippy::to_string_trait_impl)]
-impl ToString for AvailableTheme {
-    fn to_string(&self) -> String {
-        self.theme().to_string()
+    pub fn serialize<S>(theme: &Theme, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(&format!("{theme:?}"))
     }
-}
 
-impl AvailableTheme {
-    pub fn theme(&self) -> Theme {
-        use AvailableTheme::*;
-
-        match self {
-            Light => Theme::Light,
-            Dark => Theme::Dark,
-            Dracula => Theme::Dracula,
-            Nord => Theme::Nord,
-            SolarizedLight => Theme::SolarizedLight,
-            SolarizedDark => Theme::SolarizedDark,
-            GruvboxLight => Theme::GruvboxLight,
-            GruvboxDark => Theme::GruvboxDark,
-            CatppuccinLatte => Theme::CatppuccinLatte,
-            CatppuccinFrappe => Theme::CatppuccinFrappe,
-            CatppuccinMacchiato => Theme::CatppuccinMacchiato,
-            CatppuccinMocha => Theme::CatppuccinMocha,
-            TokyoNight => Theme::TokyoNight,
-            TokyoNightStorm => Theme::TokyoNightStorm,
-            TokyoNightLight => Theme::TokyoNightLight,
-            KanagawaWave => Theme::KanagawaWave,
-            KanagawaDragon => Theme::KanagawaDragon,
-            KanagawaLotus => Theme::KanagawaLotus,
-            Moonfly => Theme::Moonfly,
-            Nightfly => Theme::Nightfly,
-            Oxocarbon => Theme::Oxocarbon,
-        }
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Theme, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let name = String::deserialize(deserializer)?;
+        Ok(Theme::ALL
+            .iter()
+            .find(|theme| {
+                format!("{theme:?}") == name || theme.to_string() == name
+            })
+            .cloned()
+            .unwrap_or(Theme::Dark))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fs_util::TempDir;
 
     fn sf_char(
         name: &str,
@@ -484,7 +443,7 @@ mod tests {
 
     #[test]
     fn config_round_trips_through_atomic_write() {
-        let dir = TempDir::new("config-roundtrip");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper.toml");
 
         let mut config = Config {
@@ -513,7 +472,7 @@ mod tests {
 
     #[test]
     fn corrupt_config_is_preserved_and_not_silently_overwritten() {
-        let dir = TempDir::new("config-corrupt");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper.toml");
         std::fs::write(&path, "this is not valid toml = [").unwrap();
 
@@ -534,7 +493,7 @@ mod tests {
 
     #[test]
     fn missing_config_uses_defaults_without_creating_files() {
-        let dir = TempDir::new("config-missing");
+        let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper.toml");
         let config = Config::restore_or_default(&path);
         assert!(config.accounts.is_empty());
@@ -546,7 +505,7 @@ mod tests {
     fn legacy_config_missing_newer_fields_uses_defaults() {
         let legacy = r#"
 accounts = []
-theme = "Dark"
+theme = "CatppuccinMocha"
 base_name = "abc"
 auto_fetch_newest = true
 "#;
@@ -557,6 +516,7 @@ auto_fetch_newest = true
         assert!(!config.show_crawling_restrict);
         assert!(config.show_class_icons);
         assert_eq!(config.blacklist_threshold, 2);
+        assert_eq!(config.theme, Theme::CatppuccinMocha);
         assert!(config.accounts.is_empty());
     }
 

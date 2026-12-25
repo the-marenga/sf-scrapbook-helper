@@ -1,9 +1,9 @@
 use iced::Task;
+use iced::Theme;
 
 use crate::{
     Config, ServerID, View,
     backend::{Command, RuntimeHandle},
-    config::AvailableTheme,
 };
 
 use super::Message as AppMessage;
@@ -18,7 +18,7 @@ pub enum Message {
     SetAutoFetch(bool),
     SetAutoPoll(bool),
     ViewSettings,
-    ChangeTheme(AvailableTheme),
+    ChangeTheme(Theme),
     ConfigSetAutoLogin {
         name: String,
         server: ServerID,

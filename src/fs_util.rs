@@ -43,36 +43,3 @@ pub async fn atomic_write_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     result
 }
-
-#[cfg(test)]
-pub(crate) struct TempDir {
-    path: PathBuf,
-}
-
-#[cfg(test)]
-impl TempDir {
-    pub(crate) fn new(name: &str) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "sf-scrapbook-helper-test-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self { path }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-#[cfg(test)]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}

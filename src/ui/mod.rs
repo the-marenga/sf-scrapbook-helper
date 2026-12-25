@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local};
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Theme,
     alignment::Horizontal,
     widget::{
         self, Button, button, checkbox, column, container, pick_list,
@@ -16,7 +16,7 @@ use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::overview::{ActionSelection, OverviewAction, OverviewState};
 use crate::{
     AccountIdent, AccountPage, ClassImages, View,
-    config::{AvailableTheme, Config},
+    config::Config,
     domain::crawl_queue::CrawlingOrder,
     get_server_code,
     login::LoginState,
@@ -165,16 +165,7 @@ fn view_settings<'a>(
             Some(Message::Login(LoginMessage::ViewLogin))
         },
     );
-    use AvailableTheme::*;
-    let all_themes = [
-        Light, Dark, Dracula, Nord, SolarizedLight, SolarizedDark,
-        GruvboxLight, GruvboxDark, CatppuccinLatte, CatppuccinFrappe,
-        CatppuccinMacchiato, CatppuccinMocha, TokyoNight, TokyoNightStorm,
-        TokyoNightLight, KanagawaWave, KanagawaDragon, KanagawaLotus, Moonfly,
-        Nightfly, Oxocarbon,
-    ];
-
-    let theme_picker = pick_list(all_themes, Some(config.theme), |v| {
+    let theme_picker = pick_list(Theme::ALL, Some(config.theme.clone()), |v| {
         Message::Settings(SettingsMessage::ChangeTheme(v))
     })
     .width(Length::Fixed(200.0));
