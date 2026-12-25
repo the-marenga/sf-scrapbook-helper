@@ -40,6 +40,8 @@ pub async fn restore_backup(
             export_time: None,
             characters: vec![],
             lvl_skipped_accounts: Default::default(),
+            guild_skipped_accounts: Default::default(),
+            only_in_guild: false,
             min_level: 0,
             max_level: 9999,
         }),
@@ -80,6 +82,8 @@ pub async fn restore_backup(
         order,
         naked,
         lvl_skipped_accounts: new_info.lvl_skipped_accounts,
+        guild_skipped_accounts: new_info.guild_skipped_accounts,
+        only_in_guild: new_info.only_in_guild,
         min_level: new_info.min_level,
         max_level: new_info.max_level,
     }
@@ -101,6 +105,8 @@ pub struct RestoreData {
     pub invalid_accounts: Vec<String>,
     pub order: CrawlingOrder,
     pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    pub only_in_guild: bool,
     pub min_level: u32,
     pub max_level: u32,
 }
@@ -122,6 +128,8 @@ impl RestoreData {
                 max_level: self.max_level,
                 min_level: self.min_level,
                 lvl_skipped_accounts: self.lvl_skipped_accounts,
+                guild_skipped_accounts: self.guild_skipped_accounts,
+                only_in_guild: self.only_in_guild,
                 self_init: false,
             })),
             player_info: self.player_info,
@@ -185,6 +193,10 @@ pub struct ZHofBackup {
     pub characters: Vec<CharacterInfo>,
     #[serde(default)]
     pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    #[serde(default)]
+    pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
+    #[serde(default)]
+    pub only_in_guild: bool,
     #[serde(default)]
     pub min_level: u32,
     #[serde(default = "default_max_lvl")]

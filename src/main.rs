@@ -634,6 +634,8 @@ impl Helper {
             in_flight_accounts: Default::default(),
             order: Default::default(),
             lvl_skipped_accounts: Default::default(),
+            guild_skipped_accounts: Default::default(),
+            only_in_guild: false,
             min_level: Default::default(),
             max_level: 9999,
             self_init: true,
