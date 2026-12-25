@@ -23,7 +23,7 @@ use iced::{
     futures::{Stream, stream},
     widget::{button, container, row, space, text},
 };
-use log::{debug, info, trace};
+use log::{debug, info, trace, warn};
 use log4rs::{
     append::{
         console::{ConsoleAppender, Target},
@@ -191,74 +191,154 @@ fn sso_stream(
 }
 
 struct ClassImages {
-    assassin: iced::widget::image::Handle,
-    bard: iced::widget::image::Handle,
-    berserk: iced::widget::image::Handle,
-    battle_mage: iced::widget::image::Handle,
-    demon_hunter: iced::widget::image::Handle,
-    druid: iced::widget::image::Handle,
-    necromancer: iced::widget::image::Handle,
-    scout: iced::widget::image::Handle,
-    warrior: iced::widget::image::Handle,
-    mage: iced::widget::image::Handle,
-    paladin: iced::widget::image::Handle,
+    handles: HashMap<Class, iced::widget::image::Handle>,
 }
 
-macro_rules! load_class_image {
-    ($path:expr) => {{
-        let raw_img = include_bytes!($path);
-        let image = image::load_from_memory_with_format(
-            raw_img,
-            image::ImageFormat::WebP,
-        )
-        .unwrap();
-        iced::widget::image::Handle::from_rgba(
-            image.width(),
-            image.height(),
-            image.into_bytes(),
-        )
-    }};
+#[derive(Clone)]
+pub struct ClassIconData {
+    pub class: Class,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+impl std::fmt::Debug for ClassIconData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClassIconData")
+            .field("class", &self.class)
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("pixels_len", &self.pixels.len())
+            .finish()
+    }
+}
+
+const CLASS_ICON_BASE: &str = "https://files.marenga.dev/sfgame/assets/icons/";
+
+const ALL_CLASSES: [Class; 13] = [
+    Class::Warrior,
+    Class::Mage,
+    Class::Scout,
+    Class::Assassin,
+    Class::BattleMage,
+    Class::Berserker,
+    Class::DemonHunter,
+    Class::Druid,
+    Class::Bard,
+    Class::Necromancer,
+    Class::Paladin,
+    Class::PlagueDoctor,
+    Class::BloodWeaver,
+];
+
+fn class_icon_file(class: Class) -> &'static str {
+    match class {
+        Class::Warrior => "1_warrior_icon.png",
+        Class::Mage => "2_mage_icon.png",
+        Class::Scout => "3_scout_icon.png",
+        Class::Assassin => "4_assassin_icon.png",
+        Class::BattleMage => "5_battlemage_icon.png",
+        Class::Berserker => "6_berserker_icon.png",
+        Class::DemonHunter => "7_demonhunter_icon.png",
+        Class::Druid => "8_druid_icon.png",
+        Class::Bard => "9_bard_icon.png",
+        Class::Necromancer => "10_necromancer_icon.png",
+        Class::Paladin => "11_paladin_icon.png",
+        Class::PlagueDoctor => "12_plaguedoctor_icon.png",
+        Class::BloodWeaver => "13_bloodweaver_icon.png",
+    }
+}
+
+async fn fetch_class_icon(
+    client: &reqwest::Client,
+    class: Class,
+) -> Option<ClassIconData> {
+    let url = format!("{CLASS_ICON_BASE}{}", class_icon_file(class));
+    let resp = match client.get(&url).send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            warn!("Failed to request class icon for {class:?}: {e}");
+            return None;
+        }
+    };
+    let status = resp.status();
+    if !status.is_success() {
+        if status == reqwest::StatusCode::NOT_FOUND {
+            debug!("Class icon for {class:?} is not available at {url}");
+        } else {
+            warn!("Class icon request for {class:?} failed with {status}");
+        }
+        return None;
+    }
+    let bytes = match resp.bytes().await {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            warn!("Failed to read class icon for {class:?}: {e}");
+            return None;
+        }
+    };
+    let image = match image::load_from_memory(&bytes) {
+        Ok(image) => image,
+        Err(e) => {
+            warn!("Failed to decode class icon for {class:?}: {e}");
+            return None;
+        }
+    };
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(ClassIconData {
+        class,
+        width,
+        height,
+        pixels: rgba.into_raw(),
+    })
+}
+
+async fn fetch_class_images() -> Vec<ClassIconData> {
+    let client = match reqwest::ClientBuilder::new()
+        .user_agent("sf-scrapbook-helper")
+        .build()
+    {
+        Ok(client) => client,
+        Err(e) => {
+            warn!("Failed to build HTTP client for class images: {e}");
+            return Vec::new();
+        }
+    };
+
+    let tasks = ALL_CLASSES.into_iter().map(|class| {
+        let client = client.clone();
+        async move { fetch_class_icon(&client, class).await }
+    });
+    iced::futures::future::join_all(tasks)
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 impl ClassImages {
     pub fn new() -> ClassImages {
         ClassImages {
-            assassin: load_class_image!("../assets/classes/assassin.webp"),
-            paladin: load_class_image!("../assets/classes/paladin.webp"),
-            bard: load_class_image!("../assets/classes/bard.webp"),
-            berserk: load_class_image!("../assets/classes/berserk.webp"),
-            demon_hunter: load_class_image!(
-                "../assets/classes/demon_hunter.webp"
-            ),
-            druid: load_class_image!("../assets/classes/druid.webp"),
-            necromancer: load_class_image!(
-                "../assets/classes/necromancer.webp"
-            ),
-            scout: load_class_image!("../assets/classes/scout.webp"),
-            warrior: load_class_image!("../assets/classes/warrior.webp"),
-            mage: load_class_image!("../assets/classes/mage.webp"),
-            battle_mage: load_class_image!(
-                "../assets/classes/battle_mage.webp"
-            ),
+            handles: HashMap::new(),
         }
     }
 
-    pub fn get_handle(&self, class: Class) -> iced::widget::image::Handle {
-        match class {
-            Class::Warrior => self.warrior.clone(),
-            Class::Mage => self.mage.clone(),
-            Class::Scout => self.scout.clone(),
-            Class::Assassin => self.assassin.clone(),
-            Class::BattleMage => self.battle_mage.clone(),
-            Class::Berserker => self.berserk.clone(),
-            Class::DemonHunter => self.demon_hunter.clone(),
-            Class::Druid => self.druid.clone(),
-            Class::Bard => self.bard.clone(),
-            Class::Necromancer => self.necromancer.clone(),
-            Class::Paladin => self.paladin.clone(),
-            // TODO: Give this a custom icon
-            Class::PlagueDoctor => self.assassin.clone(),
-            Class::BloodWeaver => self.assassin.clone(),
+    pub fn get_handle(
+        &self,
+        class: Class,
+    ) -> Option<iced::widget::image::Handle> {
+        self.handles.get(&class).cloned()
+    }
+
+    pub fn update(&mut self, icons: Vec<ClassIconData>) {
+        for icon in icons {
+            self.handles.insert(
+                icon.class,
+                iced::widget::image::Handle::from_rgba(
+                    icon.width, icon.height, icon.pixels,
+                ),
+            );
         }
     }
 }
@@ -378,7 +458,9 @@ impl Helper {
             Task::perform(async { check_update().await }, |res| {
                 Message::UpdateResult(res.unwrap_or_default())
             });
-        let mut commands = vec![fetch_update];
+        let fetch_class_images =
+            Task::perform(fetch_class_images(), Message::ClassImagesLoaded);
+        let mut commands = vec![fetch_update, fetch_class_images];
 
         commands.push(
             iced::font::load(iced_fonts::BOOTSTRAP_FONT_BYTES)

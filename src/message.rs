@@ -31,6 +31,7 @@ pub enum Message {
         action: OverviewAction,
     },
     FontLoaded(Result<(), iced::font::Error>),
+    ClassImagesLoaded(Vec<ClassIconData>),
     AdvancedLevelRestrict(bool),
     ShowClasses(bool),
     CrawlerSetMinMax {
@@ -1633,6 +1634,9 @@ impl Helper {
                 _ = self.config.write();
             }
             Message::FontLoaded(_) => {}
+            Message::ClassImagesLoaded(icons) => {
+                self.class_images.update(icons);
+            }
             Message::PlayerRelogDelay { ident, session } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
