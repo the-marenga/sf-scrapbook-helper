@@ -4,10 +4,9 @@ use std::{
 };
 
 use iced::{
-    Alignment, Command, Element, Length, Renderer, Theme, theme,
+    Alignment, Element, Length, Renderer, Task, Theme,
     widget::{
-        self, button, checkbox, column, container, horizontal_space, row, text,
-        text_input,
+        self, button, checkbox, column, container, row, space, text, text_input,
     },
 };
 use sf_api::{
@@ -69,9 +68,9 @@ impl LoginState {
         let login_type_button = |label, filter, current_filter| {
             let label: widget::text::Text<'_, Theme, Renderer> = text(label);
             let button = button(label).style(if filter == current_filter {
-                theme::Button::Primary
+                button::primary
             } else {
-                theme::Button::Secondary
+                button::secondary
             });
             button
                 .on_press(Message::LoginViewChanged(filter))
@@ -88,7 +87,7 @@ impl LoginState {
             login_type_button("Steam", LoginType::Steam, self.login_typ),
             login_type_button("Google", LoginType::Google, self.login_typ),
         ]
-        .align_items(Alignment::Center)
+        .align_y(Alignment::Center)
         .spacing(10);
 
         if !accounts.is_empty() {
@@ -138,23 +137,24 @@ impl LoginState {
                 let sso_login_button =
                     button("Login").on_press(Message::LoginSFSubmit).padding(4);
 
-                let remember_me = checkbox("Remember me", self.remember_me)
+                let remember_me = checkbox(self.remember_me)
+                    .label("Remember me")
                     .on_toggle(Message::RememberMe);
                 let options_row = row!(remember_me)
                     .width(Length::Fill)
-                    .align_items(Alignment::Start);
+                    .align_y(Alignment::Start);
                 let error_msg = row!(
-                    horizontal_space(),
+                    space::horizontal(),
                     text(
                         self.error
                             .as_ref()
                             .map(|a| format!("Error: {a}"))
                             .unwrap_or_default()
                     ),
-                    horizontal_space()
+                    space::horizontal()
                 )
                 .width(Length::Fill)
-                .align_items(Alignment::Center);
+                .align_y(Alignment::Center);
 
                 column![
                     title, name_input, pw_input, options_row, sso_login_button,
@@ -177,11 +177,12 @@ impl LoginState {
                     .on_press(Message::LoginRegularSubmit)
                     .padding(4);
 
-                let remember_me = checkbox("Remember me", self.remember_me)
+                let remember_me = checkbox(self.remember_me)
+                    .label("Remember me")
                     .on_toggle(Message::RememberMe);
                 let options_row = row!(remember_me)
                     .width(Length::Fill)
-                    .align_items(Alignment::Start);
+                    .align_y(Alignment::Start);
 
                 column![
                     title, name_input, pw_input, server_input, options_row,
@@ -242,7 +243,7 @@ impl LoginState {
                                     text(
                                         titlecase::titlecase(name).to_string()
                                     ),
-                                    horizontal_space(),
+                                    space::horizontal(),
                                     text(server_ident)
                                 )
                                 .width(Length::Fill),
@@ -262,13 +263,13 @@ impl LoginState {
                                     text(
                                         titlecase::titlecase(name).to_string()
                                     ),
-                                    horizontal_space(),
+                                    space::horizontal(),
                                     text("SF")
                                 )
                                 .width(Length::Fill),
                             )
                             .on_press(login_msg)
-                            .style(theme::Button::Positive)
+                            .style(button::success)
                             .width(Length::Fill);
                             accounts_col = accounts_col.push(button);
                         }
@@ -287,7 +288,7 @@ impl LoginState {
                     .padding(20)
                     .spacing(10)
                     .width(Length::Fixed(400.0))
-                    .align_items(Alignment::Center);
+                    .align_x(Alignment::Center);
 
                 for active in &self.active_sso {
                     let button = button(
@@ -300,7 +301,7 @@ impl LoginState {
                                 })
                                 .to_string()
                             ),
-                            horizontal_space(),
+                            space::horizontal(),
                             text(match active.status {
                                 SSOLoginStatus::Loading => "Loading..",
                                 SSOLoginStatus::Success => "",
@@ -310,8 +311,8 @@ impl LoginState {
                     )
                     .width(Length::Fill)
                     .style(match active.status {
-                        SSOLoginStatus::Loading => theme::Button::Secondary,
-                        SSOLoginStatus::Success => theme::Button::Positive,
+                        SSOLoginStatus::Loading => button::secondary,
+                        SSOLoginStatus::Success => button::success,
                     })
                     .on_press_maybe(match active.status {
                         SSOLoginStatus::Loading => None,
@@ -332,7 +333,7 @@ impl LoginState {
                     .padding(20)
                     .spacing(10)
                     .width(Length::Fixed(400.0))
-                    .align_items(Alignment::Center);
+                    .align_x(Alignment::Center);
 
                 for (pos, active) in self.import_que.iter().enumerate() {
                     let ident = get_server_code(active.server_url().as_str());
@@ -343,7 +344,7 @@ impl LoginState {
                                 titlecase::titlecase(active.username())
                                     .to_string()
                             ),
-                            horizontal_space(),
+                            space::horizontal(),
                             text(ident)
                         )
                         .width(Length::Fill),
@@ -362,13 +363,13 @@ impl LoginState {
             .spacing(10)
             .width(Length::Fixed(400.0))
             .height(Length::Fill)
-            .align_items(Alignment::Center);
+            .align_x(Alignment::Center);
 
-        let col_container = container(col).center_y();
+        let col_container = container(col).align_y(Alignment::Center);
 
         column!(top_bar, col_container)
             .height(Length::Fill)
-            .align_items(Alignment::Center)
+            .align_x(Alignment::Center)
             .spacing(50)
             .into()
     }
@@ -385,6 +386,7 @@ pub enum LoginType {
     SSOChars,
 }
 
+#[derive(Clone)]
 pub struct SSOValidator {
     pub status: Arc<Mutex<SSOStatus>>,
     pub provider: SSOProvider,
@@ -432,13 +434,13 @@ impl Helper {
         pw_hash: PWHash,
         remember: bool,
         auto_login: bool,
-    ) -> Command<Message> {
+    ) -> Task<Message> {
         let name = name.trim().to_string();
         let server = server.trim().to_string();
 
         let Some(con) = ServerConnection::new(&server) else {
             self.login_state.error = Some("Invalid Server URL".to_string());
-            return Command::none();
+            return Task::none();
         };
 
         let session =
@@ -453,12 +455,12 @@ impl Helper {
         remember: bool,
         auth: PlayerAuth,
         auto_login: bool,
-    ) -> Command<Message> {
+    ) -> Task<Message> {
         let server_ident = ServerIdent::new(session.server_url().as_str());
         let Some(connection) = ServerConnection::new(&server_ident.url) else {
             self.login_state.error =
                 Some("Server Url is not valid".to_string());
-            return Command::none();
+            return Task::none();
         };
         let name: String = session
             .username()
@@ -483,7 +485,7 @@ impl Helper {
                 ident: existing.ident,
                 page: AccountPage::Scrapbook,
             };
-            return Command::none();
+            return Task::none();
         }
         if !auto_login {
             self.current_view = View::Account {
@@ -494,7 +496,7 @@ impl Helper {
         server.accounts.insert(info.ident.account, info);
         static WAITING: AtomicU64 = AtomicU64::new(0);
 
-        Command::perform(
+        Task::perform(
             async move {
                 // This likely has some logic issues
                 let w =
@@ -530,7 +532,7 @@ impl Helper {
         pwhash: PWHash,
         remember_sf: bool,
         auto_login: bool,
-    ) -> Command<Message> {
+    ) -> Task<Message> {
         let ident = SSOIdent::SF(name.clone());
         self.login_state.login_typ = LoginType::SSOAccounts;
         if self
@@ -539,7 +541,7 @@ impl Helper {
             .iter()
             .any(|a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()))
         {
-            return Command::none();
+            return Task::none();
         }
         self.login_state.active_sso.push(SSOLogin {
             ident: ident.clone(),
@@ -548,7 +550,7 @@ impl Helper {
 
         let n2 = name.clone();
         let p2 = pwhash.clone();
-        Command::perform(
+        Task::perform(
             async move {
                 let account = SFAccount::login_hashed(n2, p2).await?;
                 account.characters().await.into_iter().flatten().collect()

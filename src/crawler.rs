@@ -14,6 +14,7 @@ use tokio::{sync::RwLock, time::sleep};
 use self::backup::ZHofBackup;
 use crate::*;
 
+#[derive(Clone)]
 pub struct Crawler {
     pub que: Arc<Mutex<WorkerQue>>,
     pub state: Arc<CrawlerState>,

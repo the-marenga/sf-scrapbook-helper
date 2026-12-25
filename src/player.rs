@@ -143,6 +143,7 @@ impl AccountStatus {
     }
 }
 
+#[derive(Clone)]
 pub struct AutoAttackChecker {
     pub player_status: Arc<Mutex<AccountStatus>>,
     pub ident: AccountIdent,
@@ -171,6 +172,7 @@ impl AutoAttackChecker {
     }
 }
 
+#[derive(Clone)]
 pub struct AutoLureChecker {
     pub player_status: Arc<Mutex<AccountStatus>>,
     pub ident: AccountIdent,
@@ -202,6 +204,7 @@ impl AutoLureChecker {
     }
 }
 
+#[derive(Clone)]
 pub struct AutoPoll {
     pub player_status: Arc<Mutex<AccountStatus>>,
     pub ident: AccountIdent,

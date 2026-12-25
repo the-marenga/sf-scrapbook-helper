@@ -10,6 +10,7 @@ mod ui;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    hash::{Hash, Hasher},
     sync::{Arc, Mutex, atomic::AtomicU64},
     time::Duration,
 };
@@ -19,9 +20,9 @@ use clap::{Parser, Subcommand};
 use config::{AccountConfig, Config};
 use crawler::{CrawlAction, Crawler, CrawlerState, CrawlingOrder, WorkerQue};
 use iced::{
-    Alignment, Application, Command, Element, Length, Settings, Subscription,
-    Theme, executor, subscription, theme,
-    widget::{button, container, horizontal_space, row, text},
+    Alignment, Element, Length, Subscription, Task, Theme,
+    futures::{Stream, stream},
+    widget::{button, container, row, space, text},
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use log::{debug, info, trace};
@@ -54,7 +55,7 @@ use crate::{
 };
 pub const PER_PAGE: usize = 51;
 
-#[derive(Debug, Parser)]
+#[derive(Debug, Parser, Clone)]
 #[command(version, about, long_about = None)]
 struct Args {
     #[command(subcommand)]
@@ -103,13 +104,16 @@ fn main() -> iced::Result {
     log4rs::init_config(config).unwrap();
     info!("Starting up");
 
-    let mut settings = Settings::with_flags(args);
-    settings.window.min_size = Some(iced::Size {
-        width: 700.0,
-        height: 700.0,
-    });
-    settings.default_text_size = 13.0f32.into();
-    settings.window.visible = !is_headless;
+    let settings = iced::Settings {
+        default_text_size: 13.0f32.into(),
+        ..Default::default()
+    };
+
+    let mut window = iced::window::Settings {
+        min_size: Some(iced::Size::new(700.0, 700.0)),
+        visible: !is_headless,
+        ..Default::default()
+    };
 
     let raw_img = include_bytes!("../assets/icon.ico");
     let img =
@@ -120,9 +124,21 @@ fn main() -> iced::Result {
         let width = img.width();
         let icon =
             iced::window::icon::from_rgba(img.into_bytes(), width, height).ok();
-        settings.window.icon = icon;
+        window.icon = icon;
     }
-    Helper::run(settings)
+
+    iced::application(
+        move || Helper::new(args.clone()),
+        Helper::update,
+        Helper::view,
+    )
+    .title(Helper::title)
+    .theme(Helper::theme)
+    .subscription(Helper::subscription)
+    .settings(settings)
+    .window(window)
+    .font(iced_aw::ICED_AW_FONT_BYTES)
+    .run()
 }
 
 struct Helper {
@@ -140,6 +156,98 @@ struct CLICrawling {
     mbp: MultiProgress,
     threads: usize,
     active: usize,
+}
+
+// Disambiguates running subscriptions
+#[derive(Debug, Hash, PartialEq, Eq)]
+enum SubIdent {
+    RefreshUI,
+    AutoPoll(AccountIdent),
+    AutoBattle(AccountIdent),
+    AutoLure(AccountIdent),
+    SSOCheck(SSOProvider),
+    Crawling(usize, ServerID),
+}
+
+struct Keyed<T> {
+    key: SubIdent,
+    state: T,
+}
+
+impl<T> Hash for Keyed<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.key.hash(state);
+    }
+}
+
+fn refresh_stream(_: &Keyed<()>) -> impl Stream<Item = Message> + Send + use<> {
+    stream::unfold((), |()| async {
+        sleep(Duration::from_millis(200)).await;
+        Some((Message::UIActive, ()))
+    })
+}
+
+fn auto_poll_stream(
+    d: &Keyed<AutoPoll>,
+) -> impl Stream<Item = Message> + Send + use<> {
+    let state = d.state.clone();
+    stream::unfold(state, |a: AutoPoll| async move {
+        let msg = a.check().await;
+        Some((msg, a))
+    })
+}
+
+fn auto_battle_stream(
+    d: &Keyed<AutoAttackChecker>,
+) -> impl Stream<Item = Message> + Send + use<> {
+    let state = d.state.clone();
+    stream::unfold(state, |a: AutoAttackChecker| async move {
+        let msg = a.check().await;
+        Some((msg, a))
+    })
+}
+
+fn auto_lure_stream(
+    d: &Keyed<AutoLureChecker>,
+) -> impl Stream<Item = Message> + Send + use<> {
+    let state = d.state.clone();
+    stream::unfold(state, |a: AutoLureChecker| async move {
+        let msg = a.check().await;
+        Some((msg, a))
+    })
+}
+
+fn crawling_stream(
+    d: &Keyed<Crawler>,
+) -> impl Stream<Item = Message> + Send + use<> {
+    let state = d.state.clone();
+    stream::unfold(state, |mut a: Crawler| async move {
+        let msg = a.crawl().await;
+        Some((msg, a))
+    })
+}
+
+fn sso_stream(
+    d: &Keyed<SSOValidator>,
+) -> impl Stream<Item = Message> + Send + use<> {
+    let state = d.state.clone();
+    stream::unfold(state, |a: SSOValidator| async move {
+        let msg = match a.check().await {
+            Ok(Some((chars, name))) => {
+                let chars = chars.into_iter().flatten().collect();
+                Message::SSOSuccess {
+                    auth_name: name,
+                    chars,
+                    provider: a.provider,
+                }
+            }
+            Ok(None) => Message::SSORetry,
+            Err(e) => Message::SSOAuthError {
+                _error: e.to_string(),
+            },
+        };
+        Some((msg, a))
+    })
 }
 
 struct ClassImages {
@@ -164,7 +272,7 @@ macro_rules! load_class_image {
             image::ImageFormat::WebP,
         )
         .unwrap();
-        iced::widget::image::Handle::from_pixels(
+        iced::widget::image::Handle::from_rgba(
             image.width(),
             image.height(),
             image.into_bytes(),
@@ -299,16 +407,8 @@ impl Ord for CharacterInfo {
     }
 }
 
-impl Application for Helper {
-    type Executor = executor::Default;
-
-    type Message = Message;
-
-    type Theme = Theme;
-
-    type Flags = Args;
-
-    fn new(flags: Args) -> (Self, iced::Command<Self::Message>) {
+impl Helper {
+    fn new(flags: Args) -> (Self, Task<Message>) {
         let config = Config::restore().unwrap_or_default();
         let mut helper = Helper {
             servers: Default::default(),
@@ -336,7 +436,7 @@ impl Application for Helper {
         };
 
         let fetch_update =
-            Command::perform(async { check_update().await }, |res| {
+            Task::perform(async { check_update().await }, |res| {
                 Message::UpdateResult(res.unwrap_or_default())
             });
         let mut commands = vec![fetch_update];
@@ -358,12 +458,12 @@ impl Application for Helper {
                 info.todo_servers = servers;
 
                 for _ in 0..concurrency {
-                    commands.push(Command::perform(async {}, move |_| {
+                    commands.push(Task::perform(async {}, move |_| {
                         Message::NextCLICrawling
                     }))
                 }
             } else if servers.all {
-                let c = Command::perform(
+                let c = Task::perform(
                     async {
                         ServerLookup::fetch().await.ok().map(|a| {
                             a.all()
@@ -383,7 +483,7 @@ impl Application for Helper {
             helper.cli_crawling = Some(info);
         }
         commands.push(
-            iced::font::load(iced_aw::BOOTSTRAP_FONT_BYTES)
+            iced::font::load(iced_fonts::BOOTSTRAP_FONT_BYTES)
                 .map(Message::FontLoaded),
         );
 
@@ -395,7 +495,7 @@ impl Application for Helper {
                     if config.login {
                         let acc = acc.clone();
                         loading += 1;
-                        commands.push(Command::perform(
+                        commands.push(Task::perform(
                             async move {
                                 sleep(Duration::from_millis(
                                     (loading - 1) * 200,
@@ -413,7 +513,7 @@ impl Application for Helper {
                     if characters.iter().any(|a| a.config.login) {
                         loading += 1;
                         let acc = acc.clone();
-                        commands.push(Command::perform(
+                        commands.push(Task::perform(
                             async move {
                                 sleep(Duration::from_millis(
                                     (loading - 1) * 200,
@@ -437,7 +537,7 @@ impl Application for Helper {
             };
         }
 
-        (helper, Command::batch(commands))
+        (helper, Task::batch(commands))
     }
 
     fn theme(&self) -> Theme {
@@ -448,10 +548,7 @@ impl Application for Helper {
         format!("Scrapbook Helper v{}", env!("CARGO_PKG_VERSION"))
     }
 
-    fn update(
-        &mut self,
-        message: Self::Message,
-    ) -> iced::Command<Self::Message> {
+    fn update(&mut self, message: Message) -> Task<Message> {
         // let start = std::time::Instant::now();
         // let msg = format!("{message:?}");
         let res = self.handle_msg(message);
@@ -466,45 +563,32 @@ impl Application for Helper {
         res
     }
 
-    fn view(
-        &self,
-    ) -> iced::Element<'_, Self::Message, Self::Theme, iced::Renderer> {
+    fn view(&self) -> Element<'_, Message> {
         self.view_current_page()
     }
 
-    fn subscription(&self) -> Subscription<Self::Message> {
-        // Disambiguates running subscriptions
-        #[derive(Debug, Hash, PartialEq, Eq)]
-        enum SubIdent {
-            RefreshUI,
-            AutoPoll(AccountIdent),
-            AutoBattle(AccountIdent),
-            AutoLure(AccountIdent),
-            SSOCheck(SSOProvider),
-            Crawling(usize, ServerID),
-        }
-
+    fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![];
-        let subscription = subscription::unfold(
-            SubIdent::RefreshUI,
-            (),
-            move |a: ()| async move {
-                sleep(Duration::from_millis(200)).await;
-                (Message::UIActive, a)
+        subs.push(Subscription::run_with(
+            Keyed {
+                key: SubIdent::RefreshUI,
+                state: (),
             },
-        );
-        subs.push(subscription);
+            refresh_stream,
+        ));
 
         for (server_id, server) in &self.servers.0 {
             for acc in server.accounts.values() {
                 if self.config.auto_poll {
-                    let subscription = subscription::unfold(
-                        SubIdent::AutoPoll(acc.ident),
-                        AutoPoll {
-                            player_status: acc.status.clone(),
-                            ident: acc.ident,
+                    let subscription = Subscription::run_with(
+                        Keyed {
+                            key: SubIdent::AutoPoll(acc.ident),
+                            state: AutoPoll {
+                                player_status: acc.status.clone(),
+                                ident: acc.ident,
+                            },
                         },
-                        move |a: AutoPoll| async move { (a.check().await, a) },
+                        auto_poll_stream,
                     );
                     subs.push(subscription);
                 }
@@ -512,15 +596,15 @@ impl Application for Helper {
                 if let Some(si) = &acc.scrapbook_info
                     && si.auto_battle
                 {
-                    let subscription = subscription::unfold(
-                        SubIdent::AutoBattle(acc.ident),
-                        AutoAttackChecker {
-                            player_status: acc.status.clone(),
-                            ident: acc.ident,
+                    let subscription = Subscription::run_with(
+                        Keyed {
+                            key: SubIdent::AutoBattle(acc.ident),
+                            state: AutoAttackChecker {
+                                player_status: acc.status.clone(),
+                                ident: acc.ident,
+                            },
                         },
-                        move |a: AutoAttackChecker| async move {
-                            (a.check().await, a)
-                        },
+                        auto_battle_stream,
                     );
                     subs.push(subscription);
                 };
@@ -528,15 +612,15 @@ impl Application for Helper {
                 if let Some(ui) = &acc.underworld_info
                     && ui.auto_lure
                 {
-                    let subscription = subscription::unfold(
-                        SubIdent::AutoLure(acc.ident),
-                        AutoLureChecker {
-                            player_status: acc.status.clone(),
-                            ident: acc.ident,
+                    let subscription = Subscription::run_with(
+                        Keyed {
+                            key: SubIdent::AutoLure(acc.ident),
+                            state: AutoLureChecker {
+                                player_status: acc.status.clone(),
+                                ident: acc.ident,
+                            },
                         },
-                        move |a: AutoLureChecker| async move {
-                            (a.check().await, a)
-                        },
+                        auto_lure_stream,
                     );
                     subs.push(subscription);
                 }
@@ -553,14 +637,16 @@ impl Application for Helper {
                     continue;
                 };
                 for thread in 0..*threads {
-                    let subscription = subscription::unfold(
-                        SubIdent::Crawling(thread, server.ident.id),
-                        Crawler {
-                            que: que.clone(),
-                            state: session.clone(),
-                            server_id: *server_id,
+                    let subscription = Subscription::run_with(
+                        Keyed {
+                            key: SubIdent::Crawling(thread, server.ident.id),
+                            state: Crawler {
+                                que: que.clone(),
+                                state: session.clone(),
+                                server_id: *server_id,
+                            },
                         },
-                        move |mut a: Crawler| async move { (a.crawl().await, a) },
+                        crawling_stream,
                     );
                     subs.push(subscription);
                 }
@@ -572,30 +658,15 @@ impl Application for Helper {
             (&self.login_state.google_sso, SSOProvider::Google),
         ] {
             let arc = arc.clone();
-            let subscription = subscription::unfold(
-                SubIdent::SSOCheck(prov),
-                SSOValidator {
-                    status: arc,
-                    provider: prov,
+            let subscription = Subscription::run_with(
+                Keyed {
+                    key: SubIdent::SSOCheck(prov),
+                    state: SSOValidator {
+                        status: arc,
+                        provider: prov,
+                    },
                 },
-                move |a: SSOValidator| async move {
-                    let msg = match a.check().await {
-                        Ok(Some((chars, name))) => {
-                            let chars = chars.into_iter().flatten().collect();
-                            Message::SSOSuccess {
-                                auth_name: name,
-                                chars,
-                                provider: prov,
-                            }
-                        }
-                        Ok(None) => Message::SSORetry,
-                        Err(e) => Message::SSOAuthError {
-                            _error: e.to_string(),
-                        },
-                    };
-
-                    (msg, a)
-                },
+                sso_stream,
             );
             subs.push(subscription);
         }
@@ -610,7 +681,7 @@ impl Helper {
         url: &str,
         threads: usize,
         pb: ProgressBar,
-    ) -> Option<Command<Message>> {
+    ) -> Option<Task<Message>> {
         let ident = ServerIdent::new(url);
         let connection = ServerConnection::new(url)?;
         pb.enable_steady_tick(Duration::from_millis(30));
@@ -663,10 +734,10 @@ impl Helper {
         &mut self,
         ident: AccountIdent,
         keep_recent: bool,
-    ) -> Command<Message> {
+    ) -> Task<Message> {
         trace!("Updating best for {ident:?} - keep recent: {keep_recent}");
         let Some(server) = self.servers.get_mut(&ident.server_id) else {
-            return Command::none();
+            return Task::none();
         };
 
         let CrawlingStatus::Crawling {
@@ -678,17 +749,17 @@ impl Helper {
             ..
         } = &mut server.crawling
         else {
-            return Command::none();
+            return Task::none();
         };
 
         let Some(account) = server.accounts.get_mut(&ident.account) else {
-            return Command::none();
+            return Task::none();
         };
 
         if keep_recent
             && account.last_updated + Duration::from_millis(500) >= Local::now()
         {
-            return Command::none();
+            return Task::none();
         }
 
         let mut has_old = false;
@@ -758,7 +829,7 @@ impl Helper {
         if (has_old || player_info.is_empty()) && *threads == 0 {
             return server.set_threads(1, &self.config.base_name);
         }
-        Command::none()
+        Task::none()
     }
 }
 
@@ -866,14 +937,14 @@ impl ServerInfo {
         &mut self,
         new_count: usize,
         base_name: &str,
-    ) -> Command<Message> {
+    ) -> Task<Message> {
         let CrawlingStatus::Crawling {
             threads,
             crawling_session,
             ..
         } = &mut self.crawling
         else {
-            return Command::none();
+            return Task::none();
         };
 
         let not_logged_in = *threads == 0 && crawling_session.is_none();
@@ -885,9 +956,8 @@ impl ServerInfo {
         let id = self.ident.id;
 
         if not_logged_in {
-            Command::perform(
-                CrawlerState::try_login(base_name, con),
-                move |res| match res {
+            Task::perform(CrawlerState::try_login(base_name, con), move |res| {
+                match res {
                     Ok(state) => Message::CrawlerStartup {
                         server: id,
                         state: Arc::new(state),
@@ -896,10 +966,10 @@ impl ServerInfo {
                         server: id,
                         error: err.to_string(),
                     },
-                },
-            )
+                }
+            })
         } else {
-            Command::none()
+            Task::none()
         }
     }
 }
@@ -961,7 +1031,7 @@ fn top_bar(
     let back_button: Element<Message> = if let Some(back) = back {
         button("Back")
             .padding(4)
-            .style(theme::Button::Destructive)
+            .style(button::danger)
             .on_press(back)
             .into()
     } else {
@@ -980,12 +1050,12 @@ fn top_bar(
 
     row!(
         back_button,
-        horizontal_space(),
+        space::horizontal(),
         center,
-        horizontal_space(),
+        space::horizontal(),
         settings
     )
-    .align_items(Alignment::Center)
+    .align_y(Alignment::Center)
     .padding(15)
     .into()
 }
@@ -1093,7 +1163,8 @@ fn get_log_config(is_headless: bool) -> log4rs::Config {
         .unwrap()
 }
 
-async fn check_update() -> Result<bool, Box<dyn std::error::Error>> {
+async fn check_update() -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
+{
     sleep(Duration::from_millis(fastrand::u64(500..=5000))).await;
     let client = reqwest::ClientBuilder::new()
         .user_agent("sf-scrapbook-helper")
