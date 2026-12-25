@@ -265,7 +265,6 @@ pub enum View {
         server_url: String,
         name: String,
     },
-    AccountSettings,
     Settings,
 }
 

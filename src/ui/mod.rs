@@ -32,6 +32,7 @@ use crate::{
     server::{CrawlingStatus, ServerInfo, Servers},
 };
 
+mod modal;
 mod options;
 mod scrapbook;
 mod style;
@@ -173,7 +174,6 @@ fn app_bar<'a>(
             | View::Account { .. }
             | View::AddAccount
             | View::SavedConfig { .. }
-            | View::AccountSettings
     );
     let settings_active = matches!(current_view, View::Settings);
     let tab = |label: &'static str,
@@ -301,16 +301,6 @@ fn subview_header<'a>(
     .into()
 }
 
-fn subview_back_header(back_message: Message) -> Element<'static, Message> {
-    column![
-        container(back_button("Accounts", back_message))
-            .padding([10, 16])
-            .width(Length::Fill),
-        rule::horizontal(1).style(style::separator_style),
-    ]
-    .into()
-}
-
 pub fn view<'a>(
     current_view: &'a View,
     config: &'a Config,
@@ -320,14 +310,11 @@ pub fn view<'a>(
     class_images: &'a ClassImages,
     should_update: bool,
 ) -> Element<'a, Message> {
-    let view: Element<Message> = match current_view {
+    let view: Element<'a, Message> = match current_view {
         View::Account { ident, page } => view_account(
             *ident, *page, servers, config, class_images,
         ),
         View::AddAccount => view_add_account(login_state),
-        View::AccountSettings => {
-            view_account_settings(servers, config, login_state, overview)
-        }
         View::Overview => {
             view_overview(servers, overview, config, login_state)
         }
@@ -337,6 +324,21 @@ pub fn view<'a>(
             name,
         } => view_saved_config(config, *server_id, server_url, name),
         View::Settings => view_settings(config),
+    };
+    let view = if matches!(current_view, View::Overview) {
+        let settings_overlay = account_settings_modal_content(
+            servers, config, login_state, overview,
+        );
+        modal::modal(
+            view,
+            settings_overlay,
+            overview.settings_draft.is_some(),
+            Some(Message::Overview(
+                OverviewMessage::CloseAccountSettings,
+            )),
+        )
+    } else {
+        view
     };
     let main_part = container(view)
         .width(Length::Fill)
@@ -658,60 +660,14 @@ fn view_overview<'a>(
         .into()
 }
 
-fn view_account_settings<'a>(
+fn account_settings_modal_content<'a>(
     servers: &'a Servers,
     config: &'a Config,
     login_state: &'a LoginState,
     overview: &'a OverviewState,
 ) -> Element<'a, Message> {
-    let header = subview_back_header(Message::Overview(
-        OverviewMessage::CloseAccountSettings,
-    ));
-
     let Some(draft) = overview.settings_draft else {
-        let body = container(
-            column![
-                container(text("Account Settings").size(14))
-                    .padding([10, 14])
-                    .style(style::table_header_style)
-                    .width(Length::Fill),
-                rule::horizontal(1).style(style::separator_style),
-                container(
-                    column![
-                        lucide::users().size(30.0),
-                        text("No accounts selected").size(18),
-                        muted_text(
-                            "Select accounts in the overview to change their settings."
-                        )
-                        .size(12),
-                        button(text("Back to Overview").size(12))
-                            .padding([5, 10])
-                            .style(style::toolbar_accent_button_style)
-                            .on_press(Message::Overview(
-                                OverviewMessage::CloseAccountSettings,
-                            )),
-                    ]
-                    .spacing(10)
-                    .align_x(Alignment::Center)
-                    .padding(24),
-                )
-                .width(Length::Fill),
-            ]
-            .width(Length::Fill),
-        )
-        .style(style::card_style)
-        .width(Length::Fixed(420.0));
-        return column![
-            header,
-            container(body)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(Horizontal::Center)
-                .align_y(Alignment::Center)
-        ]
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .into();
+        return space::horizontal().into();
     };
 
     let rows = build_rows(servers, config, login_state);
@@ -774,7 +730,8 @@ fn view_account_settings<'a>(
 
     let mut card_body = column!().width(Length::Fill);
     card_body = card_body.push(summary_header);
-    card_body = card_body.push(rule::horizontal(1).style(style::separator_style));
+    card_body = card_body
+        .push(rule::horizontal(1).style(style::separator_style));
     for (index, setting) in [
         BulkSetting::AutoLogin,
         BulkSetting::AutoBattle,
@@ -797,7 +754,8 @@ fn view_account_settings<'a>(
             .width(Length::Fill),
         );
     }
-    card_body = card_body.push(rule::horizontal(1).style(style::separator_style));
+    card_body = card_body
+        .push(rule::horizontal(1).style(style::separator_style));
 
     let cancel = button(text("Cancel").size(12))
         .padding([4, 10])
@@ -824,22 +782,17 @@ fn view_account_settings<'a>(
     card_body = card_body.push(footer);
 
     let card = container(card_body)
-        .style(style::card_style)
+        .style(style::modal_card_style)
         .width(Length::Fixed(560.0));
 
-    column![
-        header,
-        container(card)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Horizontal::Center)
-            .align_y(Alignment::Start)
-            .padding([20, 16])
-    ]
-    .height(Length::Fill)
-    .width(Length::Fill)
-    .align_x(Alignment::Center)
-    .into()
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
+        .padding(20)
+        .style(style::modal_scrim_style)
+        .into()
 }
 
 fn bulk_setting_row<'a>(

@@ -33,6 +33,15 @@ pub fn table_header_style(theme: &Theme) -> container::Style {
     let palette = theme.extended_palette();
     container::Style {
         background: Some(Background::Color(palette.background.neutral.color)),
+        border: Border {
+            radius: iced::border::Radius {
+                top_left: 8.0,
+                top_right: 8.0,
+                bottom_left: 0.0,
+                bottom_right: 0.0,
+            },
+            ..Default::default()
+        },
         ..Default::default()
     }
 }
@@ -364,4 +373,21 @@ pub fn tooltip_style(theme: &Theme) -> container::Style {
         },
         ..Default::default()
     }
+}
+
+pub fn modal_scrim_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::BLACK.scale_alpha(0.45))),
+        ..Default::default()
+    }
+}
+
+pub fn modal_card_style(theme: &Theme) -> container::Style {
+    let mut style = card_style(theme);
+    style.shadow = Shadow {
+        color: Color::BLACK.scale_alpha(0.35),
+        offset: iced::Vector::new(0.0, 6.0),
+        blur_radius: 20.0,
+    };
+    style
 }

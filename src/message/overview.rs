@@ -249,12 +249,10 @@ pub fn update(
             if has_eligible {
                 state.settings_draft =
                     Some(BulkSettingsDraft::default());
-                *view = View::AccountSettings;
             }
         }
         Message::CloseAccountSettings => {
             state.settings_draft = None;
-            *view = View::Overview;
         }
         Message::SetBulkSetting { setting, change } => {
             if let Some(draft) = &mut state.settings_draft {
@@ -262,7 +260,7 @@ pub fn update(
             }
         }
         Message::ApplyAccountSettings => {
-            if !matches!(view, View::AccountSettings | View::Overview) {
+            if !matches!(view, View::Overview) {
                 return Task::none();
             }
             let Some(draft) = state.settings_draft.take() else {
@@ -320,7 +318,6 @@ pub fn update(
             state.selected.clear();
             state.confirm_batch_forget = false;
             state.settings_draft = None;
-            *view = View::Overview;
         }
         Message::ForgetSaved { server_id, name } => {
             forget_saved(config, server_id, &name);
