@@ -4,12 +4,17 @@ use std::{
 };
 
 use chrono::Utc;
+use iced::futures::SinkExt;
 use sf_api::{
     error::SFError,
     gamestate::{GameState, character::*},
     session::*,
 };
-use tokio::{sync::RwLock, time::sleep};
+use tokio::{
+    sync::{RwLock, mpsc::unbounded_channel},
+    task::JoinHandle,
+    time::sleep,
+};
 
 use self::backup::ZHofBackup;
 use crate::{message::CrawlingMessage, *};
@@ -212,6 +217,213 @@ impl Crawler {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct CrawlerHandle {
+    commands: tokio::sync::mpsc::UnboundedSender<CrawlerCommand>,
+}
+
+impl CrawlerHandle {
+    pub fn mutate(&self, f: impl FnOnce(&mut WorkerQue) + Send + 'static) {
+        let _ = self.commands.send(CrawlerCommand::Mutate(Box::new(f)));
+    }
+
+    pub fn replace_queue(&self, que: WorkerQue) {
+        let _ = self
+            .commands
+            .send(CrawlerCommand::ReplaceQueue(Box::new(que)));
+    }
+
+    pub fn set_threads(&self, threads: usize) {
+        let _ = self.commands.send(CrawlerCommand::SetThreads(threads));
+    }
+
+    pub fn relog(&self) {
+        let _ = self.commands.send(CrawlerCommand::Relog);
+    }
+}
+
+pub enum CrawlerCommand {
+    Mutate(Box<dyn FnOnce(&mut WorkerQue) + Send>),
+    ReplaceQueue(Box<WorkerQue>),
+    SetThreads(usize),
+    Relog,
+}
+
+fn spawn_crawler_worker(
+    que: Arc<Mutex<WorkerQue>>,
+    state: Arc<CrawlerState>,
+    server_id: ServerID,
+    events: tokio::sync::mpsc::UnboundedSender<Message>,
+) -> JoinHandle<()> {
+    let mut crawler = Crawler {
+        que,
+        state,
+        server_id,
+    };
+    tokio::spawn(async move {
+        loop {
+            let msg = crawler.crawl().await;
+            if events.send(msg).is_err() {
+                break;
+            }
+        }
+    })
+}
+
+fn resize_workers(
+    workers: &mut Vec<JoinHandle<()>>,
+    target: usize,
+    que: &Arc<Mutex<WorkerQue>>,
+    state: &Arc<CrawlerState>,
+    server_id: ServerID,
+    events: &tokio::sync::mpsc::UnboundedSender<Message>,
+) {
+    while workers.len() > target {
+        if let Some(worker) = workers.pop() {
+            worker.abort();
+        }
+    }
+    while workers.len() < target {
+        workers.push(spawn_crawler_worker(
+            que.clone(),
+            state.clone(),
+            server_id,
+            events.clone(),
+        ));
+    }
+}
+
+pub fn start_crawler_service(
+    server_id: ServerID,
+    que: WorkerQue,
+    state: Arc<CrawlerState>,
+    threads: usize,
+) -> (
+    CrawlerHandle,
+    impl iced::futures::Stream<Item = Message> + Send + use<>,
+) {
+    let que = Arc::new(Mutex::new(que));
+    let (commands, mut command_rx) = unbounded_channel();
+    let (event_tx, mut event_rx) = unbounded_channel::<Message>();
+    let handle = CrawlerHandle { commands };
+
+    let stream = iced::stream::channel(64, async move |mut output| {
+        let mut workers = Vec::new();
+        resize_workers(
+            &mut workers, threads, &que, &state, server_id, &event_tx,
+        );
+
+        loop {
+            tokio::select! {
+                command = command_rx.recv() => {
+                    let Some(command) = command else {
+                        break;
+                    };
+                    match command {
+                        CrawlerCommand::Mutate(f) => {
+                            let snapshot = {
+                                let mut guard = que.lock().unwrap();
+                                f(&mut guard);
+                                guard.clone()
+                            };
+                            let msg = Message::Crawling(
+                                CrawlingMessage::QueueUpdated {
+                                    server: server_id,
+                                    que: snapshot,
+                                },
+                            );
+                            if output.send(msg).await.is_err() {
+                                break;
+                            }
+                        }
+                        CrawlerCommand::ReplaceQueue(new_que) => {
+                            let snapshot = {
+                                let mut guard = que.lock().unwrap();
+                                *guard = *new_que;
+                                guard.clone()
+                            };
+                            let msg = Message::Crawling(
+                                CrawlingMessage::QueueUpdated {
+                                    server: server_id,
+                                    que: snapshot,
+                                },
+                            );
+                            if output.send(msg).await.is_err() {
+                                break;
+                            }
+                        }
+                        CrawlerCommand::SetThreads(target) => {
+                            resize_workers(
+                                &mut workers,
+                                target,
+                                &que,
+                                &state,
+                                server_id,
+                                &event_tx,
+                            );
+                        }
+                        CrawlerCommand::Relog => {
+                            let state = state.clone();
+                            let events = event_tx.clone();
+                            tokio::spawn(async move {
+                                let mut session_lock = state.session.write().await;
+                                loop {
+                                    debug!("Relog crawler on {server_id}");
+                                    let Ok(resp) = session_lock.login().await else {
+                                        log::error!("Could not login crawler on {server_id}");
+                                        sleep(Duration::from_millis(fastrand::u64(
+                                            1000..3000,
+                                        )))
+                                        .await;
+                                        continue;
+                                    };
+                                    let Ok(new_gs) = GameState::new(resp) else {
+                                        log::error!("Could not parse GS for crawler on {server_id}");
+                                        sleep(Duration::from_millis(fastrand::u64(
+                                            1000..3000,
+                                        )))
+                                        .await;
+                                        continue;
+                                    };
+                                    sleep(Duration::from_secs(5)).await;
+                                    let mut gs = state.gs.lock().unwrap();
+                                    *gs = new_gs;
+                                    break;
+                                }
+                                drop(session_lock);
+                                let _ = events.send(Message::Crawling(
+                                    CrawlingMessage::CrawlerRevived { server_id },
+                                ));
+                            });
+                        }
+                    }
+                }
+                Some(event) = event_rx.recv() => {
+                    let snapshot = que.lock().unwrap().clone();
+                    let update = Message::Crawling(
+                        CrawlingMessage::QueueUpdated {
+                            server: server_id,
+                            que: snapshot,
+                        },
+                    );
+                    if output.send(update).await.is_err() {
+                        break;
+                    }
+                    if output.send(event).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+
+        for worker in workers {
+            worker.abort();
+        }
+    });
+
+    (handle, stream)
+}
+
 #[derive(Debug)]
 pub struct CrawlerState {
     pub session: RwLock<Session>,
@@ -349,7 +561,7 @@ impl ToString for CrawlingOrder {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WorkerQue {
     pub que_id: QueID,
     pub todo_pages: Vec<usize>,

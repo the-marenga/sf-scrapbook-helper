@@ -18,7 +18,7 @@ use std::{
 
 use chrono::{NaiveDate, Utc};
 use config::{AccountConfig, Config};
-use crawler::{CrawlAction, Crawler, CrawlerState, CrawlingOrder, WorkerQue};
+use crawler::{CrawlAction, CrawlerState, CrawlingOrder, WorkerQue};
 use iced::{
     Alignment, Element, Length, Subscription, Task, Theme,
     futures::{Stream, stream},
@@ -108,7 +108,6 @@ enum SubIdent {
     AutoPoll(AccountIdent),
     AutoBattle(AccountIdent),
     AutoLure(AccountIdent),
-    Crawling(usize, ServerID),
 }
 
 struct Keyed<T> {
@@ -160,16 +159,6 @@ fn auto_lure_stream(
         sleep(Duration::from_secs(5)).await;
         let msg = Message::Account(AccountMessage::AutoLurePossible { ident });
         Some((msg, ident))
-    })
-}
-
-fn crawling_stream(
-    d: &Keyed<Crawler>,
-) -> impl Stream<Item = Message> + Send + use<> {
-    let state = d.state.clone();
-    stream::unfold(state, |mut a: Crawler| async move {
-        let msg = a.crawl().await;
-        Some((msg, a))
     })
 }
 
@@ -540,7 +529,7 @@ impl App {
             refresh_stream,
         ));
 
-        for (server_id, server) in &self.servers.0 {
+        for server in self.servers.0.values() {
             for acc in server.accounts.values() {
                 if self.config.auto_poll {
                     let subscription = Subscription::run_with(
@@ -575,32 +564,6 @@ impl App {
                             state: acc.ident,
                         },
                         auto_lure_stream,
-                    );
-                    subs.push(subscription);
-                }
-            }
-
-            if let CrawlingStatus::Crawling {
-                crawling_session,
-                threads,
-                que,
-                ..
-            } = &server.crawling
-            {
-                let Some(session) = crawling_session else {
-                    continue;
-                };
-                for thread in 0..*threads {
-                    let subscription = Subscription::run_with(
-                        Keyed {
-                            key: SubIdent::Crawling(thread, server.ident.id),
-                            state: Crawler {
-                                que: que.clone(),
-                                state: session.clone(),
-                                server_id: *server_id,
-                            },
-                        },
-                        crawling_stream,
                     );
                     subs.push(subscription);
                 }
@@ -723,17 +686,19 @@ impl ServerInfo {
         base_name: &str,
     ) -> Task<Message> {
         let CrawlingStatus::Crawling {
-            threads,
-            crawling_session,
-            ..
+            threads, crawler, ..
         } = &mut self.crawling
         else {
             return Task::none();
         };
 
-        let not_logged_in = *threads == 0 && crawling_session.is_none();
-
+        let not_logged_in = *threads == 0 && crawler.is_none();
         *threads = new_count;
+
+        if let Some(handle) = crawler {
+            handle.set_threads(new_count);
+            return Task::none();
+        }
 
         let base_name = base_name.to_string();
         let con = self.connection.clone();

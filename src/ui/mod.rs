@@ -329,9 +329,8 @@ fn view_overview<'a>(
             CrawlingStatus::Restoring => "Restoring".into(),
             CrawlingStatus::CrawlingFailed(_) => "Error".into(),
             CrawlingStatus::Crawling { que, .. } => {
-                let lock = que.lock().unwrap();
+                let lock = que;
                 let remaining = lock.count_remaining();
-                drop(lock);
                 if remaining == 0 {
                     "Finished".into()
                 } else {
@@ -594,7 +593,7 @@ pub fn view_crawling<'a>(
             player_info,
             ..
         } => {
-            let lock = que.lock().unwrap();
+            let lock = que;
             let remaining = lock.count_remaining();
             let crawled = player_info.len();
             let total = remaining + crawled;
@@ -698,8 +697,6 @@ pub fn view_crawling<'a>(
                 column!(row!(clear, save).spacing(10))
                     .align_x(Alignment::Center),
             );
-
-            drop(lock);
         }
         CrawlingStatus::Waiting => {
             left_col = left_col.push(text("Waiting for Player..."));

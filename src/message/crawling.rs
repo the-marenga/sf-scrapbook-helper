@@ -1,10 +1,8 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use chrono::Local;
 use iced::Task;
-use log::{error, trace, warn};
-use sf_api::gamestate::GameState;
-use tokio::time::sleep;
+use log::{trace, warn};
 
 use crate::{
     Config, View,
@@ -18,6 +16,10 @@ use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    QueueUpdated {
+        server: ServerID,
+        que: WorkerQue,
+    },
     CrawlerSetMinMax {
         server: ServerID,
         min: u32,
@@ -78,33 +80,52 @@ pub fn update(
     message: Message,
 ) -> Task<AppMessage> {
     match message {
+        Message::QueueUpdated {
+            server,
+            que: snapshot,
+        } => {
+            let Some(server) = servers.get_mut(&server) else {
+                return Task::none();
+            };
+            if let CrawlingStatus::Crawling { que, .. } = &mut server.crawling {
+                *que = snapshot;
+            }
+        }
         Message::CrawlerSetMinMax { server, min, max } => {
             let Some(server) = servers.get_mut(&server) else {
                 return Task::none();
             };
-            if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
-                let mut que = que.lock().unwrap();
-                que.min_level = min.max(1);
-                que.max_level = max.max(min).min(9999);
+            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling
+                && let Some(handle) = crawler
+            {
+                handle.mutate(move |que| {
+                    que.min_level = min.max(1);
+                    que.max_level = max.max(min).min(9999);
 
-                debug!("Changed MinMax to {}/{}", que.min_level, que.max_level);
-                let mut to_remove = IntSet::default();
-                for (lvl, _) in que.lvl_skipped_accounts.range(0..que.min_level)
-                {
-                    to_remove.insert(*lvl);
-                }
-                for (lvl, _) in
-                    que.lvl_skipped_accounts.range(que.max_level + 1..)
-                {
-                    to_remove.insert(*lvl);
-                }
-                for lvl in to_remove {
-                    let Some(mut todo) = que.lvl_skipped_accounts.remove(&lvl)
-                    else {
-                        continue;
-                    };
-                    que.todo_accounts.append(&mut todo);
-                }
+                    debug!(
+                        "Changed MinMax to {}/{}",
+                        que.min_level, que.max_level
+                    );
+                    let mut to_remove = IntSet::default();
+                    for (lvl, _) in
+                        que.lvl_skipped_accounts.range(0..que.min_level)
+                    {
+                        to_remove.insert(*lvl);
+                    }
+                    for (lvl, _) in
+                        que.lvl_skipped_accounts.range(que.max_level + 1..)
+                    {
+                        to_remove.insert(*lvl);
+                    }
+                    for lvl in to_remove {
+                        let Some(mut todo) =
+                            que.lvl_skipped_accounts.remove(&lvl)
+                        else {
+                            continue;
+                        };
+                        que.todo_accounts.append(&mut todo);
+                    }
+                });
             }
         }
         Message::CrawlerSetOnlyInGuild {
@@ -114,12 +135,15 @@ pub fn update(
             let Some(server) = servers.get_mut(&server) else {
                 return Task::none();
             };
-            if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
-                let mut que = que.lock().unwrap();
-                que.only_in_guild = only_in_guild;
-                if !only_in_guild {
-                    que.drain_guild_skipped();
-                }
+            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling
+                && let Some(handle) = crawler
+            {
+                handle.mutate(move |que| {
+                    que.only_in_guild = only_in_guild;
+                    if !only_in_guild {
+                        que.drain_guild_skipped();
+                    }
+                });
             }
         }
         Message::CrawlerSetThreads {
@@ -137,10 +161,13 @@ pub fn update(
             let Some(server) = servers.get_mut(&server) else {
                 return Task::none();
             };
-            if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
-                let mut que = que.lock().unwrap();
-                que.order = new;
-                new.apply_order(&mut que.todo_pages);
+            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling
+                && let Some(handle) = crawler
+            {
+                handle.mutate(move |que| {
+                    que.order = new;
+                    new.apply_order(&mut que.todo_pages);
+                });
             }
         }
         Message::ClearHof(server_id) => {
@@ -187,9 +214,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let lock = que.lock().unwrap();
-            let backup = lock.create_backup(player_info);
-            drop(lock);
+            let backup = que.create_backup(player_info);
             let id = server.ident.id;
             let ident = server.ident.ident.to_string();
 
@@ -229,15 +254,15 @@ pub fn update(
                 CrawlingStatus::Crawling {
                     que_id,
                     que,
+                    crawler,
                     player_info,
                     equipment,
                     last_update,
                     recent_failures,
                     naked,
                     threads: _,
-                    crawling_session: _,
                 } => {
-                    let mut que = que.lock().unwrap();
+                    let status = *status;
                     que.que_id = status.que_id;
                     que.todo_accounts = status.todo_accounts;
                     que.todo_pages = status.todo_pages;
@@ -247,13 +272,15 @@ pub fn update(
                     que.guild_skipped_accounts.clear();
                     que.in_flight_pages = vec![];
                     que.in_flight_accounts = Default::default();
+                    if let Some(handle) = crawler {
+                        handle.replace_queue(que.clone());
+                    }
                     *que_id = status.que_id;
                     *naked = status.naked;
                     *player_info = status.player_info;
                     *equipment = status.equipment;
                     *last_update = Local::now();
                     recent_failures.clear();
-                    drop(que);
                 }
                 CrawlingStatus::CrawlingFailed(_) => {
                     return Task::none();
@@ -293,6 +320,7 @@ pub fn update(
                 que_id: crawl_que_id,
                 last_update,
                 que,
+                crawler,
                 recent_failures,
                 naked,
                 ..
@@ -301,11 +329,14 @@ pub fn update(
                 return Task::none();
             };
 
-            let crawler_finished = {
-                let mut lock = que.lock().unwrap();
-                lock.in_flight_accounts.remove(&character.name);
-                lock.todo_pages.is_empty() && lock.todo_accounts.is_empty()
-            };
+            let crawler_finished =
+                que.todo_pages.is_empty() && que.todo_accounts.is_empty();
+            if let Some(handle) = crawler {
+                let name = character.name.clone();
+                handle.mutate(move |que| {
+                    que.in_flight_accounts.remove(&name);
+                });
+            }
 
             if *crawl_que_id != que_id {
                 // This was crawled for an outdated que version (we cleared
@@ -364,40 +395,54 @@ pub fn update(
             };
             let CrawlingStatus::Crawling {
                 que_id,
-                que,
+                crawler,
                 recent_failures,
-                crawling_session,
                 ..
             } = &mut server.crawling
             else {
                 return Task::none();
             };
 
-            let mut lock = que.lock().unwrap();
+            let Some(handle) = crawler.clone() else {
+                return Task::none();
+            };
+            let que_id = *que_id;
             match &action {
                 CrawlAction::Wait | CrawlAction::InitTodo => {}
                 CrawlAction::Page(a, b) => {
-                    if *b != *que_id {
+                    if *b != que_id {
                         return Task::none();
                     }
-                    lock.in_flight_pages.retain(|x| x != a);
+                    let a = *a;
                     if error == CrawlerError::RateLimit {
-                        lock.todo_pages.push(*a);
+                        handle.mutate(move |que| {
+                            que.in_flight_pages.retain(|x| x != &a);
+                            que.todo_pages.push(a);
+                        });
                         return Task::none();
                     } else {
-                        lock.invalid_pages.push(*a);
+                        handle.mutate(move |que| {
+                            que.in_flight_pages.retain(|x| x != &a);
+                            que.invalid_pages.push(a);
+                        });
                     }
                 }
-                CrawlAction::Character(a, b) => {
-                    if *b != *que_id {
+                CrawlAction::Character(name, b) => {
+                    if *b != que_id {
                         return Task::none();
                     }
-                    lock.in_flight_accounts.remove(a);
+                    let name = name.clone();
                     if error == CrawlerError::RateLimit {
-                        lock.todo_accounts.push(a.clone());
+                        handle.mutate(move |que| {
+                            que.in_flight_accounts.remove(&name);
+                            que.todo_accounts.push(name);
+                        });
                         return Task::none();
                     } else {
-                        lock.invalid_accounts.push(a.clone());
+                        handle.mutate(move |que| {
+                            que.in_flight_accounts.remove(&name);
+                            que.invalid_accounts.push(name);
+                        });
                     }
                 }
             }
@@ -421,50 +466,8 @@ pub fn update(
             }
             debug!("Restarting crawler on {}", server.ident.ident);
 
-            // The last 10 command failed consecutively. This means there
-            // is some sort of issue with either the internet connection, or
-            // the session. To resolve this, we try to login the crawler
-            // again.
-
-            let Some(state) = crawling_session.clone() else {
-                return Task::none();
-            };
-
-            let id = server.ident.ident.clone();
-
-            return Task::perform(
-                async move {
-                    let mut session_lock = state.session.write().await;
-                    loop {
-                        debug!("Relog crawler on {}", id);
-                        let Ok(resp) = session_lock.login().await else {
-                            error!("Could not login crawler on {}", id);
-                            sleep(Duration::from_millis(fastrand::u64(
-                                1000..3000,
-                            )))
-                            .await;
-                            continue;
-                        };
-                        let Ok(new_gs) = GameState::new(resp) else {
-                            error!("Could not parse GS for crawler on {}", id);
-                            // we can not hold mutex guards accross awaits
-                            sleep(Duration::from_millis(fastrand::u64(
-                                1000..3000,
-                            )))
-                            .await;
-                            continue;
-                        };
-                        sleep(Duration::from_secs(5)).await;
-
-                        let mut gs = state.gs.lock().unwrap();
-                        *gs = new_gs;
-                        return;
-                    }
-                },
-                move |()| {
-                    AppMessage::Crawling(Message::CrawlerRevived { server_id })
-                },
-            );
+            handle.relog();
+            return Task::none();
         }
         Message::CrawlerRevived { server_id } => {
             info!("Crawler revived");
@@ -473,6 +476,7 @@ pub fn update(
             };
             let CrawlingStatus::Crawling {
                 que,
+                crawler,
                 recent_failures,
                 ..
             } = &mut server.crawling
@@ -480,21 +484,20 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut que = que.lock().unwrap();
-
+            let queue_id = que.que_id;
             let mut ok_pages = vec![];
             let mut ok_character = vec![];
             for action in recent_failures.drain(..) {
                 match action {
                     CrawlAction::Wait | CrawlAction::InitTodo => {}
                     CrawlAction::Page(page, que_id) => {
-                        if que_id != que.que_id {
+                        if que_id != queue_id {
                             continue;
                         }
                         ok_pages.push(page);
                     }
                     CrawlAction::Character(name, que_id) => {
-                        if que_id != que.que_id {
+                        if que_id != queue_id {
                             continue;
                         }
                         ok_character.push(name);
@@ -502,23 +505,37 @@ pub fn update(
                 }
             }
 
-            que.invalid_pages.retain(|a| !ok_pages.contains(a));
-            que.invalid_accounts.retain(|a| !ok_character.contains(a));
-            que.todo_accounts.append(&mut ok_character);
-            que.todo_pages.append(&mut ok_pages);
+            if let Some(handle) = crawler {
+                handle.mutate(move |que| {
+                    que.invalid_pages.retain(|a| !ok_pages.contains(a));
+                    que.invalid_accounts.retain(|a| !ok_character.contains(a));
+                    que.todo_accounts.append(&mut ok_character);
+                    que.todo_pages.append(&mut ok_pages);
+                });
+            }
         }
         Message::CrawlerStartup { server, state } => {
             let Some(server) = servers.get_mut(&server) else {
                 return Task::none();
             };
-
+            let server_id = server.ident.id;
             let CrawlingStatus::Crawling {
-                crawling_session, ..
+                que,
+                crawler,
+                threads,
+                ..
             } = &mut server.crawling
             else {
                 return Task::none();
             };
-            *crawling_session = Some(state);
+            let (handle, stream) = crate::crawler::start_crawler_service(
+                server_id,
+                que.clone(),
+                state,
+                *threads,
+            );
+            *crawler = Some(handle);
+            return Task::run(stream, |msg| msg);
         }
     }
     Task::none()

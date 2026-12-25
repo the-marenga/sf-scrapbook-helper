@@ -1,7 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     hash::Hasher,
-    sync::{Arc, Mutex},
 };
 
 use chrono::{DateTime, Local};
@@ -12,11 +11,12 @@ use sf_api::{
 
 use crate::{
     AccountID, AccountIdent, CharacterInfo, QueID, ServerID,
-    crawler::{CrawlAction, CrawlerState, WorkerQue},
+    crawler::{CrawlAction, CrawlerHandle, WorkerQue},
     player::AccountInfo,
 };
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum CrawlingStatus {
     Waiting,
     Restoring,
@@ -24,7 +24,7 @@ pub enum CrawlingStatus {
     Crawling {
         que_id: QueID,
         threads: usize,
-        que: Arc<Mutex<WorkerQue>>,
+        que: WorkerQue,
         player_info: IntMap<u32, CharacterInfo>,
         equipment: HashMap<
             EquipmentIdent,
@@ -33,7 +33,7 @@ pub enum CrawlingStatus {
         >,
         naked: BTreeMap<u16, IntSet<u32>>,
         last_update: DateTime<Local>,
-        crawling_session: Option<Arc<CrawlerState>>,
+        crawler: Option<CrawlerHandle>,
         recent_failures: Vec<CrawlAction>,
     },
 }

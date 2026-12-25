@@ -28,6 +28,7 @@ pub(super) fn update_best(
     let CrawlingStatus::Crawling {
         que,
         threads,
+        crawler,
         player_info,
         equipment,
         naked,
@@ -48,9 +49,9 @@ pub(super) fn update_best(
     }
 
     let mut has_old = false;
+    let mut to_add: Vec<String> = Vec::new();
 
-    let mut lock = que.lock().unwrap();
-    let invalid = lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
+    let invalid = que.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
     let result_limit = 50;
 
@@ -73,12 +74,13 @@ pub(super) fn update_best(
 
         for target in &si.best {
             if target.is_old()
-                && !lock.todo_accounts.contains(&target.info.name)
-                && !lock.invalid_accounts.contains(&target.info.name)
-                && !lock.in_flight_accounts.contains(&target.info.name)
+                && !to_add.contains(&target.info.name)
+                && !que.todo_accounts.contains(&target.info.name)
+                && !que.invalid_accounts.contains(&target.info.name)
+                && !que.in_flight_accounts.contains(&target.info.name)
             {
                 has_old = true;
-                lock.todo_accounts.push(target.info.name.to_string())
+                to_add.push(target.info.name.to_string())
             }
         }
     };
@@ -94,18 +96,33 @@ pub(super) fn update_best(
                     continue;
                 };
                 if info.is_old()
-                    && !lock.todo_accounts.contains(&info.name)
-                    && !lock.invalid_accounts.contains(&info.name)
-                    && !lock.in_flight_accounts.contains(&info.name)
+                    && !to_add.contains(&info.name)
+                    && !que.todo_accounts.contains(&info.name)
+                    && !que.invalid_accounts.contains(&info.name)
+                    && !que.in_flight_accounts.contains(&info.name)
                 {
                     has_old = true;
-                    lock.todo_accounts.push(info.name.to_string())
+                    to_add.push(info.name.to_string())
                 }
                 ui.best.push(info.to_owned());
             }
         }
     }
-    drop(lock);
+
+    if !to_add.is_empty()
+        && let Some(handle) = crawler
+    {
+        handle.mutate(move |que| {
+            for name in to_add {
+                if !que.todo_accounts.contains(&name)
+                    && !que.invalid_accounts.contains(&name)
+                    && !que.in_flight_accounts.contains(&name)
+                {
+                    que.todo_accounts.push(name);
+                }
+            }
+        });
+    }
 
     account.last_updated = Local::now();
 
@@ -758,9 +775,8 @@ pub fn update(
 
             let mut target_list = Vec::new();
             let mut loop_count = 0;
-            let lock = que.lock().unwrap();
             let invalid =
-                lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
+                que.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
             while let Some(AttackTarget { missing, info }) = best {
                 if loop_count > 300 || missing == 0 {
@@ -790,7 +806,6 @@ pub fn update(
                     find_best(&per_player_counts, player_info, 1, &invalid);
                 best = best_players.into_iter().next();
             }
-            drop(lock);
             return iced::clipboard::write(target_list.join("/"));
         }
         Message::CopyBestLures { ident } => {

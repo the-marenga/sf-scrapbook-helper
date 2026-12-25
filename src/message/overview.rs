@@ -94,10 +94,14 @@ pub fn update(
                 login_state.import_que.push(*session);
             }
             if server.accounts.is_empty()
-                && let CrawlingStatus::Crawling { threads, .. } =
-                    &mut server.crawling
+                && let CrawlingStatus::Crawling {
+                    threads, crawler, ..
+                } = &mut server.crawling
             {
                 *threads = 0;
+                if let Some(handle) = crawler {
+                    handle.set_threads(0);
+                }
             }
 
             match *view {
