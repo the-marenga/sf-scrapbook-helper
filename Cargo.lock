@@ -3868,7 +3868,7 @@ dependencies = [
 [[package]]
 name = "sf-api"
 version = "0.5.0"
-source = "git+https://github.com/the-marenga/sf-api#8b5f6524d42d60f0bc8297c11183a5bb19843ab0"
+source = "git+https://github.com/the-marenga/sf-api#4d0f4ebecaca8f2809b0ca2b0a64746982bf19c2"
 dependencies = [
  "base64",
  "chrono",
