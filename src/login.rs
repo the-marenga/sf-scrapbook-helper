@@ -18,11 +18,11 @@ use sf_api::{
 use tokio::time::sleep;
 
 use crate::{
-    AccountID, AccountIdent, AccountInfo, AccountPage, Helper, View,
+    AccountID, AccountIdent, AccountInfo, AccountPage, View,
     config::AccountConfig,
     get_server_code,
     message::{LoginMessage, Message, OverviewMessage, SystemMessage},
-    server::ServerIdent,
+    server::{ServerIdent, Servers},
     top_bar,
 };
 
@@ -451,151 +451,155 @@ impl SSOValidator {
     }
 }
 
-impl Helper {
-    pub fn login_regular(
-        &mut self,
-        name: String,
-        server: String,
-        pw_hash: PWHash,
-        remember: bool,
-        auto_login: bool,
-    ) -> Task<Message> {
-        let name = name.trim().to_string();
-        let server = server.trim().to_string();
+pub fn login_regular(
+    login_state: &mut LoginState,
+    servers: &mut Servers,
+    view: &mut View,
+    name: String,
+    server: String,
+    pw_hash: PWHash,
+    remember: bool,
+    auto_login: bool,
+) -> Task<Message> {
+    let name = name.trim().to_string();
+    let server = server.trim().to_string();
 
-        let Some(con) = ServerConnection::new(&server) else {
-            self.login_state.error = Some("Invalid Server URL".to_string());
-            return Task::none();
+    let Some(con) = ServerConnection::new(&server) else {
+        login_state.error = Some("Invalid Server URL".to_string());
+        return Task::none();
+    };
+
+    let session =
+        sf_api::session::Session::new_hashed(&name, pw_hash.clone(), con);
+
+    login(
+        login_state,
+        servers,
+        view,
+        session,
+        remember,
+        PlayerAuth::Normal(pw_hash),
+        auto_login,
+    )
+}
+
+pub fn login(
+    login_state: &mut LoginState,
+    servers: &mut Servers,
+    view: &mut View,
+    mut session: sf_api::session::Session,
+    remember: bool,
+    auth: PlayerAuth,
+    auto_login: bool,
+) -> Task<Message> {
+    let server_ident = ServerIdent::new(session.server_url().as_str());
+    let Some(connection) = ServerConnection::new(&server_ident.url) else {
+        login_state.error = Some("Server Url is not valid".to_string());
+        return Task::none();
+    };
+    let name: String = session
+        .username()
+        .chars()
+        .map(|a| a.to_ascii_lowercase())
+        .collect();
+
+    let account_id = AccountID::new();
+    let account_ident = AccountIdent {
+        server_id: server_ident.id,
+        account: account_id,
+    };
+    let info = AccountInfo::new(&name, auth, account_ident);
+    let server = servers.get_or_insert_default(server_ident, connection);
+
+    if let Some((_, existing)) =
+        server.accounts.iter().find(|(_, a)| a.name == name)
+    {
+        *view = View::Account {
+            ident: existing.ident,
+            page: AccountPage::Scrapbook,
         };
-
-        let session =
-            sf_api::session::Session::new_hashed(&name, pw_hash.clone(), con);
-
-        self.login(session, remember, PlayerAuth::Normal(pw_hash), auto_login)
+        return Task::none();
     }
-
-    pub fn login(
-        &mut self,
-        mut session: sf_api::session::Session,
-        remember: bool,
-        auth: PlayerAuth,
-        auto_login: bool,
-    ) -> Task<Message> {
-        let server_ident = ServerIdent::new(session.server_url().as_str());
-        let Some(connection) = ServerConnection::new(&server_ident.url) else {
-            self.login_state.error =
-                Some("Server Url is not valid".to_string());
-            return Task::none();
+    if !auto_login {
+        *view = View::Account {
+            ident: info.ident,
+            page: AccountPage::Scrapbook,
         };
-        let name: String = session
-            .username()
-            .chars()
-            .map(|a| a.to_ascii_lowercase())
-            .collect();
+    }
+    server.accounts.insert(info.ident.account, info);
+    static WAITING: AtomicU64 = AtomicU64::new(0);
 
-        let account_id = AccountID::new();
-        let account_ident = AccountIdent {
-            server_id: server_ident.id,
-            account: account_id,
-        };
-        let info = AccountInfo::new(&name, auth, account_ident);
-        let server =
-            self.servers.get_or_insert_default(server_ident, connection);
-
-        if let Some((_, existing)) =
-            server.accounts.iter().find(|(_, a)| a.name == name)
-        {
-            self.current_view = View::Account {
-                ident: existing.ident,
-                page: AccountPage::Scrapbook,
-            };
-            return Task::none();
-        }
-        if !auto_login {
-            self.current_view = View::Account {
-                ident: info.ident,
-                page: AccountPage::Scrapbook,
-            };
-        }
-        server.accounts.insert(info.ident.account, info);
-        static WAITING: AtomicU64 = AtomicU64::new(0);
-
-        Task::perform(
-            async move {
-                // This likely has some logic issues
-                let w =
-                    WAITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                if w > 0 {
-                    sleep(Duration::from_secs(w)).await;
-                }
-                let resp = session.login().await.inspect(|_| {
-                    WAITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                })?;
-                let gs = GameState::new(resp)?;
-                let gs = Box::new(gs);
-                Ok((gs, Box::new(session)))
-            },
-            move |a: Result<_, SFError>| match a {
-                Ok((gs, session)) => {
-                    Message::Login(LoginMessage::LoggininSuccess {
-                        ident: account_ident,
-                        gs,
-                        session,
-                        remember,
-                    })
-                }
-                Err(err) => Message::Login(LoginMessage::LoggininFailure {
+    Task::perform(
+        async move {
+            // This likely has some logic issues
+            let w = WAITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if w > 0 {
+                sleep(Duration::from_secs(w)).await;
+            }
+            let resp = session.login().await.inspect(|_| {
+                WAITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            })?;
+            let gs = GameState::new(resp)?;
+            let gs = Box::new(gs);
+            Ok((gs, Box::new(session)))
+        },
+        move |a: Result<_, SFError>| match a {
+            Ok((gs, session)) => {
+                Message::Login(LoginMessage::LoggininSuccess {
                     ident: account_ident,
-                    error: err.to_string(),
-                }),
-            },
-        )
-    }
+                    gs,
+                    session,
+                    remember,
+                })
+            }
+            Err(err) => Message::Login(LoginMessage::LoggininFailure {
+                ident: account_ident,
+                error: err.to_string(),
+            }),
+        },
+    )
+}
 
-    pub fn login_sf_acc(
-        &mut self,
-        name: String,
-        pwhash: PWHash,
-        remember_sf: bool,
-        auto_login: bool,
-    ) -> Task<Message> {
-        let ident = SSOIdent::SF(name.clone());
-        self.login_state.login_typ = LoginType::SSOAccounts;
-        if self
-            .login_state
-            .active_sso
-            .iter()
-            .any(|a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()))
-        {
-            return Task::none();
-        }
-        self.login_state.active_sso.push(SSOLogin {
-            ident: ident.clone(),
-            status: SSOLoginStatus::Loading,
-        });
-
-        let n2 = name.clone();
-        let p2 = pwhash.clone();
-        Task::perform(
-            async move {
-                let account = SFAccount::login_hashed(n2, p2).await?;
-                account.characters().await.into_iter().flatten().collect()
-            },
-            move |res| match res {
-                Ok(chars) => Message::Login(LoginMessage::SSOLoginSuccess {
-                    name,
-                    pass: pwhash,
-                    chars,
-                    remember: remember_sf,
-                    auto_login,
-                }),
-                Err(error) => Message::Login(LoginMessage::SSOLoginFailure {
-                    name,
-                    error: error.to_string(),
-                }),
-            },
-        )
+pub fn login_sf_acc(
+    login_state: &mut LoginState,
+    name: String,
+    pwhash: PWHash,
+    remember_sf: bool,
+    auto_login: bool,
+) -> Task<Message> {
+    let ident = SSOIdent::SF(name.clone());
+    login_state.login_typ = LoginType::SSOAccounts;
+    if login_state.active_sso.iter().any(
+        |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
+    ) {
+        return Task::none();
     }
+    login_state.active_sso.push(SSOLogin {
+        ident: ident.clone(),
+        status: SSOLoginStatus::Loading,
+    });
+
+    let n2 = name.clone();
+    let p2 = pwhash.clone();
+    Task::perform(
+        async move {
+            let account = SFAccount::login_hashed(n2, p2).await?;
+            account.characters().await.into_iter().flatten().collect()
+        },
+        move |res| match res {
+            Ok(chars) => Message::Login(LoginMessage::SSOLoginSuccess {
+                name,
+                pass: pwhash,
+                chars,
+                remember: remember_sf,
+                auto_login,
+            }),
+            Err(error) => Message::Login(LoginMessage::SSOLoginFailure {
+                name,
+                error: error.to_string(),
+            }),
+        },
+    )
 }
 
 #[allow(clippy::upper_case_acronyms)]

@@ -268,7 +268,9 @@ impl Helper {
                 let todo: Vec<_> =
                     server.accounts.values().map(|a| a.ident).collect();
                 for acc in todo {
-                    commands.push(self.update_best(acc, false));
+                    commands.push(super::account::update_best(
+                        &mut self.servers, &self.config, acc, false,
+                    ));
                 }
                 return Task::batch(commands);
             }
@@ -324,7 +326,9 @@ impl Helper {
                     let todo: Vec<_> =
                         server.accounts.values().map(|a| a.ident).collect();
                     for acc in todo {
-                        commands.push(self.update_best(acc, false));
+                        commands.push(super::account::update_best(
+                            &mut self.servers, &self.config, acc, false,
+                        ));
                     }
                     return Task::batch(commands);
                 }
@@ -334,7 +338,9 @@ impl Helper {
                         server.accounts.get_mut(&ident.account)
                 {
                     let ident = current.ident;
-                    return self.update_best(ident, true);
+                    return super::account::update_best(
+                        &mut self.servers, &self.config, ident, true,
+                    );
                 }
             }
             Message::CrawlerDied { server, error } => {

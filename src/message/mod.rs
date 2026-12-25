@@ -29,7 +29,10 @@ pub enum Message {
 impl Helper {
     pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Login(msg) => self.handle_login(msg),
+            Message::Login(msg) => login::update(
+                &mut self.login_state, &mut self.servers, &mut self.config,
+                &mut self.current_view, msg,
+            ),
             Message::Overview(msg) => overview::update(
                 &mut self.overview, &mut self.current_view, &mut self.servers,
                 &mut self.login_state, msg,

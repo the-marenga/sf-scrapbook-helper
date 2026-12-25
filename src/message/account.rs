@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::Local;
 use iced::Task;
-use log::warn;
+use log::{trace, warn};
 use sf_api::{
     gamestate::GameState,
     session::{Response, Session},
@@ -13,6 +13,107 @@ use tokio::time::sleep;
 use crate::{ui::underworld::LureTarget, *};
 
 use super::Message as AppMessage;
+
+pub(super) fn update_best(
+    servers: &mut Servers,
+    config: &Config,
+    ident: AccountIdent,
+    keep_recent: bool,
+) -> Task<AppMessage> {
+    trace!("Updating best for {ident:?} - keep recent: {keep_recent}");
+    let Some(server) = servers.get_mut(&ident.server_id) else {
+        return Task::none();
+    };
+
+    let CrawlingStatus::Crawling {
+        que,
+        threads,
+        player_info,
+        equipment,
+        naked,
+        ..
+    } = &mut server.crawling
+    else {
+        return Task::none();
+    };
+
+    let Some(account) = server.accounts.get_mut(&ident.account) else {
+        return Task::none();
+    };
+
+    if keep_recent
+        && account.last_updated + Duration::from_millis(500) >= Local::now()
+    {
+        return Task::none();
+    }
+
+    let mut has_old = false;
+
+    let mut lock = que.lock().unwrap();
+    let invalid = lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
+
+    let result_limit = 50;
+
+    if let Some(si) = &mut account.scrapbook_info {
+        let per_player_counts = calc_per_player_count(
+            player_info, equipment, &si.scrapbook.items, si,
+            config.blacklist_threshold,
+        );
+        let mut best_players =
+            find_best(&per_player_counts, player_info, result_limit, &invalid);
+
+        best_players.sort_by(|a, b| {
+            b.missing
+                .cmp(&a.missing)
+                .then(a.info.stats.cmp(&b.info.stats))
+                .then(a.info.level.cmp(&b.info.level))
+        });
+
+        si.best = best_players;
+
+        for target in &si.best {
+            if target.is_old()
+                && !lock.todo_accounts.contains(&target.info.name)
+                && !lock.invalid_accounts.contains(&target.info.name)
+                && !lock.in_flight_accounts.contains(&target.info.name)
+            {
+                has_old = true;
+                lock.todo_accounts.push(target.info.name.to_string())
+            }
+        }
+    };
+
+    if let Some(ui) = &mut account.underworld_info {
+        ui.best.clear();
+        'a: for (_, players) in naked.range(..=ui.max_level).rev() {
+            for player in players.iter() {
+                if ui.best.len() >= result_limit {
+                    break 'a;
+                }
+                let Some(info) = player_info.get(player) else {
+                    continue;
+                };
+                if info.is_old()
+                    && !lock.todo_accounts.contains(&info.name)
+                    && !lock.invalid_accounts.contains(&info.name)
+                    && !lock.in_flight_accounts.contains(&info.name)
+                {
+                    has_old = true;
+                    lock.todo_accounts.push(info.name.to_string())
+                }
+                ui.best.push(info.to_owned());
+            }
+        }
+    }
+    drop(lock);
+
+    account.last_updated = Local::now();
+
+    if (has_old || player_info.is_empty()) && *threads == 0 {
+        return server.set_threads(1, &config.base_name);
+    }
+    Task::none()
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -133,7 +234,9 @@ impl Helper {
 
                 if account.last_updated < *last_update {
                     let ident = account.ident;
-                    return self.update_best(ident, false);
+                    return update_best(
+                        &mut self.servers, &self.config, ident, false,
+                    );
                 }
             }
             Message::PlayerSetMaxUndergroundLvl { ident, lvl } => {
@@ -149,7 +252,9 @@ impl Helper {
                     return Task::none();
                 };
                 si.max_level = lvl;
-                return self.update_best(ident, false);
+                return update_best(
+                    &mut self.servers, &self.config, ident, false,
+                );
             }
             Message::PlayerSetMaxLvl { ident, max } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
@@ -164,7 +269,9 @@ impl Helper {
                     return Task::none();
                 };
                 si.max_level = max;
-                return self.update_best(ident, false);
+                return update_best(
+                    &mut self.servers, &self.config, ident, false,
+                );
             }
             Message::PlayerSetMaxAttributes { ident, max } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
@@ -179,7 +286,9 @@ impl Helper {
                     return Task::none();
                 };
                 si.max_attributes = max;
-                return self.update_best(ident, false);
+                return update_best(
+                    &mut self.servers, &self.config, ident, false,
+                );
             }
             Message::PlayerAttack { ident, target } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
@@ -401,7 +510,9 @@ impl Helper {
                 } else if let CrawlingStatus::Crawling { .. } = &server.crawling
                 {
                     let ident = account.ident;
-                    res = self.update_best(ident, false);
+                    res = update_best(
+                        &mut self.servers, &self.config, ident, false,
+                    );
                 }
 
                 lock.put_session(session);
@@ -488,7 +599,8 @@ impl Helper {
                 si.auto_lure = state;
             }
             Message::AutoBattlePossible { ident } => {
-                let refetch = self.update_best(ident, true);
+                let refetch =
+                    update_best(&mut self.servers, &self.config, ident, true);
 
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
@@ -576,7 +688,8 @@ impl Helper {
             }
             Message::AutoLureIdle => {}
             Message::AutoLurePossible { ident } => {
-                let refetch = self.update_best(ident, true);
+                let refetch =
+                    update_best(&mut self.servers, &self.config, ident, true);
 
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
