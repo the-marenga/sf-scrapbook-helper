@@ -11,7 +11,7 @@ flate2 = { version = "1", features = ["zlib-rs"] }
 iced = { version = "0.14", default-features = false, features = [
     "tokio",
     "lazy",
-    "image",
+    "image-without-codecs",
     "advanced",
     "tiny-skia",
     "x11",
@@ -27,7 +27,11 @@ image = { version = "0.25", default-features = false, features = [
     "png",
 ] }
 log = "0.4.35"
-log4rs = { version = "1.4.0" }
+log4rs = { version = "1.4.0", default-features = false, features = [
+    "console_appender",
+    "file_appender",
+    "pattern_encoder",
+] }
 nohash-hasher = "0.2"
 num-format = "0.4.4"
 open = "5.4"
@@ -57,7 +61,7 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
 [dev-dependencies]
