@@ -67,7 +67,7 @@ pub enum Message {
         status: SSOStatus,
     },
     SSOImport {
-        pos: usize,
+        ident: SFCharIdent,
     },
     SSOImportAuto {
         ident: SFCharIdent,
@@ -152,25 +152,12 @@ pub fn update(
             if remember {
                 match &player.auth {
                     PlayerAuth::Normal(hash) => {
-                        config.accounts.retain(|a| match &a {
-                            AccountConfig::Regular {
-                                name,
-                                server: server_url,
-                                ..
-                            } => {
-                                !(name == &player.name
-                                    && server_url == &server.ident.url)
-                            }
-                            _ => true,
-                        });
-                        config.accounts.push(AccountConfig::new(
-                            AccountCreds::Regular {
-                                name: player.name.clone(),
-                                pw_hash: hash.clone(),
-                                server: server.ident.url.clone(),
-                            },
-                        ));
-                        _ = config.write();
+                        config.remember_regular_account(
+                            player.name.clone(),
+                            hash.clone(),
+                            server.ident.url.clone(),
+                        );
+                        config.save();
                     }
                     PlayerAuth::SSO => {}
                 }
@@ -190,7 +177,7 @@ pub fn update(
             let server_id = server.ident.id;
             let afn = config.auto_fetch_newest;
             match &server.crawling {
-                CrawlingStatus::Waiting => {
+                CrawlingStatus::Waiting | CrawlingStatus::CrawlingFailed(_) => {
                     server.crawling = CrawlingStatus::Restoring;
                     return Task::perform(
                         async move {
@@ -243,28 +230,18 @@ pub fn update(
                 return Task::none();
             };
             if remember {
-                config.accounts.retain(|a| match &a {
-                    AccountConfig::Regular { .. } => true,
-                    AccountConfig::SF { name: uuu, .. } => {
-                        name.to_lowercase() != uuu.to_lowercase()
-                    }
-                });
-
-                config.accounts.push(AccountConfig::SF {
-                    name: name.clone(),
-                    pw_hash: pass,
-                    characters: chars
-                        .iter()
-                        .map(|a| SFAccCharacter {
-                            config: CharacterConfig::default(),
-                            ident: SFCharIdent {
-                                name: a.username().to_string(),
-                                server: a.server_url().as_str().to_string(),
-                            },
-                        })
-                        .collect(),
-                });
-                _ = config.write();
+                let new_characters = chars
+                    .iter()
+                    .map(|a| SFAccCharacter {
+                        config: CharacterConfig::default(),
+                        ident: SFCharIdent {
+                            name: a.username().to_string(),
+                            server: a.server_url().as_str().to_string(),
+                        },
+                    })
+                    .collect();
+                config.remember_sf_account(name.clone(), pass, new_characters);
+                config.save();
             }
 
             if let Some(existing) = config.get_sso_accounts_mut(&name) {
@@ -304,7 +281,7 @@ pub fn update(
                 }
 
                 if modified {
-                    _ = config.write();
+                    config.save();
                 }
             }
 
@@ -390,9 +367,11 @@ pub fn update(
             SSOProvider::Google => login_state.google_sso = status,
             SSOProvider::Steam => login_state.steam_sso = status,
         },
-        Message::SSOImport { pos } => {
-            // TODO: Bounds check this?
-            let account = login_state.import_que.remove(pos);
+        Message::SSOImport { ident } => {
+            let Some(account) = login_state.take_imported_session(&ident)
+            else {
+                return Task::none();
+            };
             return crate::login::login(
                 login_state,
                 servers,
@@ -404,18 +383,10 @@ pub fn update(
             );
         }
         Message::SSOImportAuto { ident } => {
-            let i_name = ident.name.to_lowercase();
-            let i_server = ServerIdent::new(&ident.server);
-
-            let pos = login_state.import_que.iter().position(|char| {
-                let server = ServerIdent::new(char.server_url().as_str());
-                let name = char.username().to_lowercase();
-                server == i_server && name == i_name
-            });
-            let Some(pos) = pos else {
+            let Some(account) = login_state.take_imported_session(&ident)
+            else {
                 return Task::none();
             };
-            let account = login_state.import_que.remove(pos);
             return crate::login::login(
                 login_state,
                 servers,

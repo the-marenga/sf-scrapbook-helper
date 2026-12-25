@@ -19,6 +19,14 @@ use tokio::{
 use self::backup::ZHofBackup;
 use crate::{message::CrawlingMessage, *};
 
+/// Internal worker output. Queue-only progress is kept out of the app message
+/// bus; the service still snapshots the queue for the UI, but no no-op
+/// `PageCrawled`/`CrawlerIdle` messages are sent.
+enum WorkerEvent {
+    Progress,
+    Message(Box<Message>),
+}
+
 #[derive(Clone)]
 pub struct Crawler {
     pub que: Arc<Mutex<WorkerQue>>,
@@ -27,7 +35,7 @@ pub struct Crawler {
 }
 
 impl Crawler {
-    pub async fn crawl(&mut self) -> Message {
+    async fn crawl(&mut self) -> Option<WorkerEvent> {
         let action = {
             // Thi: CrawlActions is in a seperate scope to immediately drop the
             // guard
@@ -69,7 +77,7 @@ impl Crawler {
             CrawlAction::Wait => {
                 drop(session);
                 sleep(Duration::from_secs(1)).await;
-                Message::Crawling(CrawlingMessage::CrawlerIdle)
+                None
             }
             CrawlAction::Page(page, _) => {
                 let cmd = Command::HallOfFamePage { page: *page };
@@ -80,24 +88,26 @@ impl Crawler {
                         if error == CrawlerError::RateLimit {
                             sleep_until_rate_limit_reset().await;
                         }
-                        return Message::Crawling(
-                            CrawlingMessage::CrawlerUnable {
+                        return Some(WorkerEvent::Message(Box::new(
+                            Message::Crawling(CrawlingMessage::CrawlerUnable {
                                 server: self.server_id,
                                 action,
                                 error,
-                            },
-                        );
+                            }),
+                        )));
                     }
                 };
                 drop(session);
                 let mut gs = self.state.gs.lock().unwrap();
                 if let Err(e) = gs.update(resp) {
                     let error = CrawlerError::from_err(e);
-                    return Message::Crawling(CrawlingMessage::CrawlerUnable {
-                        server: self.server_id,
-                        action,
-                        error,
-                    });
+                    return Some(WorkerEvent::Message(Box::new(
+                        Message::Crawling(CrawlingMessage::CrawlerUnable {
+                            server: self.server_id,
+                            action,
+                            error,
+                        }),
+                    )));
                 };
 
                 let mut lock = self.que.lock().unwrap();
@@ -119,7 +129,7 @@ impl Crawler {
                     }
                 }
                 lock.in_flight_pages.retain(|a| a != page);
-                Message::Crawling(CrawlingMessage::PageCrawled)
+                Some(WorkerEvent::Progress)
             }
             CrawlAction::Character(name, que_id) => {
                 let cmd = Command::ViewPlayer {
@@ -132,24 +142,26 @@ impl Crawler {
                         if error == CrawlerError::RateLimit {
                             sleep_until_rate_limit_reset().await;
                         }
-                        return Message::Crawling(
-                            CrawlingMessage::CrawlerUnable {
+                        return Some(WorkerEvent::Message(Box::new(
+                            Message::Crawling(CrawlingMessage::CrawlerUnable {
                                 server: self.server_id,
                                 action,
                                 error,
-                            },
-                        );
+                            }),
+                        )));
                     }
                 };
                 drop(session);
                 let mut gs = self.state.gs.lock().unwrap();
                 if let Err(e) = gs.update(&resp) {
                     let error = CrawlerError::from_err(e);
-                    return Message::Crawling(CrawlingMessage::CrawlerUnable {
-                        server: self.server_id,
-                        action,
-                        error,
-                    });
+                    return Some(WorkerEvent::Message(Box::new(
+                        Message::Crawling(CrawlingMessage::CrawlerUnable {
+                            server: self.server_id,
+                            action,
+                            error,
+                        }),
+                    )));
                 }
 
                 let character = match gs.lookup.remove_name(name) {
@@ -190,16 +202,20 @@ impl Crawler {
                             lock.in_flight_accounts.remove(name);
                             lock.invalid_accounts.push(name.to_string());
                         }
-                        return Message::Crawling(
-                            CrawlingMessage::CrawlerNoPlayerResult,
-                        );
+                        return Some(WorkerEvent::Message(Box::new(
+                            Message::Crawling(
+                                CrawlingMessage::CrawlerNoPlayerResult,
+                            ),
+                        )));
                     }
                 };
-                Message::Crawling(CrawlingMessage::CharacterCrawled {
-                    server: self.server_id,
-                    que_id: *que_id,
-                    character,
-                })
+                Some(WorkerEvent::Message(Box::new(Message::Crawling(
+                    CrawlingMessage::CharacterCrawled {
+                        server: self.server_id,
+                        que_id: *que_id,
+                        character,
+                    },
+                ))))
             }
             CrawlAction::InitTodo => {
                 drop(session);
@@ -211,7 +227,7 @@ impl Crawler {
                 que.todo_pages = (0..pages).collect();
                 let order = que.order;
                 order.apply_order(&mut que.todo_pages);
-                Message::Crawling(CrawlingMessage::CrawlerIdle)
+                Some(WorkerEvent::Progress)
             }
         }
     }
@@ -253,7 +269,7 @@ fn spawn_crawler_worker(
     que: Arc<Mutex<WorkerQue>>,
     state: Arc<CrawlerState>,
     server_id: ServerID,
-    events: tokio::sync::mpsc::UnboundedSender<Message>,
+    events: tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
 ) -> JoinHandle<()> {
     let mut crawler = Crawler {
         que,
@@ -262,8 +278,10 @@ fn spawn_crawler_worker(
     };
     tokio::spawn(async move {
         loop {
-            let msg = crawler.crawl().await;
-            if events.send(msg).is_err() {
+            let Some(event) = crawler.crawl().await else {
+                continue;
+            };
+            if events.send(event).is_err() {
                 break;
             }
         }
@@ -276,7 +294,7 @@ fn resize_workers(
     que: &Arc<Mutex<WorkerQue>>,
     state: &Arc<CrawlerState>,
     server_id: ServerID,
-    events: &tokio::sync::mpsc::UnboundedSender<Message>,
+    events: &tokio::sync::mpsc::UnboundedSender<WorkerEvent>,
 ) {
     while workers.len() > target {
         if let Some(worker) = workers.pop() {
@@ -304,7 +322,7 @@ pub fn start_crawler_service(
 ) {
     let que = Arc::new(Mutex::new(que));
     let (commands, mut command_rx) = unbounded_channel();
-    let (event_tx, mut event_rx) = unbounded_channel::<Message>();
+    let (event_tx, mut event_rx) = unbounded_channel::<WorkerEvent>();
     let handle = CrawlerHandle { commands };
 
     let stream = iced::stream::channel(64, async move |mut output| {
@@ -391,8 +409,12 @@ pub fn start_crawler_service(
                                     break;
                                 }
                                 drop(session_lock);
-                                let _ = events.send(Message::Crawling(
-                                    CrawlingMessage::CrawlerRevived { server_id },
+                                let _ = events.send(WorkerEvent::Message(
+                                    Box::new(Message::Crawling(
+                                        CrawlingMessage::CrawlerRevived {
+                                            server_id,
+                                        },
+                                    )),
                                 ));
                             });
                         }
@@ -409,7 +431,9 @@ pub fn start_crawler_service(
                     if output.send(update).await.is_err() {
                         break;
                     }
-                    if output.send(event).await.is_err() {
+                    if let WorkerEvent::Message(event) = event
+                        && output.send(*event).await.is_err()
+                    {
                         break;
                     }
                 }

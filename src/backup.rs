@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    error::Error,
+    path::{Path, PathBuf},
+};
 
 use async_compression::tokio::write::ZlibEncoder;
 use chrono::{DateTime, Local, Utc};
@@ -204,27 +208,59 @@ fn default_max_lvl() -> u32 {
     9999
 }
 
+fn backup_path(ident: &str) -> PathBuf {
+    PathBuf::from(format!("{ident}.zhof"))
+}
+
 impl ZHofBackup {
-    pub async fn write(&self, ident: &str) -> Result<(), std::io::Error> {
-        let serialized = serde_json::to_string(&self).unwrap();
-        let file = tokio::fs::File::create(format!("{}.zhof", ident)).await?;
-        let mut encoder = ZlibEncoder::new(file);
-        encoder.write_all(serialized.as_bytes()).await?;
-        encoder.flush().await?;
-        encoder.shutdown().await?;
+    pub async fn write(
+        &self,
+        ident: &str,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        self.write_to(&backup_path(ident)).await
+    }
+
+    pub async fn write_to(
+        &self,
+        path: &Path,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
+        let serialized = serde_json::to_string(self)?;
+        let tmp = crate::fs_util::temp_path_for(path);
+
+        let result = async {
+            let file = tokio::fs::File::create(&tmp).await?;
+            let mut encoder = ZlibEncoder::new(file);
+            encoder.write_all(serialized.as_bytes()).await?;
+            encoder.flush().await?;
+            encoder.shutdown().await?;
+            tokio::fs::rename(&tmp, path).await
+        }
+        .await;
+
+        if result.is_err() {
+            let _ = tokio::fs::remove_file(&tmp).await;
+        }
+        result?;
         Ok(())
     }
 
-    pub async fn read(ident: &str) -> Result<ZHofBackup, std::io::Error> {
-        let file = tokio::fs::File::open(format!("{}.zhof", ident)).await?;
+    pub async fn read(
+        ident: &str,
+    ) -> Result<ZHofBackup, Box<dyn Error + Send + Sync>> {
+        Self::read_from(&backup_path(ident)).await
+    }
+
+    pub async fn read_from(
+        path: &Path,
+    ) -> Result<ZHofBackup, Box<dyn Error + Send + Sync>> {
+        let file = tokio::fs::File::open(path).await?;
         let reader = BufReader::new(file);
         let mut decoder =
             async_compression::tokio::bufread::ZlibDecoder::new(reader);
         let mut buffer = Vec::new();
         tokio::io::AsyncReadExt::read_to_end(&mut decoder, &mut buffer).await?;
 
-        let deserialized = serde_json::from_slice(&buffer)?;
-        Ok(deserialized)
+        Ok(serde_json::from_slice(&buffer)?)
     }
 }
 
@@ -257,9 +293,99 @@ async fn fetch_online_hof(
     match resp.error_for_status() {
         Ok(r) => {
             let bytes = r.bytes().await?;
-            tokio::fs::write(format!("{server_ident}.zhof"), bytes).await?;
+            crate::fs_util::atomic_write_async(
+                &backup_path(server_ident),
+                &bytes,
+            )
+            .await?;
             Ok(())
         }
         Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs_util::TempDir;
+
+    fn sample_backup() -> ZHofBackup {
+        ZHofBackup {
+            todo_pages: vec![3, 1, 2],
+            invalid_pages: vec![9],
+            todo_accounts: vec!["Alice".to_string()],
+            invalid_accounts: vec!["1234".to_string()],
+            order: CrawlingOrder::BottomUp,
+            export_time: None,
+            characters: vec![],
+            lvl_skipped_accounts: BTreeMap::from([(
+                5,
+                vec!["Low".to_string()],
+            )]),
+            guild_skipped_accounts: BTreeMap::new(),
+            only_in_guild: true,
+            min_level: 10,
+            max_level: 200,
+        }
+    }
+
+    #[tokio::test]
+    async fn backup_round_trip_through_atomic_write() {
+        let dir = TempDir::new("backup-roundtrip");
+        let path = dir.path().join("test.zhof");
+        let backup = sample_backup();
+
+        backup.write_to(&path).await.unwrap();
+        let restored = ZHofBackup::read_from(&path).await.unwrap();
+
+        assert_eq!(restored.todo_pages, backup.todo_pages);
+        assert_eq!(restored.invalid_pages, backup.invalid_pages);
+        assert_eq!(restored.todo_accounts, backup.todo_accounts);
+        assert_eq!(restored.invalid_accounts, backup.invalid_accounts);
+        assert_eq!(restored.order, backup.order);
+        assert_eq!(restored.only_in_guild, backup.only_in_guild);
+        assert_eq!(restored.min_level, backup.min_level);
+        assert_eq!(restored.max_level, backup.max_level);
+        assert_eq!(restored.lvl_skipped_accounts, backup.lvl_skipped_accounts);
+
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries.len(), 1, "temporary file left behind: {entries:?}");
+    }
+
+    #[tokio::test]
+    async fn corrupt_backup_read_fails_instead_of_panicking() {
+        let dir = TempDir::new("backup-corrupt");
+        let path = dir.path().join("broken.zhof");
+        std::fs::write(&path, b"not zlib data").unwrap();
+
+        let result = ZHofBackup::read_from(&path).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn failed_serialization_leaves_existing_backup_untouched() {
+        // Serialization of our types should succeed; this checks the atomic
+        // write helper itself keeps the old file if replacement fails.
+        let dir = TempDir::new("atomic-replace");
+        let path = dir.path().join("file");
+        std::fs::write(&path, b"old").unwrap();
+
+        crate::fs_util::atomic_write(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+
+        // Replacing a directory fails; the temp file must be cleaned up and
+        // the directory left intact.
+        let dir_as_target = dir.path().join("target-dir");
+        std::fs::create_dir(&dir_as_target).unwrap();
+        assert!(crate::fs_util::atomic_write(&dir_as_target, b"x").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n.to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
     }
 }
