@@ -15,8 +15,9 @@ use num_format::ToFormattedString;
 use options::view_options;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
+use crate::overview::{ActionSelection, OverviewAction};
 use crate::{
-    AccountIdent, AccountPage, ActionSelection, Helper, View,
+    AccountIdent, AccountPage, Helper, View,
     config::{AvailableTheme, Config},
     crawler::CrawlingOrder,
     get_server_code,
@@ -40,9 +41,8 @@ impl Helper {
             View::Login => self
                 .login_state
                 .view(&self.config.accounts, self.has_accounts()),
-            View::Overview { selected, action } => {
-                self.view_overview(selected, action)
-            }
+            View::Overview => self
+                .view_overview(&self.overview.selected, &self.overview.action),
             View::Settings => self.view_settings(),
         };
         let main_part = container(view)
@@ -433,12 +433,6 @@ impl Helper {
 
         all_actions.into()
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub enum OverviewAction {
-    Logout,
-    AutoBattle(bool),
 }
 
 const ACC_STATUS_WIDTH: f32 = 80.0;

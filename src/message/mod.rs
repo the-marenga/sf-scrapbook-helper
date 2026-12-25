@@ -30,7 +30,10 @@ impl Helper {
     pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Login(msg) => self.handle_login(msg),
-            Message::Overview(msg) => self.handle_overview(msg),
+            Message::Overview(msg) => overview::update(
+                &mut self.overview, &mut self.current_view, &mut self.servers,
+                &mut self.login_state, msg,
+            ),
             Message::Account(msg) => self.handle_account(msg),
             Message::Crawling(msg) => self.handle_crawling(msg),
             Message::Settings(msg) => {

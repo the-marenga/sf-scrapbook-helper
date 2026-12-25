@@ -4,6 +4,7 @@ mod config;
 mod crawler;
 mod login;
 mod message;
+mod overview;
 mod player;
 mod server;
 mod ui;
@@ -51,6 +52,7 @@ use crate::{
     message::{
         CrawlingMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
     },
+    overview::ActionSelection,
 };
 pub const PER_PAGE: usize = 51;
 
@@ -95,6 +97,7 @@ struct Helper {
     servers: Servers,
     current_view: View,
     login_state: LoginState,
+    overview: crate::overview::OverviewState,
     config: Config,
     should_update: bool,
     class_images: ClassImages,
@@ -345,24 +348,15 @@ impl ClassImages {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum View {
     Account {
         ident: AccountIdent,
         page: AccountPage,
     },
-    Overview {
-        selected: HashSet<AccountIdent>,
-        action: Option<ActionSelection>,
-    },
+    Overview,
     Login,
     Settings,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum ActionSelection {
-    Multi,
-    Character(AccountIdent),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -451,6 +445,7 @@ impl Helper {
                 steam_sso: Arc::new(Mutex::new(SSOStatus::Initializing)),
             },
             current_view: View::Login,
+            overview: Default::default(),
             should_update: false,
             class_images: ClassImages::new(),
             config,
@@ -520,10 +515,8 @@ impl Helper {
         }
 
         if loading > 0 {
-            helper.current_view = View::Overview {
-                selected: Default::default(),
-                action: Default::default(),
-            };
+            helper.overview = Default::default();
+            helper.current_view = View::Overview;
         }
 
         (helper, Task::batch(commands))
