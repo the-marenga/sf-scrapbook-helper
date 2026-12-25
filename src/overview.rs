@@ -161,6 +161,21 @@ pub enum RowKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CrawlKind {
+    Waiting,
+    Restoring,
+    Crawling,
+    Finished,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct CrawlingDisplay {
+    pub kind: CrawlKind,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowStatusKind {
     Idle,
     Busy,
@@ -198,7 +213,7 @@ pub struct OverviewRow {
     pub auto_battle: Option<bool>,
     pub auto_lure: Option<bool>,
     pub scrapbook_count: Option<usize>,
-    pub crawling: Option<String>,
+    pub crawling: Option<CrawlingDisplay>,
 }
 
 fn active_row(
@@ -247,7 +262,7 @@ fn active_row(
         auto_battle: account.scrapbook_info.as_ref().map(|i| i.auto_battle),
         auto_lure: account.underworld_info.as_ref().map(|i| i.auto_lure),
         scrapbook_count: account.scrapbook_info.as_ref().map(|i| i.items_count),
-        crawling: Some(crawling_status(server, config)),
+        crawling: Some(crawling_display(server, config)),
     }
 }
 
@@ -429,17 +444,36 @@ pub fn row_config<'a>(
     config.get_char_conf(&row.name, server_id)
 }
 
-fn crawling_status(server: &ServerInfo, config: &Config) -> String {
+fn crawling_display(
+    server: &ServerInfo,
+    config: &Config,
+) -> CrawlingDisplay {
     match &server.crawling {
-        CrawlingStatus::Waiting => "Waiting".into(),
-        CrawlingStatus::Restoring => "Restoring".into(),
-        CrawlingStatus::CrawlingFailed(_) => "Error".into(),
+        CrawlingStatus::Waiting => CrawlingDisplay {
+            kind: CrawlKind::Waiting,
+            label: "Waiting".into(),
+        },
+        CrawlingStatus::Restoring => CrawlingDisplay {
+            kind: CrawlKind::Restoring,
+            label: "Restoring".into(),
+        },
+        CrawlingStatus::CrawlingFailed(_) => CrawlingDisplay {
+            kind: CrawlKind::Error,
+            label: "Error".into(),
+        },
         CrawlingStatus::Crawling { view, .. } => {
             let remaining = view.remaining;
             if remaining == 0 {
-                "Finished".into()
+                CrawlingDisplay {
+                    kind: CrawlKind::Finished,
+                    label: "Finished".into(),
+                }
             } else {
-                remaining.to_formatted_string(&config.num_format)
+                CrawlingDisplay {
+                    kind: CrawlKind::Crawling,
+                    label: remaining
+                        .to_formatted_string(&config.num_format),
+                }
             }
         }
     }

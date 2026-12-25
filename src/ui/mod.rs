@@ -1,10 +1,10 @@
 use chrono::{DateTime, Local};
 use iced::{
-    Alignment, Element, Length, Theme,
+    Alignment, Element, Font, Length, Theme,
     alignment::Horizontal,
     widget::{
         self, button, checkbox, column, container, mouse_area, pick_list,
-        progress_bar, row, rule, space, text, text_input,
+        progress_bar, row, rule, space, text, text_input, tooltip,
     },
 };
 use iced_aw::number_input;
@@ -24,8 +24,8 @@ use crate::{
         OverviewMessage, SettingsMessage, SystemMessage,
     },
     overview::{
-        BulkSetting, OverviewRow, OverviewState, RowKey,
-        RowKind, RowStatusKind, SettingSummary, SortColumn, SortOrder,
+        BulkSetting, CrawlKind, CrawlingDisplay, OverviewRow, OverviewState,
+        RowKey, RowKind, RowStatusKind, SettingSummary, SortColumn, SortOrder,
         SortSpec, TriChange, build_rows, row_config, setting_summary,
         visible_rows,
     },
@@ -168,25 +168,6 @@ fn search_box<'a>(overview: &'a OverviewState) -> Element<'a, Message> {
     search.into()
 }
 
-fn selection_indicator<'a>(
-    selected_count: usize,
-) -> Element<'a, Message> {
-    container(
-        row!(
-            text(format!("{selected_count} selected")).size(11),
-            icon_button(
-                lucide::x().size(12.0),
-                Message::Overview(OverviewMessage::ClearSelection),
-            ),
-        )
-        .spacing(2)
-        .align_y(Alignment::Center),
-    )
-    .padding([2, 6])
-    .style(style::badge_style(style::BadgeTone::Primary))
-    .into()
-}
-
 fn app_bar<'a>(
     current_view: &View,
     servers: &'a Servers,
@@ -208,11 +189,11 @@ fn app_bar<'a>(
                message: Message|
      -> Element<'static, Message> {
         button(text(label))
-            .padding(4)
+            .padding([4, 8])
             .style(if active {
-                button::primary
+                style::toolbar_active_button_style as fn(&Theme, button::Status) -> button::Style
             } else {
-                button::secondary
+                style::toolbar_button_style
             })
             .on_press(message)
             .into()
@@ -231,11 +212,11 @@ fn app_bar<'a>(
         lucide::settings().size(16.0),
         text("Global Settings")
     ).spacing(4))
-    .padding(4)
+    .padding([4, 8])
     .style(if settings_active {
-        button::primary
+        style::toolbar_active_button_style
     } else {
-        button::secondary
+        style::toolbar_button_style
     })
     .on_press(Message::Settings(SettingsMessage::ViewSettings));
 
@@ -254,17 +235,23 @@ fn app_bar<'a>(
             state.settings_enabled,
             state.forget_enabled,
         ));
-        bar = bar.push(search_box(overview));
         if state.selected_count > 0 {
-            bar = bar.push(selection_indicator(state.selected_count));
+            bar = bar.push(tip(
+                icon_button(
+                    lucide::x().size(13.0),
+                    Message::Overview(OverviewMessage::ClearSelection),
+                ),
+                "Clear selection",
+            ));
         }
+        bar = bar.push(search_box(overview));
         bar = bar.push(
             button(row!(
                 lucide::user_plus().size(16.0),
                 text("Add Account")
             ).spacing(4))
-            .padding(4)
-            .style(button::primary)
+            .padding([4, 8])
+            .style(style::toolbar_accent_button_style)
             .on_press(Message::Login(LoginMessage::ViewAddAccount)),
         );
         bar = bar.push(global_settings);
@@ -876,6 +863,22 @@ fn tri_choice<'a>(
     }
 }
 
+fn tip<'a>(
+    content: impl Into<Element<'a, Message>>,
+    hint: impl Into<String>,
+) -> Element<'a, Message> {
+    tooltip(
+        content,
+        container(text(hint.into()).size(11))
+            .padding([3, 6])
+            .style(style::tooltip_style),
+        iced::widget::tooltip::Position::Bottom,
+    )
+    .gap(4)
+    .delay(iced::time::Duration::from_millis(250))
+    .into()
+}
+
 fn muted_text<'a>(content: impl Into<String>) -> text::Text<'a> {
     text(content.into()).style(|theme| text::Style {
         color: Some(style::muted_color(theme)),
@@ -898,6 +901,16 @@ fn fixed_cell<'a>(
     container(content)
         .width(Length::Fixed(width))
         .align_x(Horizontal::Center)
+        .into()
+}
+
+fn right_cell<'a>(
+    width: f32,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    container(content)
+        .width(Length::Fixed(width))
+        .align_x(Horizontal::Right)
         .into()
 }
 
@@ -931,28 +944,50 @@ fn overview_header<'a>(
         fixed_cell(CHECK_WIDTH, select_all),
         fixed_cell(
             STATUS_WIDTH,
-            sort_header("STATUS", SortColumn::Status, sort)
+            sort_icon_header(
+                lucide::activity().size(14.0).into(),
+                "Status",
+                SortColumn::Status,
+                sort,
+            )
         ),
-        name_cell(sort_header("CHARACTER", SortColumn::Character, sort)),
         fixed_cell(
             SERVER_CODE_WIDTH,
             sort_header("SERVER", SortColumn::Server, sort)
         ),
+        name_cell(sort_header("CHARACTER", SortColumn::Character, sort)),
         fixed_cell(
             ARENA_WIDTH,
             sort_header("ARENA", SortColumn::Arena, sort)
         ),
         fixed_cell(
             AUTO_BATTLE_WIDTH,
-            sort_header("AUTO\nBATTLE", SortColumn::AutoBattle, sort)
+            sort_icon_header(
+                lucide::zap().size(14.0).into(),
+                "Auto-Battle",
+                SortColumn::AutoBattle,
+                sort,
+            )
         ),
         fixed_cell(
             AUTO_LURE_WIDTH,
-            sort_header("AUTO\nLURE", SortColumn::AutoLure, sort)
+            sort_icon_header(
+                lucide::ghost().size(14.0).into(),
+                "Auto-Lure",
+                SortColumn::AutoLure,
+                sort,
+            )
         ),
         fixed_cell(
             SCRAPBOOK_COUNT_WIDTH,
-            header_label("SCRAPBOOK")
+            tip(
+                lucide::book_open().size(14.0).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(style::muted_color(theme)),
+                    }
+                ),
+                "Scrapbook items",
+            )
         ),
         fixed_cell(CRAWLING_STATUS_WIDTH, header_label("CRAWL")),
     )
@@ -988,6 +1023,31 @@ fn sort_header<'a>(
         .into()
 }
 
+fn sort_icon_header<'a>(
+    icon: Element<'a, Message>,
+    hint: &'static str,
+    column: SortColumn,
+    current: Option<SortSpec>,
+) -> Element<'a, Message> {
+    let active_order = match current {
+        Some(spec) if spec.column == column => Some(spec.order),
+        _ => None,
+    };
+    let mut content = row!().spacing(2).align_y(Alignment::Center);
+    content = content.push(icon);
+    if let Some(order) = active_order {
+        content = content.push(text(match order {
+            SortOrder::Ascending => "↑",
+            SortOrder::Descending => "↓",
+        }).size(9));
+    }
+    let button = button(content)
+        .padding(0)
+        .style(style::header_sort_style(active_order.is_some()))
+        .on_press(Message::Overview(OverviewMessage::SortBy(column)));
+    tip(button, hint)
+}
+
 fn status_tone(kind: RowStatusKind) -> style::BadgeTone {
     match kind {
         RowStatusKind::Idle => style::BadgeTone::Success,
@@ -1010,61 +1070,77 @@ fn badge_tone_color(theme: &Theme, tone: style::BadgeTone) -> iced::Color {
     }
 }
 
-fn status_badge(
-    label: String,
-    kind: RowStatusKind,
-) -> Element<'static, Message> {
+fn status_cell(entry: &OverviewRow) -> Element<'static, Message> {
+    let kind = entry.status_kind;
     let tone = status_tone(kind);
+    let status_hint = match kind {
+        RowStatusKind::Idle => "Idle".to_string(),
+        RowStatusKind::Busy if entry.status_label == "Busy" => {
+            "Busy".to_string()
+        }
+        RowStatusKind::Busy => format!("Busy: {}", entry.status_label),
+        RowStatusKind::LoggingIn => "Logging in".to_string(),
+        RowStatusKind::Error => "Error".to_string(),
+        RowStatusKind::LoggedOut => "Logged out".to_string(),
+        RowStatusKind::SsoPending => "SSO pending".to_string(),
+    };
+    let (action_hint, action) = match &entry.kind {
+        RowKind::Active(ident) => (
+            "Open account",
+            Message::Account(AccountMessage::ShowPlayer { ident: *ident }),
+        ),
+        RowKind::Saved(saved) => (
+            "Log in",
+            Message::Login(LoginMessage::LoginSaved {
+                server_id: saved.server_id,
+                name: saved.name.clone(),
+            }),
+        ),
+        RowKind::Pending(pending) => (
+            "Continue login",
+            Message::Login(LoginMessage::SSOImport { id: pending.id }),
+        ),
+    };
+    let tooltip_text = format!("{status_hint} · {action_hint}");
     let icon: Element<'static, Message> = match kind {
         RowStatusKind::Idle => lucide::circle_check()
-            .size(12.0)
+            .size(16.0)
             .style(move |theme: &Theme| text::Style {
                 color: Some(badge_tone_color(theme, tone)),
             })
             .into(),
         RowStatusKind::Busy => lucide::loader_circle()
-            .size(12.0)
+            .size(16.0)
             .style(move |theme: &Theme| text::Style {
                 color: Some(badge_tone_color(theme, tone)),
             })
             .into(),
         RowStatusKind::LoggingIn => lucide::loader()
-            .size(12.0)
+            .size(16.0)
             .style(move |theme: &Theme| text::Style {
                 color: Some(badge_tone_color(theme, tone)),
             })
             .into(),
         RowStatusKind::Error => lucide::triangle_alert()
-            .size(12.0)
+            .size(16.0)
             .style(move |theme: &Theme| text::Style {
                 color: Some(badge_tone_color(theme, tone)),
             })
             .into(),
-        RowStatusKind::LoggedOut => lucide::log_out()
-            .size(12.0)
-            .style(move |theme: &Theme| text::Style {
-                color: Some(badge_tone_color(theme, tone)),
-            })
-            .into(),
-        RowStatusKind::SsoPending => lucide::hourglass()
-            .size(12.0)
-            .style(move |theme: &Theme| text::Style {
-                color: Some(badge_tone_color(theme, tone)),
-            })
-            .into(),
+        RowStatusKind::LoggedOut | RowStatusKind::SsoPending => {
+            lucide::log_in()
+                .size(16.0)
+                .style(move |theme: &Theme| text::Style {
+                    color: Some(badge_tone_color(theme, tone)),
+                })
+                .into()
+        }
     };
-    let label = text(label).size(11).style(move |theme: &Theme| text::Style {
-        color: Some(match tone {
-            style::BadgeTone::Neutral => style::muted_color(theme),
-            _ => theme.extended_palette().background.base.text,
-        }),
-    });
-    container(row!(icon, label).spacing(4).align_y(Alignment::Center))
-        .padding([0, 7])
-        .height(Length::Fixed(20.0))
-        .align_y(Alignment::Center)
-        .style(style::neutral_badge_style)
-        .into()
+    let button = button(icon)
+        .padding([3, 4])
+        .style(style::ghost_button_style)
+        .on_press(action);
+    fixed_cell(STATUS_WIDTH, tip(button, tooltip_text))
 }
 
 fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
@@ -1072,16 +1148,35 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
         None => dash_cell(ARENA_WIDTH),
         Some(time) if time <= Local::now() => fixed_cell(
             ARENA_WIDTH,
-            text("Ready").size(11).style(|theme: &Theme| text::Style {
-                color: Some(theme.extended_palette().success.base.color),
-            }),
+            row!(
+                lucide::circle_check().size(12.0).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().success.base.color
+                        ),
+                    }
+                ),
+                text("Ready").size(11),
+            )
+            .spacing(3)
+            .align_y(Alignment::Center),
         ),
         Some(time) => {
             let seconds = (time - Local::now()).num_seconds().max(0);
             fixed_cell(
                 ARENA_WIDTH,
-                text(format!("{:02}:{:02}", seconds / 60, seconds % 60))
-                    .size(11),
+                row!(
+                    lucide::timer().size(11.0).style(
+                        |theme: &Theme| text::Style {
+                            color: Some(style::muted_color(theme)),
+                        }
+                    ),
+                    text(format!("{:02}:{:02}", seconds / 60, seconds % 60))
+                        .size(11)
+                        .font(Font::MONOSPACE),
+                )
+                .spacing(3)
+                .align_y(Alignment::Center),
             )
         }
     }
@@ -1093,11 +1188,8 @@ fn auto_cell(
     ident: Option<AccountIdent>,
     is_battle: bool,
 ) -> Element<'static, Message> {
-    let Some(value) = value else {
-        return dash_cell(width);
-    };
-    match ident {
-        Some(ident) => {
+    match (value, ident) {
+        (Some(value), Some(ident)) => {
             let toggle = checkbox(value).size(14).on_toggle(move |nv| {
                 if is_battle {
                     Message::Account(AccountMessage::AutoBattle {
@@ -1113,12 +1205,100 @@ fn auto_cell(
             });
             fixed_cell(width, toggle)
         }
-        None => {
-            // Saved configuration state; read-only until logged in.
-            let toggle = checkbox(value)
-                .size(14)
-                .on_toggle_maybe(None::<fn(bool) -> Message>);
-            fixed_cell(width, toggle)
+        (Some(true), None) => {
+            let icon = lucide::check().size(14.0).style(
+                |theme: &Theme| text::Style {
+                    color: Some(theme.extended_palette().success.base.color),
+                },
+            );
+            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            fixed_cell(width, tip(icon, format!("{setting} saved: on")))
+        }
+        (Some(false), None) => {
+            let icon = lucide::minus().size(14.0).style(
+                |theme: &Theme| text::Style {
+                    color: Some(style::muted_color(theme)),
+                },
+            );
+            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            fixed_cell(width, tip(icon, format!("{setting} saved: off")))
+        }
+        (None, _) => dash_cell(width),
+    }
+}
+
+fn crawl_cell(
+    crawling: &Option<CrawlingDisplay>,
+) -> Element<'static, Message> {
+    let Some(crawling) = crawling else {
+        return dash_cell(CRAWLING_STATUS_WIDTH);
+    };
+    let tone = match crawling.kind {
+        CrawlKind::Waiting | CrawlKind::Restoring => {
+            style::BadgeTone::Neutral
+        }
+        CrawlKind::Crawling => style::BadgeTone::Primary,
+        CrawlKind::Finished => style::BadgeTone::Success,
+        CrawlKind::Error => style::BadgeTone::Danger,
+    };
+    let icon: Element<'static, Message> = match crawling.kind {
+        CrawlKind::Waiting => lucide::hourglass()
+            .size(13.0)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(badge_tone_color(theme, tone)),
+            })
+            .into(),
+        CrawlKind::Restoring => lucide::refresh_cw()
+            .size(13.0)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(badge_tone_color(theme, tone)),
+            })
+            .into(),
+        CrawlKind::Crawling => lucide::loader_circle()
+            .size(12.0)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(badge_tone_color(theme, tone)),
+            })
+            .into(),
+        CrawlKind::Finished => lucide::circle_check()
+            .size(13.0)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(badge_tone_color(theme, tone)),
+            })
+            .into(),
+        CrawlKind::Error => lucide::triangle_alert()
+            .size(13.0)
+            .style(move |theme: &Theme| text::Style {
+                color: Some(badge_tone_color(theme, tone)),
+            })
+            .into(),
+    };
+    match crawling.kind {
+        CrawlKind::Crawling => {
+            let label = text(crawling.label.clone())
+                .size(10)
+                .font(Font::MONOSPACE);
+            tip(
+                fixed_cell(
+                    CRAWLING_STATUS_WIDTH,
+                    row!(icon, label).spacing(3).align_y(Alignment::Center),
+                ),
+                format!("Crawler: {} remaining", crawling.label),
+            )
+        }
+        CrawlKind::Waiting => {
+            fixed_cell(CRAWLING_STATUS_WIDTH, tip(icon, "Crawler waiting"))
+        }
+        CrawlKind::Restoring => fixed_cell(
+            CRAWLING_STATUS_WIDTH,
+            tip(icon, "Restoring crawler state"),
+        ),
+        CrawlKind::Finished => fixed_cell(
+            CRAWLING_STATUS_WIDTH,
+            tip(icon, "Crawl finished"),
+        ),
+        CrawlKind::Error => {
+            fixed_cell(CRAWLING_STATUS_WIDTH, tip(icon, "Crawl failed"))
         }
     }
 }
@@ -1153,10 +1333,7 @@ fn table_row<'a>(
             }),
         )
     };
-    let status_cell = fixed_cell(
-        STATUS_WIDTH,
-        status_badge(entry.status_label.clone(), entry.status_kind),
-    );
+    let status_cell = status_cell(entry);
     let name = titlecase::titlecase(&entry.name).to_string();
     let name_cell_el: Element<'a, Message> = match &entry.kind {
         RowKind::Active(ident) => {
@@ -1174,7 +1351,9 @@ fn table_row<'a>(
     };
     let server_cell = fixed_cell(
         SERVER_CODE_WIDTH,
-        muted_text(get_server_code(&entry.server_url)).size(11),
+        muted_text(get_server_code(&entry.server_url))
+            .size(11)
+            .font(Font::MONOSPACE),
     );
     let active_ident = match &entry.kind {
         RowKind::Active(ident) => Some(*ident),
@@ -1185,24 +1364,20 @@ fn table_row<'a>(
     let lure_cell =
         auto_cell(AUTO_LURE_WIDTH, entry.auto_lure, active_ident, false);
     let scrapbook_cell = match entry.scrapbook_count {
-        Some(count) => fixed_cell(
+        Some(count) => right_cell(
             SCRAPBOOK_COUNT_WIDTH,
-            text(count.to_formatted_string(&config.num_format)).size(11),
+            text(count.to_formatted_string(&config.num_format))
+                .size(11)
+                .font(Font::MONOSPACE),
         ),
         None => dash_cell(SCRAPBOOK_COUNT_WIDTH),
     };
-    let crawl_cell = match &entry.crawling {
-        Some(status) => fixed_cell(
-            CRAWLING_STATUS_WIDTH,
-            muted_text(status.clone()).size(10),
-        ),
-        None => dash_cell(CRAWLING_STATUS_WIDTH),
-    };
+    let crawl_cell = crawl_cell(&entry.crawling);
     let contents = row!(
         checkbox_cell,
         status_cell,
-        name_cell_el,
         server_cell,
+        name_cell_el,
         arena_cell(entry.next_free_fight),
         battle_cell,
         lure_cell,
@@ -1263,13 +1438,13 @@ fn view_overview_empty_hint() -> Element<'static, Message> {
 }
 
 const CHECK_WIDTH: f32 = 24.0;
-const STATUS_WIDTH: f32 = 112.0;
+const STATUS_WIDTH: f32 = 32.0;
 const SERVER_CODE_WIDTH: f32 = 36.0;
-const ARENA_WIDTH: f32 = 44.0;
+const ARENA_WIDTH: f32 = 58.0;
 const AUTO_BATTLE_WIDTH: f32 = 56.0;
 const AUTO_LURE_WIDTH: f32 = 56.0;
 const SCRAPBOOK_COUNT_WIDTH: f32 = 58.0;
-const CRAWLING_STATUS_WIDTH: f32 = 52.0;
+const CRAWLING_STATUS_WIDTH: f32 = 68.0;
 const ROW_SPACING: f32 = 6.0;
 const ROW_PADDING_X: u16 = 10;
 const ROW_HEIGHT: f32 = 36.0;
