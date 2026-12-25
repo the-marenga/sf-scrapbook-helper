@@ -99,9 +99,7 @@ pub fn update(
                         threads, crawler, ..
                     } => {
                         *threads = 0;
-                        if let Some(handle) = crawler {
-                            handle.set_threads(0);
-                        }
+                        crawler.set_threads(0);
                     }
                     CrawlingStatus::CrawlingFailed(_) => {
                         server.crawling = CrawlingStatus::Waiting;

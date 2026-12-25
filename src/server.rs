@@ -3,10 +3,11 @@ use std::{collections::HashMap, hash::Hasher};
 use sf_api::session::ServerConnection;
 
 use crate::{
-    crawler::CrawlerHandle,
+    backend::crawler::CrawlerHandle,
     domain::{
-        crawl_queue::CrawlJobState,
+        hof::HofIndex,
         ids::{AccountID, AccountIdent, ServerID},
+        summary::CrawlView,
     },
     player::AccountInfo,
 };
@@ -19,19 +20,12 @@ pub enum CrawlingStatus {
     CrawlingFailed(String),
     Crawling {
         threads: usize,
-        crawler: Option<CrawlerHandle>,
-        job: CrawlJobState,
+        crawler: CrawlerHandle,
+        view: CrawlView,
+        /// Read-only Hall of Fame projection updated from crawler service
+        /// batches. The service owns the authoritative job data.
+        hof: HofIndex,
     },
-}
-
-impl CrawlingStatus {
-    pub fn from_restore(job: CrawlJobState) -> Self {
-        CrawlingStatus::Crawling {
-            threads: 0,
-            crawler: None,
-            job,
-        }
-    }
 }
 
 pub struct ServerInfo {

@@ -1,4 +1,4 @@
-pub mod crawler;
+pub mod backend;
 pub mod domain;
 pub mod fs_util;
 pub mod login;
@@ -17,15 +17,14 @@ pub use domain::crawl_queue::{
 pub use domain::hof::{CharacterInfo, HofIndex};
 pub use domain::ids::{AccountID, AccountIdent, QueID, ServerID};
 pub use domain::ranking::{AttackTarget, calc_per_player_count, find_best};
+pub use domain::summary::CrawlView;
 
 use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
-    sync::Arc,
     time::Duration,
 };
 
-use crawler::CrawlerState;
 use domain::config::{AccountConfig, Config};
 use iced::{
     Alignment, Element, Length, Subscription, Task, Theme,
@@ -50,8 +49,7 @@ use tokio::time::sleep;
 
 use crate::{
     message::{
-        AccountMessage, CrawlingMessage, LoginMessage, Message,
-        SettingsMessage, SystemMessage,
+        AccountMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
     },
     overview::ActionSelection,
 };
@@ -560,11 +558,7 @@ impl App {
 }
 
 impl ServerInfo {
-    pub fn set_threads(
-        &mut self,
-        new_count: usize,
-        base_name: &str,
-    ) -> Task<Message> {
+    pub fn set_threads(&mut self, new_count: usize) -> Task<Message> {
         let CrawlingStatus::Crawling {
             threads, crawler, ..
         } = &mut self.crawling
@@ -572,38 +566,9 @@ impl ServerInfo {
             return Task::none();
         };
 
-        let not_logged_in = *threads == 0 && crawler.is_none();
         *threads = new_count;
-
-        if let Some(handle) = crawler {
-            handle.set_threads(new_count);
-            return Task::none();
-        }
-
-        let base_name = base_name.to_string();
-        let con = self.connection.clone();
-        let id = self.ident.id;
-
-        if not_logged_in {
-            Task::perform(CrawlerState::try_login(base_name, con), move |res| {
-                match res {
-                    Ok(state) => {
-                        Message::Crawling(CrawlingMessage::CrawlerStartup {
-                            server: id,
-                            state: Arc::new(state),
-                        })
-                    }
-                    Err(err) => {
-                        Message::Crawling(CrawlingMessage::CrawlerDied {
-                            server: id,
-                            error: err.to_string(),
-                        })
-                    }
-                }
-            })
-        } else {
-            Task::none()
-        }
+        crawler.set_threads(new_count);
+        Task::none()
     }
 }
 
