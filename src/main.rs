@@ -1054,6 +1054,21 @@ pub fn handle_new_char_info(
     }
 }
 
+#[derive(Debug)]
+struct IgnoreUpdateIgnored;
+
+impl log4rs::filter::Filter for IgnoreUpdateIgnored {
+    fn filter(&self, record: &log::Record<'_>) -> log4rs::filter::Response {
+        if record.level() == log::Level::Warn
+            && record.args().to_string().contains("Update ignored")
+        {
+            log4rs::filter::Response::Reject
+        } else {
+            log4rs::filter::Response::Neutral
+        }
+    }
+}
+
 fn get_log_config() -> log4rs::Config {
     let pattern = PatternEncoder::new(
         "{d(%Y-%m-%d %H:%M:%S)} | {({l}):5.5} | {M}:{L} | {m}{n}",
@@ -1069,8 +1084,16 @@ fn get_log_config() -> log4rs::Config {
         .unwrap();
 
     let logger = log4rs::Config::builder()
-        .appender(Appender::builder().build("logfile", Box::new(logfile)))
-        .appender(Appender::builder().build("stderr", Box::new(stderr)));
+        .appender(
+            Appender::builder()
+                .filter(Box::new(IgnoreUpdateIgnored))
+                .build("logfile", Box::new(logfile)),
+        )
+        .appender(
+            Appender::builder()
+                .filter(Box::new(IgnoreUpdateIgnored))
+                .build("stderr", Box::new(stderr)),
+        );
     let root = Root::builder().appender("stderr");
 
     logger
