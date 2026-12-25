@@ -33,7 +33,7 @@ impl App {
         match message {
             Message::Login(msg) => login::update(
                 &mut self.login_state, &mut self.servers, &mut self.config,
-                &mut self.current_view, &self.backend, msg,
+                &mut self.current_view, &self.backend, &self.auth, msg,
             ),
             Message::Overview(msg) => overview::update(
                 &mut self.overview, &mut self.current_view, &mut self.servers,

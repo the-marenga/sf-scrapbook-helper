@@ -46,13 +46,11 @@ pub enum Message {
     },
     HofBatch {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
         finished: bool,
     },
     HofReset {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
     },
     CrawlFailed {
@@ -165,8 +163,7 @@ pub fn update(
             match &mut server.crawling {
                 CrawlingStatus::Waiting | CrawlingStatus::Restoring => {
                     let initial_view = CrawlView::from_job(&restored);
-                    let hof_characters: Vec<CharacterInfo> =
-                        restored.hof.player_info.values().cloned().collect();
+                    let shared_hof = restored.hof.clone();
                     let invalid_accounts =
                         restored.que.invalid_accounts.clone();
                     let server_id = server.ident.id;
@@ -177,11 +174,11 @@ pub fn update(
                         config.base_name.clone(),
                         config.start_threads,
                     );
-                    backend
-                        .hof_reset(server_id, hof_characters, invalid_accounts);
+                    backend.hof_reset(server_id, invalid_accounts);
                     backend.register_crawler(
                         server_id,
                         handle.clone(),
+                        shared_hof,
                         config.start_threads,
                     );
                     server.crawling = CrawlingStatus::Crawling {
@@ -211,18 +208,16 @@ pub fn update(
         }
         Message::HofBatch {
             server,
-            characters,
             invalid_accounts,
             finished,
         } => {
-            backend.hof_batch(server, characters, invalid_accounts, finished);
+            backend.hof_batch(server, invalid_accounts, finished);
         }
         Message::HofReset {
             server,
-            characters,
             invalid_accounts,
         } => {
-            backend.hof_reset(server, characters, invalid_accounts);
+            backend.hof_reset(server, invalid_accounts);
         }
         Message::CrawlFailed { server, error } => {
             log::error!("Crawler died on {server} - {error}");

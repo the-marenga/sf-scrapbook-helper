@@ -11,7 +11,10 @@ use sf_api::error::SFError;
 
 use crate::{
     PER_PAGE,
-    domain::{hof::HofIndex, ids::QueID},
+    domain::{
+        hof::{HofIndex, SharedHof, shared_hof},
+        ids::QueID,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -388,7 +391,7 @@ impl WorkerQue {
 #[derive(Debug, Clone)]
 pub struct CrawlJobState {
     pub que: WorkerQue,
-    pub hof: HofIndex,
+    pub hof: SharedHof,
     pub last_update: DateTime<Local>,
     pub recent_failures: Vec<CrawlAction>,
 }
@@ -397,7 +400,7 @@ impl CrawlJobState {
     pub fn new(que: WorkerQue, hof: HofIndex) -> Self {
         Self {
             que,
-            hof,
+            hof: shared_hof(hof),
             last_update: Local::now(),
             recent_failures: Vec::new(),
         }
@@ -417,7 +420,8 @@ impl CrawlJobState {
         self.que.guild_skipped_accounts.clear();
         self.que.in_flight_pages = Vec::new();
         self.que.in_flight_accounts = Default::default();
-        self.hof = restored.hof;
+        let restored_hof = restored.hof.read().unwrap().clone();
+        *self.hof.write().unwrap() = restored_hof;
         self.last_update = Local::now();
         self.recent_failures.clear();
     }
@@ -781,8 +785,8 @@ mod tests {
         assert!(live.que.guild_skipped_accounts.is_empty());
         assert!(live.que.in_flight_pages.is_empty());
         assert!(live.que.in_flight_accounts.is_empty());
-        assert!(live.hof.player_info.contains_key(&2));
-        assert!(!live.hof.player_info.contains_key(&1));
+        assert!(live.hof.read().unwrap().player_info.contains_key(&2));
+        assert!(!live.hof.read().unwrap().player_info.contains_key(&1));
         assert!(live.recent_failures.is_empty());
         assert!(live.last_update >= old_update);
 

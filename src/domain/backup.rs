@@ -175,7 +175,14 @@ impl ZHofBackup {
             invalid_accounts: job.que.invalid_accounts.to_owned(),
             order: job.que.order,
             export_time: Some(Utc::now()),
-            characters: job.hof.player_info.values().cloned().collect(),
+            characters: job
+                .hof
+                .read()
+                .unwrap()
+                .player_info
+                .values()
+                .cloned()
+                .collect(),
             lvl_skipped_accounts: job.que.lvl_skipped_accounts.clone(),
             guild_skipped_accounts: job.que.guild_skipped_accounts.clone(),
             only_in_guild: job.que.only_in_guild,
@@ -419,8 +426,15 @@ mod restore_tests {
         assert!(job.que.in_flight_pages.is_empty());
         assert!(job.que.in_flight_accounts.is_empty());
         assert!(!job.que.self_init);
-        assert!(job.hof.player_info.contains_key(&7));
-        assert!(job.hof.naked.get(&150).is_some_and(|s| s.contains(&7)));
+        assert!(job.hof.read().unwrap().player_info.contains_key(&7));
+        assert!(
+            job.hof
+                .read()
+                .unwrap()
+                .naked
+                .get(&150)
+                .is_some_and(|s| s.contains(&7))
+        );
         assert!(job.recent_failures.is_empty());
 
         // Missing backup creates a fresh page queue for the server.
@@ -429,7 +443,7 @@ mod restore_tests {
         assert_eq!(fresh.que.max_level, 9999);
         assert_eq!(fresh.que.min_level, 0);
         assert!(!fresh.que.only_in_guild);
-        assert!(fresh.hof.player_info.is_empty());
+        assert!(fresh.hof.read().unwrap().player_info.is_empty());
     }
 
     #[tokio::test]

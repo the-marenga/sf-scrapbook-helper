@@ -6,10 +6,13 @@ use sf_api::{session::PWHash, sso::SSOProvider};
 
 use crate::{
     View,
-    backend::{BackendHandle, ImportEntry, ImportID},
+    backend::{AuthHandle, BackendHandle, ImportEntry, ImportID},
     backup::{get_newest_backup, restore_backup},
     config::{CharacterConfig, Config, SFAccCharacter, SFCharIdent},
-    login::{LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus},
+    login::{
+        LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus,
+        prepare_login,
+    },
     server::{ServerIdent, Servers},
     *,
 };
@@ -84,12 +87,35 @@ fn char_config_for(
         .unwrap_or_default()
 }
 
+fn start_sf_login(
+    login_state: &mut LoginState,
+    auth: &AuthHandle,
+    name: String,
+    pwhash: PWHash,
+    remember: bool,
+    auto_login: bool,
+) {
+    let ident = SSOIdent::SF(name.clone());
+    login_state.login_typ = LoginType::SSOAccounts;
+    if login_state.active_sso.iter().any(
+        |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
+    ) {
+        return;
+    }
+    login_state.active_sso.push(SSOLogin {
+        ident,
+        status: SSOLoginStatus::Loading,
+    });
+    auth.login_sf(name, pwhash, remember, auto_login);
+}
+
 pub fn update(
     login_state: &mut LoginState,
     servers: &mut Servers,
     config: &mut Config,
     view: &mut View,
     backend: &BackendHandle,
+    auth: &AuthHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -98,9 +124,9 @@ pub fn update(
         Message::LoginPWInputChange(a) => login_state.password = a,
         Message::LoginServerChange(a) => login_state.server = a,
         Message::LoginSFSubmit => {
-            return crate::login::login_sf_acc(
-                backend,
+            start_sf_login(
                 login_state,
+                auth,
                 login_state.name.clone(),
                 PWHash::new(&login_state.password),
                 login_state.remember_me,
@@ -111,19 +137,17 @@ pub fn update(
             let pw_hash = PWHash::new(&login_state.password.clone());
             let char_config =
                 char_config_for(config, &login_state.name, &login_state.server);
-
-            return crate::login::login_regular(
-                login_state,
-                servers,
-                view,
-                backend,
-                login_state.name.to_string(),
-                login_state.server.to_string(),
-                pw_hash,
-                login_state.remember_me,
-                false,
-                char_config,
-            );
+            let name = login_state.name.clone();
+            let server = login_state.server.clone();
+            if let Some(target) =
+                prepare_login(login_state, servers, view, &name, &server, false)
+            {
+                auth.login_regular(
+                    target.ident, target.server_id, target.server_url,
+                    target.username, target.name, pw_hash,
+                    login_state.remember_me, char_config,
+                );
+            }
         }
         Message::LoginViewChanged(a) => {
             login_state.login_typ = a;
@@ -140,14 +164,19 @@ pub fn update(
                 config: char_config,
                 ..
             } => {
-                return crate::login::login_regular(
-                    login_state, servers, view, backend, name, server, pw_hash,
-                    false, auto_login, char_config,
-                );
+                if let Some(target) = prepare_login(
+                    login_state, servers, view, &name, &server, auto_login,
+                ) {
+                    auth.login_regular(
+                        target.ident, target.server_id, target.server_url,
+                        target.username, target.name, pw_hash, false,
+                        char_config,
+                    );
+                }
             }
             AccountConfig::SF { name, pw_hash, .. } => {
-                return crate::login::login_sf_acc(
-                    backend, login_state, name, pw_hash, false, auto_login,
+                start_sf_login(
+                    login_state, auth, name, pw_hash, false, auto_login,
                 );
             }
         },
@@ -364,22 +393,21 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let Some(session) = backend.take_import_session(id) else {
-                return Task::none();
-            };
             let char_config =
                 char_config_for(config, entry.name(), entry.server());
-            return crate::login::login(
+            if let Some(target) = prepare_login(
                 login_state,
                 servers,
                 view,
-                backend,
-                session,
+                entry.name(),
+                entry.server(),
                 false,
-                PlayerAuth::SSO,
-                false,
-                char_config,
-            );
+            ) {
+                auth.login_imported(
+                    id, target.ident, target.server_id, target.server_url,
+                    target.name, char_config,
+                );
+            }
         }
         Message::SSOImportAuto { ident } => {
             let Some(id) = login_state.import_id_for(&ident) else {
@@ -388,22 +416,21 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let Some(session) = backend.take_import_session(id) else {
-                return Task::none();
-            };
             let char_config =
                 char_config_for(config, entry.name(), entry.server());
-            return crate::login::login(
+            if let Some(target) = prepare_login(
                 login_state,
                 servers,
                 view,
-                backend,
-                session,
-                false,
-                PlayerAuth::SSO,
+                entry.name(),
+                entry.server(),
                 true,
-                char_config,
-            );
+            ) {
+                auth.login_imported(
+                    id, target.ident, target.server_id, target.server_url,
+                    target.name, char_config,
+                );
+            }
         }
     }
     Task::none()

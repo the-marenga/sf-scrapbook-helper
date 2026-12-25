@@ -1,27 +1,15 @@
-use std::{sync::LazyLock, time::Duration};
-
 use iced::{
-    Alignment, Element, Length, Renderer, Task, Theme,
-    futures::SinkExt,
+    Alignment, Element, Length, Renderer, Theme,
     widget::{
         self, button, checkbox, column, container, row, space, text, text_input,
     },
 };
-use sf_api::{
-    error::SFError,
-    gamestate::GameState,
-    session::{PWHash, ServerConnection, Session},
-    sso::{SFAccount, SSOAuth, SSOProvider},
-};
-use tokio::time::{Instant, sleep, sleep_until};
-
-use std::hash::{Hash, Hasher};
+use sf_api::session::ServerConnection;
 
 use crate::{
-    AccountID, AccountIdent, AccountInfo, AccountPage, PER_PAGE, PlayerAuth,
-    View,
-    backend::{AccountInit, BackendHandle, ImportEntry, ImportID},
-    config::{AccountConfig, CharacterConfig, SFCharIdent},
+    AccountID, AccountIdent, AccountInfo, AccountPage, View,
+    backend::{ImportEntry, ImportID},
+    config::{AccountConfig, SFCharIdent},
     get_server_code,
     message::{LoginMessage, Message, OverviewMessage, SystemMessage},
     server::{ServerIdent, Servers},
@@ -435,319 +423,68 @@ pub enum LoginType {
     SSOChars,
 }
 
-pub struct SsoKey {
-    pub provider: SSOProvider,
-    pub backend: BackendHandle,
+pub struct LoginTarget {
+    pub ident: AccountIdent,
+    pub server_id: crate::ServerID,
+    pub server_url: String,
+    pub username: String,
+    pub name: String,
 }
 
-impl PartialEq for SsoKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.provider == other.provider
-    }
-}
-
-impl Eq for SsoKey {}
-
-impl Hash for SsoKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.provider.hash(state);
-    }
-}
-
-pub fn sso_stream(
-    key: &SsoKey,
-) -> impl iced::futures::Stream<Item = Message> + Send + use<> {
-    let provider = key.provider;
-    let backend = key.backend.clone();
-    iced::stream::channel(16, async move |mut output| {
-        sleep(Duration::from_millis(fastrand::u64(500..=1000))).await;
-        let mut auth = match SSOAuth::new(provider).await {
-            Ok(auth) => auth,
-            Err(e) => {
-                let _ = output
-                    .send(Message::Login(LoginMessage::SSOAuthError {
-                        _error: e.to_string(),
-                    }))
-                    .await;
-                return;
-            }
-        };
-        let _ = output
-            .send(Message::Login(LoginMessage::SSOStatusUpdated {
-                provider,
-                status: SSOStatus::Waiting {
-                    url: auth.auth_url().to_string(),
-                },
-            }))
-            .await;
-
-        for _ in 0..50 {
-            let resp = match auth.try_login().await {
-                Ok(resp) => resp,
-                Err(e) => {
-                    let _ = output
-                        .send(Message::Login(LoginMessage::SSOAuthError {
-                            _error: e.to_string(),
-                        }))
-                        .await;
-                    return;
-                }
-            };
-            match resp {
-                sf_api::sso::AuthResponse::Success(res) => {
-                    println!("Success");
-                    let name = res.username().to_string();
-                    let chars = match res.characters().await {
-                        Ok(chars) => {
-                            chars.into_iter().flatten().collect::<Vec<_>>()
-                        }
-                        Err(e) => {
-                            let _ = output
-                                .send(Message::Login(
-                                    LoginMessage::SSOAuthError {
-                                        _error: e.to_string(),
-                                    },
-                                ))
-                                .await;
-                            return;
-                        }
-                    };
-                    let entries = backend.store_import_sessions(chars);
-                    let _ = output
-                        .send(Message::Login(LoginMessage::SSOSuccess {
-                            auth_name: name,
-                            entries,
-                            provider,
-                        }))
-                        .await;
-                    return;
-                }
-                sf_api::sso::AuthResponse::NoAuth(res) => {
-                    auth = res;
-                }
-            }
-            sleep(Duration::from_secs(6)).await;
-        }
-        let _ = output
-            .send(Message::Login(LoginMessage::SSOStatusUpdated {
-                provider,
-                status: SSOStatus::Initializing,
-            }))
-            .await;
-        let _ = output.send(Message::Login(LoginMessage::SSORetry)).await;
-    })
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn login_regular(
+/// Create the server/account snapshot placeholder for a login and update the
+/// view. Returns `None` when the input is invalid or the account is already
+/// logged in (in which case the existing account view is selected).
+pub fn prepare_login(
     login_state: &mut LoginState,
     servers: &mut Servers,
     view: &mut View,
-    backend: &BackendHandle,
-    name: String,
-    server: String,
-    pw_hash: PWHash,
-    remember: bool,
+    name: &str,
+    server: &str,
     auto_login: bool,
-    char_config: CharacterConfig,
-) -> Task<Message> {
-    let name = name.trim().to_string();
-    let server = server.trim().to_string();
-
-    let Some(con) = ServerConnection::new(&server) else {
+) -> Option<LoginTarget> {
+    let server = server.trim();
+    let Some(connection) = ServerConnection::new(server) else {
         login_state.error = Some("Invalid Server URL".to_string());
-        return Task::none();
+        return None;
     };
-
-    let session =
-        sf_api::session::Session::new_hashed(&name, pw_hash.clone(), con);
-
-    login(
-        login_state,
-        servers,
-        view,
-        backend,
-        session,
-        remember,
-        PlayerAuth::Normal(pw_hash),
-        auto_login,
-        char_config,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn login(
-    login_state: &mut LoginState,
-    servers: &mut Servers,
-    view: &mut View,
-    backend: &BackendHandle,
-    mut session: sf_api::session::Session,
-    remember: bool,
-    auth: PlayerAuth,
-    auto_login: bool,
-    char_config: CharacterConfig,
-) -> Task<Message> {
-    let server_ident = ServerIdent::new(session.server_url().as_str());
-    let Some(connection) = ServerConnection::new(&server_ident.url) else {
-        login_state.error = Some("Server Url is not valid".to_string());
-        return Task::none();
-    };
-    let name: String = session
-        .username()
-        .chars()
-        .map(|a| a.to_ascii_lowercase())
-        .collect();
+    let server_ident = ServerIdent::new(server);
+    let username = name.trim().to_string();
+    let name: String =
+        username.chars().map(|c| c.to_ascii_lowercase()).collect();
 
     let account_id = AccountID::new();
-    let account_ident = AccountIdent {
+    let ident = AccountIdent {
         server_id: server_ident.id,
         account: account_id,
     };
-    let info = AccountInfo::new(&name, account_ident);
-    let server =
+    let info = AccountInfo::new(&name, ident);
+    let server_entry =
         servers.get_or_insert_default(server_ident.clone(), connection);
 
-    if let Some((_, existing)) =
-        server.accounts.iter().find(|(_, a)| a.name == name)
+    if let Some(existing) =
+        server_entry.accounts.values().find(|a| a.name == name)
     {
         *view = View::Account {
             ident: existing.ident,
             page: AccountPage::Scrapbook,
         };
-        return Task::none();
+        return None;
     }
     if !auto_login {
         *view = View::Account {
-            ident: info.ident,
+            ident,
             page: AccountPage::Scrapbook,
         };
     }
-    server.accounts.insert(info.ident.account, info);
+    server_entry.accounts.insert(account_id, info);
 
-    let backend = backend.clone();
-    let actor_name = name;
-    let actor_auth = auth.clone();
-    let server_id = server_ident.id;
-    let server_url = server_ident.url;
-    Task::perform(
-        async move {
-            wait_for_login_slot().await;
-            let resp = session.login().await?;
-            let gs = GameState::new(resp)?;
-            let total_pages =
-                (gs.hall_of_fames.players_total as usize).div_ceil(PER_PAGE);
-            backend.add_account(AccountInit {
-                ident: account_ident,
-                server_id,
-                server_url,
-                name: actor_name,
-                auth: actor_auth,
-                session,
-                gs,
-                config: char_config,
-                auto_poll: false,
-                crawl_active: false,
-            });
-            Ok(total_pages)
-        },
-        move |res: Result<usize, SFError>| match res {
-            Ok(total_pages) => Message::Login(LoginMessage::LoggininSuccess {
-                ident: account_ident,
-                total_pages,
-                auth,
-                remember,
-            }),
-            Err(err) => Message::Login(LoginMessage::LoggininFailure {
-                ident: account_ident,
-                error: err.to_string(),
-            }),
-        },
-    )
-}
-
-pub fn login_sf_acc(
-    backend: &BackendHandle,
-    login_state: &mut LoginState,
-    name: String,
-    pwhash: PWHash,
-    remember_sf: bool,
-    auto_login: bool,
-) -> Task<Message> {
-    let ident = SSOIdent::SF(name.clone());
-    login_state.login_typ = LoginType::SSOAccounts;
-    if login_state.active_sso.iter().any(
-        |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
-    ) {
-        return Task::none();
-    }
-    login_state.active_sso.push(SSOLogin {
-        ident: ident.clone(),
-        status: SSOLoginStatus::Loading,
-    });
-
-    let n2 = name.clone();
-    let p2 = pwhash.clone();
-    let backend = backend.clone();
-    Task::perform(
-        async move {
-            let account = SFAccount::login_hashed(n2, p2).await?;
-            let chars: Vec<Session> =
-                account.characters().await?.into_iter().flatten().collect();
-            Ok::<_, SFError>(backend.store_import_sessions(chars))
-        },
-        move |res| match res {
-            Ok(entries) => Message::Login(LoginMessage::SSOLoginSuccess {
-                name,
-                pass: pwhash,
-                entries,
-                remember: remember_sf,
-                auto_login,
-            }),
-            Err(error) => Message::Login(LoginMessage::SSOLoginFailure {
-                name,
-                error: error.to_string(),
-            }),
-        },
-    )
-}
-
-struct LoginLimiter {
-    next_start: Instant,
-    gap: Duration,
-}
-
-impl LoginLimiter {
-    fn new(now: Instant, gap: Duration) -> Self {
-        Self {
-            next_start: now,
-            gap,
-        }
-    }
-
-    /// Reserve the next login start time, never earlier than `now`.
-    fn reserve(&mut self, now: Instant) -> Instant {
-        let start = self.next_start.max(now);
-        self.next_start = start + self.gap;
-        start
-    }
-}
-
-static LOGIN_LIMITER: LazyLock<tokio::sync::Mutex<LoginLimiter>> =
-    LazyLock::new(|| {
-        tokio::sync::Mutex::new(LoginLimiter::new(
-            Instant::now(),
-            Duration::from_secs(1),
-        ))
-    });
-
-async fn wait_for_login_slot() {
-    let start = {
-        let mut limiter = LOGIN_LIMITER.lock().await;
-        limiter.reserve(Instant::now())
-    };
-    if start > Instant::now() {
-        sleep_until(start).await;
-    }
+    Some(LoginTarget {
+        ident,
+        server_id: server_ident.id,
+        server_url: server_ident.url,
+        username,
+        name,
+    })
 }
 
 #[cfg(test)]
@@ -755,19 +492,54 @@ mod tests {
     use super::*;
 
     #[test]
-    fn login_limiter_reserves_spaced_slots_without_leaking_on_failure() {
-        let t0 = Instant::now();
-        let gap = Duration::from_secs(1);
-        let mut limiter = LoginLimiter::new(t0, gap);
+    fn prepare_login_creates_placeholder_and_detects_duplicates() {
+        let mut state = LoginState {
+            login_typ: LoginType::Regular,
+            name: String::new(),
+            password: String::new(),
+            server: String::new(),
+            remember_me: false,
+            error: None,
+            active_sso: vec![],
+            import_que: vec![],
+            google_sso: SSOStatus::Initializing,
+            steam_sso: SSOStatus::Initializing,
+        };
+        let mut servers = Servers::default();
+        let mut view = View::Login;
 
-        assert_eq!(limiter.reserve(t0), t0);
-        assert_eq!(limiter.reserve(t0), t0 + gap);
-        assert_eq!(limiter.reserve(t0), t0 + 2 * gap);
-        // A reservation has no completion callback: cancelled/failed logins
-        // cannot inflate future delay slots.
-        let later = t0 + Duration::from_secs(10);
-        assert_eq!(limiter.reserve(later), later);
-        assert_eq!(limiter.reserve(later), later + gap);
+        let target = prepare_login(
+            &mut state, &mut servers, &mut view, " Alice ", "f1.sfgame.net",
+            false,
+        )
+        .expect("new account");
+        assert_eq!(target.name, "alice");
+        assert_eq!(target.server_url, "f1.sfgame.net");
+        assert!(
+            matches!(view, View::Account { ident, .. } if ident == target.ident)
+        );
+        assert_eq!(
+            servers
+                .get_ident(&target.ident)
+                .expect("placeholder snapshot")
+                .1
+                .name,
+            "alice"
+        );
+
+        // Logging in the same account again selects the existing snapshot.
+        let duplicate = prepare_login(
+            &mut state, &mut servers, &mut view, "alice", "f1.sfgame.net",
+            false,
+        );
+        assert!(duplicate.is_none());
+
+        let invalid = prepare_login(
+            &mut state, &mut servers, &mut view, "bob", "not a valid url",
+            false,
+        );
+        assert!(invalid.is_none());
+        assert!(state.error.is_some());
     }
 
     #[test]
