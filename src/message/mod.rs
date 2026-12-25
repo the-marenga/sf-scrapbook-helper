@@ -34,7 +34,7 @@ impl App {
             ),
             Message::Overview(msg) => overview::update(
                 &mut self.overview, &mut self.current_view, &mut self.servers,
-                &self.runtime, msg,
+                &mut self.config, &self.runtime, msg,
             ),
             Message::Account(msg) => account::update(
                 &mut self.servers, &mut self.current_view, &mut self.config,

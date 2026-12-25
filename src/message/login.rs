@@ -20,7 +20,14 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    ViewLogin,
+    ViewAddAccount,
+    LoginSaved {
+        server_id: ServerID,
+        name: String,
+    },
+    DiscardImport {
+        id: ImportID,
+    },
     LoginNameInputChange(String),
     LoginPWInputChange(String),
     LoginServerChange(String),
@@ -96,22 +103,58 @@ fn start_sf_login(
     auto_login: bool,
 ) {
     let ident = SSOIdent::SF(name.clone());
-    login_state.login_typ = LoginType::SSOAccounts;
-    if login_state.active_sso.iter().any(
-        |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
-    ) {
-        return;
+    if let Some(existing) = login_state
+        .active_sso
+        .iter_mut()
+        .find(|a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()))
+    {
+        if matches!(existing.status, SSOLoginStatus::Loading) {
+            return;
+        }
+        existing.status = SSOLoginStatus::Loading;
+    } else {
+        login_state.active_sso.push(SSOLogin {
+            ident,
+            status: SSOLoginStatus::Loading,
+        });
     }
-    login_state.active_sso.push(SSOLogin {
-        ident,
-        status: SSOLoginStatus::Loading,
-    });
     rt.send(Command::LoginSf {
         name,
         pwhash,
         remember,
         auto_login,
     });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_import_login(
+    entry: ImportEntry,
+    login_state: &mut LoginState,
+    servers: &mut Servers,
+    config: &Config,
+    view: &mut View,
+    rt: &RuntimeHandle,
+    auto_login: bool,
+) {
+    let id = entry.id;
+    let char_config = char_config_for(config, entry.name(), entry.server());
+    if let Some(target) = prepare_login(
+        login_state,
+        servers,
+        view,
+        entry.name(),
+        entry.server(),
+        auto_login,
+    ) {
+        rt.send(Command::LoginImported {
+            import_id: id,
+            ident: target.ident,
+            server_id: target.server_id,
+            server_url: target.server_url,
+            name: target.name,
+            char_config,
+        });
+    }
 }
 
 pub fn update(
@@ -123,11 +166,92 @@ pub fn update(
     message: Message,
 ) -> Task<AppMessage> {
     match message {
-        Message::ViewLogin => *view = View::Login,
+        Message::ViewAddAccount => *view = View::AddAccount,
+        Message::LoginSaved { server_id, name } => {
+            let lower = name.trim().to_lowercase();
+            let regular = config.accounts.iter().find_map(|acc| match acc {
+                AccountConfig::Regular {
+                    name,
+                    pw_hash,
+                    server,
+                    config: char_config,
+                    ..
+                } if ServerIdent::new(server).id == server_id
+                    && name.trim().to_lowercase() == lower =>
+                {
+                    Some((
+                        name.clone(),
+                        pw_hash.clone(),
+                        server.clone(),
+                        char_config.clone(),
+                    ))
+                }
+                _ => None,
+            });
+            if let Some((name, pw_hash, server, char_config)) = regular {
+                if let Some(target) = prepare_login(
+                    login_state, servers, view, &name, &server, false,
+                ) {
+                    rt.send(Command::LoginRegular {
+                        ident: target.ident,
+                        server_id: target.server_id,
+                        server_url: target.server_url,
+                        username: target.username,
+                        name: target.name,
+                        pw_hash,
+                        remember: false,
+                        char_config,
+                    });
+                }
+                return Task::none();
+            }
+
+            let sf_char = config.accounts.iter().find_map(|acc| {
+                let AccountConfig::SF {
+                    name: master,
+                    pw_hash,
+                    characters,
+                } = acc
+                else {
+                    return None;
+                };
+                characters.iter().find_map(|character| {
+                    (ServerIdent::new(&character.ident.server).id == server_id
+                        && character.ident.name.trim().to_lowercase()
+                            == lower)
+                        .then(|| {
+                            (
+                                master.clone(),
+                                pw_hash.clone(),
+                                character.ident.clone(),
+                            )
+                        })
+                })
+            });
+            if let Some((master, pw_hash, ident)) = sf_char {
+                if let Some(id) = login_state.import_id_for(&ident) {
+                    if let Some(entry) = login_state.take_import_entry(id) {
+                        start_import_login(
+                            entry, login_state, servers, config, view, rt,
+                            false,
+                        );
+                    }
+                } else {
+                    login_state.pending_sf_import = Some(ident);
+                    start_sf_login(
+                        login_state, rt, master, pw_hash, false, false,
+                    );
+                }
+            }
+        }
+        Message::DiscardImport { id } => {
+            _ = login_state.take_import_entry(id);
+        }
         Message::LoginNameInputChange(a) => login_state.name = a,
         Message::LoginPWInputChange(a) => login_state.password = a,
         Message::LoginServerChange(a) => login_state.server = a,
         Message::LoginSFSubmit => {
+            login_state.pending_sf_import = None;
             start_sf_login(
                 login_state,
                 rt,
@@ -189,6 +313,7 @@ pub fn update(
                 }
             }
             AccountConfig::SF { name, pw_hash, .. } => {
+                login_state.pending_sf_import = None;
                 start_sf_login(
                     login_state, rt, name, pw_hash, false, auto_login,
                 );
@@ -324,6 +449,20 @@ pub fn update(
             login_state.import_que.extend(entries);
 
             res.status = SSOLoginStatus::Success;
+            if matches!(view, View::AddAccount) {
+                *view = View::Overview;
+            }
+            if let Some(target) = login_state.pending_sf_import.take() {
+                if let Some(id) = login_state.import_id_for(&target)
+                    && let Some(entry) = login_state.take_import_entry(id)
+                {
+                    start_import_login(
+                        entry, login_state, servers, config, view, rt,
+                        false,
+                    );
+                }
+                return Task::none();
+            }
             if auto_login {
                 for acc in &config.accounts {
                     let AccountConfig::SF {
@@ -350,18 +489,12 @@ pub fn update(
                     return Task::batch(commands);
                 }
             }
-
-            if *view == View::Login
-                && login_state.login_typ == LoginType::SSOAccounts
-            {
-                login_state.login_typ = LoginType::SSOChars;
-            };
         }
         Message::SSOLoginFailure { name, error } => {
             login_state
                 .active_sso
                 .retain(|a| !matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()));
-            login_state.login_typ = LoginType::SFAccount;
+            login_state.pending_sf_import = None;
             login_state.error = Some(error)
         }
         Message::SSOSuccess {
@@ -385,13 +518,9 @@ pub fn update(
 
             login_state.active_sso.push(new_sso);
             login_state.import_que.extend(entries);
-
-            if *view == View::Login
-                && login_state.login_typ == LoginType::Google
-                || login_state.login_typ == LoginType::Steam
-            {
-                login_state.login_typ = LoginType::SSOChars;
-            };
+            if matches!(view, View::AddAccount) {
+                *view = View::Overview;
+            }
         }
         Message::SSORetry => {
             // The subscription will handle this
@@ -407,25 +536,9 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let char_config =
-                char_config_for(config, entry.name(), entry.server());
-            if let Some(target) = prepare_login(
-                login_state,
-                servers,
-                view,
-                entry.name(),
-                entry.server(),
-                false,
-            ) {
-                rt.send(Command::LoginImported {
-                    import_id: id,
-                    ident: target.ident,
-                    server_id: target.server_id,
-                    server_url: target.server_url,
-                    name: target.name,
-                    char_config,
-                });
-            }
+            start_import_login(
+                entry, login_state, servers, config, view, rt, false,
+            );
         }
         Message::ImportEntryAdded(entry) => {
             if !login_state
@@ -443,25 +556,9 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let char_config =
-                char_config_for(config, entry.name(), entry.server());
-            if let Some(target) = prepare_login(
-                login_state,
-                servers,
-                view,
-                entry.name(),
-                entry.server(),
-                true,
-            ) {
-                rt.send(Command::LoginImported {
-                    import_id: id,
-                    ident: target.ident,
-                    server_id: target.server_id,
-                    server_url: target.server_url,
-                    name: target.name,
-                    char_config,
-                });
-            }
+            start_import_login(
+                entry, login_state, servers, config, view, rt, true,
+            );
         }
     }
     Task::none()

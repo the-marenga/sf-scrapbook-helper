@@ -155,6 +155,40 @@ impl Config {
         })
     }
 
+    /// Remove a saved regular account or SF character by server/name.
+    /// Returns true when something was removed.
+    pub fn forget_account(&mut self, name: &str, server_id: ServerID) -> bool {
+        let lower_name = name.trim().to_lowercase();
+        let mut changed = false;
+        self.accounts.retain_mut(|acc| match acc {
+            AccountConfig::Regular {
+                name: stored_name,
+                server,
+                ..
+            } => {
+                let matches = ServerIdent::new(server).id == server_id
+                    && stored_name.trim().to_lowercase() == lower_name;
+                if matches {
+                    changed = true;
+                }
+                !matches
+            }
+            AccountConfig::SF { characters, .. } => {
+                let before = characters.len();
+                characters.retain(|character| {
+                    !(ServerIdent::new(&character.ident.server).id == server_id
+                        && character.ident.name.trim().to_lowercase()
+                            == lower_name)
+                });
+                if characters.len() != before {
+                    changed = true;
+                }
+                !characters.is_empty()
+            }
+        });
+        changed
+    }
+
     pub fn write(&self) -> Result<()> {
         self.write_to(Path::new(CONFIG_FILE))
     }
@@ -623,4 +657,41 @@ auto_fetch_newest = true
         assert!(!newchar.config.login);
         assert!(!newchar.config.auto_battle);
     }
+    #[test]
+    fn forget_account_removes_regular_and_sf_characters() {
+        let mut config = Config::default();
+        config.remember_regular_account(
+            "alice".to_string(),
+            PWHash::from_hash("hash-1".to_string()),
+            "f1.sfgame.net".to_string(),
+        );
+        config.accounts.push(AccountConfig::SF {
+            name: "master".to_string(),
+            pw_hash: PWHash::from_hash("hash-2".to_string()),
+            characters: vec![
+                sf_char(
+                    "bob",
+                    "https://f1.sfgame.net",
+                    CharacterConfig::default(),
+                ),
+                sf_char(
+                    "carol",
+                    "https://f1.sfgame.net",
+                    CharacterConfig::default(),
+                ),
+            ],
+        });
+        let server_id = ServerIdent::new("f1.sfgame.net").id;
+
+        assert!(config.forget_account(" ALICE ", server_id));
+        assert!(config.get_char_conf("alice", server_id).is_none());
+        assert!(!config.forget_account("alice", server_id));
+
+        assert!(config.forget_account("bob", server_id));
+        assert!(config.get_char_conf("bob", server_id).is_none());
+        assert!(config.get_char_conf("carol", server_id).is_some());
+        assert!(config.forget_account("carol", server_id));
+        assert!(config.accounts.is_empty());
+    }
+
 }

@@ -1,19 +1,17 @@
 use iced::{
     Alignment, Element, Length, Renderer, Theme,
     widget::{
-        self, button, checkbox, column, container, row, space, text, text_input,
+        self, button, checkbox, column, container, row, text, text_input,
     },
 };
 use sf_api::session::ServerConnection;
 
 use crate::{
-    AccountID, AccountIdent, AccountInfo, AccountPage, View,
+    AccountID, AccountIdent, AccountInfo, View,
     backend::{ImportEntry, ImportID},
-    config::{AccountConfig, SFCharIdent},
-    get_server_code,
-    message::{LoginMessage, Message, OverviewMessage, SystemMessage},
+    config::SFCharIdent,
+    message::{LoginMessage, Message, SystemMessage},
     server::{ServerIdent, Servers},
-    top_bar,
 };
 
 pub struct LoginState {
@@ -25,6 +23,7 @@ pub struct LoginState {
     pub error: Option<String>,
     pub active_sso: Vec<SSOLogin>,
     pub import_que: Vec<ImportEntry>,
+    pub pending_sf_import: Option<SFCharIdent>,
     pub google_sso: SSOStatus,
     pub steam_sso: SSOStatus,
 }
@@ -76,11 +75,7 @@ impl LoginState {
         Some(self.import_que.remove(pos))
     }
 
-    pub fn view(
-        &self,
-        accounts: &[AccountConfig],
-        has_active: bool,
-    ) -> Element<'_, Message> {
+    pub fn view(&self) -> Element<'_, Message> {
         let login_type_button = |label, filter, current_filter| {
             let label: widget::text::Text<'_, Theme, Renderer> = text(label);
             let button = button(label).style(if filter == current_filter {
@@ -95,7 +90,7 @@ impl LoginState {
                 .padding(4)
         };
 
-        let mut login_selection = row![
+        let login_selection = row![
             login_type_button("Regular", LoginType::Regular, self.login_typ),
             login_type_button(
                 "S&F Account",
@@ -108,42 +103,8 @@ impl LoginState {
         .align_y(Alignment::Center)
         .spacing(10);
 
-        if !accounts.is_empty() {
-            login_selection = login_selection.push(login_type_button(
-                "Saved",
-                LoginType::Saved,
-                self.login_typ,
-            ))
-        }
-
-        if !self.active_sso.is_empty() {
-            login_selection = login_selection.push(login_type_button(
-                "SSO",
-                LoginType::SSOAccounts,
-                self.login_typ,
-            ))
-        }
-
-        if !self.import_que.is_empty() {
-            login_selection = login_selection.push(login_type_button(
-                "SSO Chars",
-                LoginType::SSOChars,
-                self.login_typ,
-            ))
-        }
-
-        let top_bar = top_bar(
-            login_selection.into(),
-            if has_active {
-                Some(Message::Overview(OverviewMessage::ViewOverview))
-            } else {
-                None
-            },
-        );
-
         let current_login = match self.login_typ {
             LoginType::SFAccount => {
-                let title = text("S&F Account Login").size(20);
                 let name_input =
                     text_input("Username", &self.name).on_input(|v| {
                         Message::Login(LoginMessage::LoginNameInputChange(v))
@@ -166,27 +127,10 @@ impl LoginState {
                 let options_row = row!(remember_me)
                     .width(Length::Fill)
                     .align_y(Alignment::Start);
-                let error_msg = row!(
-                    space::horizontal(),
-                    text(
-                        self.error
-                            .as_ref()
-                            .map(|a| format!("Error: {a}"))
-                            .unwrap_or_default()
-                    ),
-                    space::horizontal()
-                )
-                .width(Length::Fill)
-                .align_y(Alignment::Center);
 
-                column![
-                    title, name_input, pw_input, options_row, sso_login_button,
-                    error_msg
-                ]
+                column![name_input, pw_input, options_row, sso_login_button]
             }
             LoginType::Regular => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("Login").size(20);
                 let name_input =
                     text_input("Username", &self.name).on_input(|v| {
                         Message::Login(LoginMessage::LoginNameInputChange(v))
@@ -216,14 +160,11 @@ impl LoginState {
                     .align_y(Alignment::Start);
 
                 column![
-                    title, name_input, pw_input, server_input, options_row,
+                    name_input, pw_input, server_input, options_row,
                     regular_login_button
                 ]
             }
             LoginType::Steam => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("Steam").size(20);
-
                 let info: Element<Message> = match &self.steam_sso {
                     SSOStatus::Waiting { url } => button(text("Login"))
                         .on_press(Message::System(SystemMessage::OpenLink(
@@ -232,14 +173,10 @@ impl LoginState {
                         .into(),
                     _ => text("Waiting...").into(),
                 };
-
                 let info = container(info).padding(20);
-                column!(title, info)
+                column!(info)
             }
             LoginType::Google => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("Google").size(20);
-
                 let info: Element<Message> = match &self.google_sso {
                     SSOStatus::Waiting { url } => button(text("Login"))
                         .on_press(Message::System(SystemMessage::OpenLink(
@@ -248,167 +185,53 @@ impl LoginState {
                         .into(),
                     _ => text("Waiting...").into(),
                 };
-
                 let info = container(info).padding(20);
-                column!(title, info)
-            }
-            LoginType::Saved => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("Accounts").size(20);
-
-                let mut accounts_col =
-                    column!().spacing(10).width(Length::Fill).padding(20);
-
-                for acc in accounts {
-                    match &acc {
-                        AccountConfig::Regular { name, server, .. } => {
-                            let login_msg =
-                                Message::Login(LoginMessage::Login {
-                                    account: acc.clone(),
-                                    auto_login: false,
-                                });
-
-                            // TODO: Make sure they can not login twice
-
-                            let server_ident = get_server_code(server);
-
-                            let button = button(
-                                row!(
-                                    text(
-                                        titlecase::titlecase(name).to_string()
-                                    ),
-                                    space::horizontal(),
-                                    text(server_ident)
-                                )
-                                .width(Length::Fill),
-                            )
-                            .on_press(login_msg)
-                            .width(Length::Fill);
-                            accounts_col = accounts_col.push(button);
-                        }
-                        AccountConfig::SF { name, .. } => {
-                            let login_msg =
-                                Message::Login(LoginMessage::Login {
-                                    account: acc.clone(),
-                                    auto_login: false,
-                                });
-
-                            let button = button(
-                                row!(
-                                    text(
-                                        titlecase::titlecase(name).to_string()
-                                    ),
-                                    space::horizontal(),
-                                    text("SF")
-                                )
-                                .width(Length::Fill),
-                            )
-                            .on_press(login_msg)
-                            .style(button::success)
-                            .width(Length::Fill);
-                            accounts_col = accounts_col.push(button);
-                        }
-                    };
-                }
-
-                let scroll = widget::scrollable(accounts_col);
-
-                column!(title, scroll)
-            }
-            LoginType::SSOAccounts => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("SSO Accounts").size(20);
-
-                let mut col = column!()
-                    .padding(20)
-                    .spacing(10)
-                    .width(Length::Fixed(400.0))
-                    .align_x(Alignment::Center);
-
-                for active in &self.active_sso {
-                    let button = button(
-                        row!(
-                            text(
-                                titlecase::titlecase(match &active.ident {
-                                    SSOIdent::SF(name)
-                                    | SSOIdent::Google(name)
-                                    | SSOIdent::Steam(name) => name.as_str(),
-                                })
-                                .to_string()
-                            ),
-                            space::horizontal(),
-                            text(match active.status {
-                                SSOLoginStatus::Loading => "Loading..",
-                                SSOLoginStatus::Success => "",
-                            })
-                        )
-                        .width(Length::Fill),
-                    )
-                    .width(Length::Fill)
-                    .style(match active.status {
-                        SSOLoginStatus::Loading => button::secondary,
-                        SSOLoginStatus::Success => button::success,
-                    })
-                    .on_press_maybe(match active.status {
-                        SSOLoginStatus::Loading => None,
-                        SSOLoginStatus::Success => Some(Message::Login(
-                            LoginMessage::LoginViewChanged(LoginType::SSOChars),
-                        )),
-                    });
-
-                    col = col.push(button);
-                }
-                column!(title, widget::scrollable(col))
-            }
-            LoginType::SSOChars => {
-                let title: widget::text::Text<'_, Theme, Renderer> =
-                    text("SSO Characters").size(20);
-
-                let mut col = column!()
-                    .padding(20)
-                    .spacing(10)
-                    .width(Length::Fixed(400.0))
-                    .align_x(Alignment::Center);
-
-                for active in &self.import_que {
-                    let ident = get_server_code(&active.ident.server);
-                    let name = active.name().to_string();
-
-                    let button = button(
-                        row!(
-                            text(
-                                titlecase::titlecase(name.as_str()).to_string()
-                            ),
-                            space::horizontal(),
-                            text(ident)
-                        )
-                        .width(Length::Fill),
-                    )
-                    .width(Length::Fill)
-                    .on_press(Message::Login(
-                        LoginMessage::SSOImport { id: active.id },
-                    ));
-
-                    col = col.push(button);
-                }
-                column!(title, widget::scrollable(col))
+                column!(info)
             }
         };
 
-        let col = current_login
+        let error_msg = text(
+            self.error
+                .as_ref()
+                .map(|error| format!("Error: {error}"))
+                .unwrap_or_default(),
+        );
+
+        let mut body_column = column![current_login, error_msg]
             .padding(20)
             .spacing(10)
             .width(Length::Fixed(400.0))
-            .height(Length::Fill)
             .align_x(Alignment::Center);
+        if !self.active_sso.is_empty() {
+            let mut sso_statuses = column!().spacing(4).align_x(Alignment::Center);
+            for active in &self.active_sso {
+                let name = match &active.ident {
+                    SSOIdent::SF(name)
+                    | SSOIdent::Google(name)
+                    | SSOIdent::Steam(name) => name,
+                };
+                let status = match active.status {
+                    SSOLoginStatus::Loading => "Loading...",
+                    SSOLoginStatus::Success => "Success",
+                };
+                sso_statuses = sso_statuses.push(text(format!(
+                    "{}: {status}",
+                    titlecase::titlecase(name)
+                )));
+            }
+            body_column = body_column.push(sso_statuses);
+        }
 
-        let col_container = container(col).align_y(Alignment::Center);
-
-        column!(top_bar, col_container)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .spacing(50)
-            .into()
+        column![
+            container(login_selection)
+                .width(Length::Fill)
+                .align_x(Alignment::Center),
+            container(body_column).align_y(Alignment::Center)
+        ]
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .spacing(20)
+        .into()
     }
 }
 
@@ -418,9 +241,6 @@ pub enum LoginType {
     SFAccount,
     Steam,
     Google,
-    Saved,
-    SSOAccounts,
-    SSOChars,
 }
 
 pub struct LoginTarget {
@@ -461,21 +281,14 @@ pub fn prepare_login(
     let server_entry =
         servers.get_or_insert_default(server_ident.clone(), connection);
 
-    if let Some(existing) =
+    if let Some(_existing) =
         server_entry.accounts.values().find(|a| a.name == name)
     {
-        *view = View::Account {
-            ident: existing.ident,
-            page: AccountPage::Scrapbook,
-        };
+        *view = View::Overview;
         return None;
     }
-    if !auto_login {
-        *view = View::Account {
-            ident,
-            page: AccountPage::Scrapbook,
-        };
-    }
+    *view = View::Overview;
+    let _ = auto_login;
     server_entry.accounts.insert(account_id, info);
 
     Some(LoginTarget {
@@ -502,11 +315,12 @@ mod tests {
             error: None,
             active_sso: vec![],
             import_que: vec![],
+            pending_sf_import: None,
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
         };
         let mut servers = Servers::default();
-        let mut view = View::Login;
+        let mut view = View::AddAccount;
 
         let target = prepare_login(
             &mut state, &mut servers, &mut view, " Alice ", "f1.sfgame.net",
@@ -516,7 +330,7 @@ mod tests {
         assert_eq!(target.name, "alice");
         assert_eq!(target.server_url, "f1.sfgame.net");
         assert!(
-            matches!(view, View::Account { ident, .. } if ident == target.ident)
+            matches!(view, View::Overview)
         );
         assert_eq!(
             servers
@@ -568,6 +382,7 @@ mod tests {
                     },
                 },
             ],
+            pending_sf_import: None,
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
         };

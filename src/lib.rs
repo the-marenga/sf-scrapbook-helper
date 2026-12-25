@@ -26,9 +26,8 @@ pub use domain::{
     summary::CrawlView,
 };
 use iced::{
-    Alignment, Element, Length, Subscription, Task, Theme,
+    Element, Subscription, Task, Theme,
     futures::{Stream, stream},
-    widget::{button, container, row, space, text},
 };
 use log::{debug, info, warn};
 use log4rs::{
@@ -47,7 +46,7 @@ use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
 use crate::{
-    message::{LoginMessage, Message, SettingsMessage, SystemMessage},
+    message::{LoginMessage, Message, SystemMessage},
     overview::ActionSelection,
 };
 pub const PER_PAGE: usize = 51;
@@ -256,14 +255,19 @@ impl ClassImages {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub enum View {
     Account {
         ident: AccountIdent,
         page: AccountPage,
     },
     Overview,
-    Login,
+    AddAccount,
+    SavedConfig {
+        server_id: ServerID,
+        server_url: String,
+        name: String,
+    },
     Settings,
 }
 
@@ -271,7 +275,7 @@ pub enum View {
 pub enum AccountPage {
     Scrapbook,
     Underworld,
-    Options,
+    Config,
 }
 
 fn get_server_code(server: &str) -> String {
@@ -297,14 +301,10 @@ impl App {
         let (runtime, runtime_key) = backend::start_runtime(
             config.blacklist_threshold, config.auto_poll,
         );
-        let mut helper = App {
+        let helper = App {
             servers: Default::default(),
             login_state: LoginState {
-                login_typ: if config.accounts.is_empty() {
-                    LoginType::Regular
-                } else {
-                    LoginType::Saved
-                },
+                login_typ: LoginType::Regular,
                 name: String::new(),
                 password: String::new(),
                 server: "f1.sfgame.net".to_string(),
@@ -312,10 +312,11 @@ impl App {
                 remember_me: true,
                 active_sso: vec![],
                 import_que: vec![],
+                pending_sf_import: None,
                 google_sso: SSOStatus::Initializing,
                 steam_sso: SSOStatus::Initializing,
             },
-            current_view: View::Login,
+            current_view: View::Overview,
             overview: Default::default(),
             should_update: false,
             class_images: ClassImages::new(),
@@ -390,11 +391,6 @@ impl App {
                     }
                 }
             }
-        }
-
-        if loading > 0 {
-            helper.overview = Default::default();
-            helper.current_view = View::Overview;
         }
 
         (helper, Task::batch(commands))
@@ -472,42 +468,6 @@ impl App {
 
         Subscription::batch(subs)
     }
-}
-
-fn top_bar(
-    center: Element<Message>,
-    back: Option<Message>,
-) -> Element<Message> {
-    let back_button: Element<Message> = if let Some(back) = back {
-        button("Back")
-            .padding(4)
-            .style(button::danger)
-            .on_press(back)
-            .into()
-    } else {
-        text("").into()
-    };
-
-    let back_button = container(back_button).width(Length::Fixed(100.0));
-
-    let settings = container(
-        button("Settings")
-            .padding(4)
-            .on_press(Message::Settings(SettingsMessage::ViewSettings)),
-    )
-    .width(Length::Fixed(100.0))
-    .align_x(iced::alignment::Horizontal::Right);
-
-    row!(
-        back_button,
-        space::horizontal(),
-        center,
-        space::horizontal(),
-        settings
-    )
-    .align_y(Alignment::Center)
-    .padding(15)
-    .into()
 }
 
 #[derive(Debug)]

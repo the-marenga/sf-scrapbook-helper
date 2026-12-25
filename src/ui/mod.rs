@@ -14,7 +14,7 @@ use options::view_options;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::{
-    AccountIdent, AccountPage, ClassImages, View,
+    AccountIdent, AccountPage, ClassImages, ServerID, View,
     config::Config,
     domain::crawl_queue::CrawlingOrder,
     get_server_code,
@@ -23,15 +23,81 @@ use crate::{
         AccountMessage, CrawlingMessage, LoginMessage, Message,
         OverviewMessage, SettingsMessage, SystemMessage,
     },
-    overview::{ActionSelection, OverviewAction, OverviewState},
+    overview::{
+        ActionSelection, OfflineKey, OverviewAction, OverviewEntry,
+        OverviewState, SavedAccount, build_entries,
+    },
     player::{AccountInfo, AccountStatus},
     server::{CrawlingStatus, ServerInfo, Servers},
-    top_bar,
 };
 
 mod options;
 mod scrapbook;
 pub mod underworld;
+
+fn app_bar(current_view: &View) -> Element<'static, Message> {
+    let overview_active = matches!(
+        current_view,
+        View::Overview
+            | View::Account { .. }
+            | View::AddAccount
+            | View::SavedConfig { .. }
+    );
+    let settings_active = matches!(current_view, View::Settings);
+    let tab = |label: &'static str,
+               active: bool,
+               message: Message|
+     -> Element<'static, Message> {
+        button(text(label).size(16))
+            .padding(6)
+            .style(if active {
+                button::primary
+            } else {
+                button::text
+            })
+            .on_press(message)
+            .into()
+    };
+    let left = row!(
+        tab(
+            "Overview",
+            overview_active,
+            Message::Overview(OverviewMessage::ViewOverview),
+        ),
+        tab(
+            "Settings",
+            settings_active,
+            Message::Settings(SettingsMessage::ViewSettings),
+        ),
+    )
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let right: Element<'static, Message> =
+        if matches!(current_view, View::Overview) {
+            button(row!(
+                lucide::user_plus().size(18.0),
+                text("Add Account")
+            ))
+            .padding(4)
+            .style(button::primary)
+            .on_press(Message::Login(LoginMessage::ViewAddAccount))
+            .into()
+        } else {
+            space::horizontal().into()
+        };
+    row!(left, space::horizontal(), right)
+        .padding(15)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn settings_button() -> Element<'static, Message> {
+    button(lucide::settings().size(18.0))
+        .padding(4)
+        .style(button::secondary)
+        .on_press(Message::Settings(SettingsMessage::ViewSettings))
+        .into()
+}
 
 pub fn view<'a>(
     current_view: &'a View,
@@ -42,15 +108,20 @@ pub fn view<'a>(
     class_images: &'a ClassImages,
     should_update: bool,
 ) -> Element<'a, Message> {
-    let has_accounts = has_accounts(servers);
     let view: Element<Message> = match current_view {
         View::Account { ident, page } => view_account(
-            *ident, *page, servers, config, class_images, login_state,
-            has_accounts,
+            *ident, *page, servers, config, class_images,
         ),
-        View::Login => login_state.view(&config.accounts, has_accounts),
-        View::Overview => view_overview(servers, overview, config),
-        View::Settings => view_settings(config, has_accounts),
+        View::AddAccount => view_add_account(login_state),
+        View::Overview => {
+            view_overview(servers, overview, config, login_state)
+        }
+        View::SavedConfig {
+            server_id,
+            server_url,
+            name,
+        } => view_saved_config(config, *server_id, server_url, name),
+        View::Settings => view_settings(config),
     };
     let main_part = container(view)
         .width(Length::Fill)
@@ -80,7 +151,71 @@ pub fn view<'a>(
 
         res = res.push(update_msg);
     }
+    if matches!(current_view, View::Overview | View::Settings) {
+        res = res.push(app_bar(current_view));
+    }
     res.push(main_part).into()
+}
+
+fn view_add_account<'a>(
+    login_state: &'a LoginState,
+) -> Element<'a, Message> {
+    let header = row!(
+        button(row!(
+            lucide::arrow_left().size(16.0),
+            text("Accounts")
+        ))
+        .padding(4)
+        .style(button::secondary)
+        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
+        text("Add Account").size(20),
+        space::horizontal(),
+        settings_button(),
+    )
+    .spacing(15)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .padding(15);
+    column!(header, login_state.view())
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .into()
+}
+
+fn view_saved_config<'a>(
+    config: &'a Config,
+    server_id: ServerID,
+    server_url: &'a str,
+    name: &'a str,
+) -> Element<'a, Message> {
+    let header = row!(
+        button(row!(
+            lucide::arrow_left().size(16.0),
+            text("Accounts")
+        ))
+        .padding(4)
+        .style(button::secondary)
+        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
+        text(format!(
+            "Config · {} ({})",
+            titlecase::titlecase(name),
+            get_server_code(server_url)
+        ))
+        .size(20),
+        space::horizontal(),
+        settings_button(),
+    )
+    .spacing(15)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .padding(15);
+    let body = container(view_options(config, server_id, name))
+        .align_y(Alignment::Center);
+    column!(header, body)
+        .spacing(10)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .into()
 }
 
 fn view_account<'a>(
@@ -89,11 +224,9 @@ fn view_account<'a>(
     servers: &'a Servers,
     config: &'a Config,
     class_images: &'a ClassImages,
-    login_state: &'a LoginState,
-    has_accounts: bool,
 ) -> Element<'a, Message> {
     let Some((server, player)) = servers.get_ident(&ident) else {
-        return login_state.view(&config.accounts, has_accounts);
+        return view_overview_empty_hint();
     };
 
     let selection = |this_page: AccountPage| -> Element<Message> {
@@ -112,27 +245,25 @@ fn view_account<'a>(
     };
 
     let top = row!(
+        button(row!(
+            lucide::arrow_left().size(16.0),
+            text("Accounts")
+        ))
+        .padding(4)
+        .style(button::secondary)
+        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
         text(titlecase::titlecase(&player.name).to_string()).size(20),
-        text(get_server_code(&server.ident.url))
-            .align_x(iced::alignment::Horizontal::Right)
-            .size(20),
+        text(get_server_code(&server.ident.url)).size(16),
         selection(AccountPage::Scrapbook),
         selection(AccountPage::Underworld),
-        selection(AccountPage::Options),
-        button(text("Logout"))
-            .on_press(Message::Overview(OverviewMessage::RemoveAccount {
-                ident: player.ident,
-            }))
-            .padding(4)
-            .style(button::danger)
+        selection(AccountPage::Config),
+        space::horizontal(),
+        settings_button(),
     )
     .spacing(15)
-    .align_y(Alignment::Center);
-
-    let top_bar = top_bar(
-        top.into(),
-        Some(Message::Overview(OverviewMessage::ViewOverview)),
-    );
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .padding(15);
 
     let middle = match page {
         AccountPage::Scrapbook => {
@@ -141,30 +272,19 @@ fn view_account<'a>(
         AccountPage::Underworld => {
             view_underworld(server, player, config, class_images)
         }
-        AccountPage::Options => view_options(player, server, config),
+        AccountPage::Config => view_options(config, server.ident.id, &player.name),
     };
 
     let col_container = container(middle).align_y(Alignment::Center);
 
-    column!(top_bar, col_container)
+    column!(top, col_container)
         .spacing(5)
         .height(Length::Fill)
         .align_x(Alignment::Center)
         .into()
 }
 
-fn view_settings<'a>(
-    config: &'a Config,
-    has_accounts: bool,
-) -> Element<'a, Message> {
-    let top_row = top_bar(
-        text("Settings").size(20).into(),
-        if has_accounts {
-            Some(Message::Overview(OverviewMessage::ViewOverview))
-        } else {
-            Some(Message::Login(LoginMessage::ViewLogin))
-        },
-    );
+fn view_settings<'a>(config: &'a Config) -> Element<'a, Message> {
     let theme_picker = pick_list(Theme::ALL, Some(config.theme.clone()), |v| {
         Message::Settings(SettingsMessage::ChangeTheme(v))
     })
@@ -232,11 +352,12 @@ fn view_settings<'a>(
     .width(Length::Fixed(300.0))
     .spacing(20);
 
-    column!(top_row, settings_column)
+    column!(settings_column)
         .spacing(20)
         .height(Length::Fill)
         .width(Length::Fill)
         .align_x(Alignment::Center)
+        .padding(20)
         .into()
 }
 
@@ -244,13 +365,34 @@ fn view_overview<'a>(
     servers: &'a Servers,
     overview: &'a OverviewState,
     config: &'a Config,
+    login_state: &'a LoginState,
 ) -> Element<'a, Message> {
+    let entries = build_entries(servers, config, login_state);
+
+    if entries.is_empty() {
+        let empty = column![
+            text("No accounts yet").size(24),
+            text("Add an account to start using the helper."),
+            button(row!(
+                lucide::user_plus().size(18.0),
+                text("Add Account")
+            ))
+            .padding(8)
+            .style(button::primary)
+            .on_press(Message::Login(LoginMessage::ViewAddAccount)),
+        ]
+        .spacing(15)
+        .align_x(Alignment::Center)
+        .padding(40);
+        return container(empty)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+            .width(Length::Fill)
+            .into();
+    }
+
     let selected = &overview.selected;
-    let currrent_action = &overview.action;
-    let top_bar = top_bar(
-        text("Overview").size(20).into(),
-        Some(Message::Login(LoginMessage::ViewLogin)),
-    );
+    let current_action = &overview.action;
 
     let mut accounts = column!()
         .padding(20)
@@ -272,14 +414,17 @@ fn view_overview<'a>(
     .width(Length::Fill)
     .padding(5.0);
 
-    let all_active: Vec<_> = servers
-        .0
-        .values()
-        .flat_map(|a| a.accounts.values())
-        .map(|a| a.ident)
+    let all_active: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            OverviewEntry::Active(ident) => Some(*ident),
+            _ => None,
+        })
         .collect();
 
-    let cb = checkbox(all_active.iter().all(|a| selected.contains(a)))
+    let all_selected = !all_active.is_empty()
+        && all_active.iter().all(|a| selected.contains(a));
+    let cb = checkbox(all_selected)
         .on_toggle(move |nv| {
             Message::Overview(OverviewMessage::SetOverviewSelected {
                 ident: all_active.clone(),
@@ -289,11 +434,9 @@ fn view_overview<'a>(
         .size(13.0);
 
     let this_action = Some(ActionSelection::Multi);
-    let is_acting = currrent_action == &this_action;
-
+    let is_acting = current_action == &this_action;
     let mut action_button =
         button(lucide::ellipsis_vertical().size(18.0)).padding(4.0);
-
     if is_acting {
         action_button = action_button
             .on_press(Message::Overview(OverviewMessage::SetAction(None)))
@@ -302,87 +445,294 @@ fn view_overview<'a>(
             OverviewMessage::SetAction(this_action),
         ))
     }
-
     let action_dd = DropDown::new(action_button, overview_actions(), is_acting)
         .width(Length::Fill)
         .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
         .alignment(iced_aw::drop_down::Alignment::BottomStart);
-
     let full_row = row!(cb, info_row, action_dd).align_y(Alignment::Center);
-
     accounts = accounts.push(full_row);
 
-    let mut server_list: Vec<_> = servers.0.values().collect();
-    server_list.sort_by_key(|a| &a.ident.ident);
-    for server in server_list {
-        let server_status: Box<str> = match &server.crawling {
-            CrawlingStatus::Waiting => "Waiting".into(),
-            CrawlingStatus::Restoring => "Restoring".into(),
-            CrawlingStatus::CrawlingFailed(_) => "Error".into(),
-            CrawlingStatus::Crawling { view, .. } => {
-                let remaining = view.remaining;
-                if remaining == 0 {
-                    "Finished".into()
-                } else {
-                    remaining.to_formatted_string(&config.num_format).into()
-                }
+    for entry in &entries {
+        match entry {
+            OverviewEntry::Active(ident) => {
+                let Some((server, acc)) = servers.get_ident(ident) else {
+                    continue;
+                };
+                let server_status = crawling_status(server, config);
+                let info_row =
+                    overview_row(acc, server, &server_status, config);
+                let is_selected = selected.contains(ident);
+                let cb_ident = *ident;
+                let cb = checkbox(is_selected)
+                    .on_toggle(move |nv| {
+                        Message::Overview(
+                            OverviewMessage::SetOverviewSelected {
+                                ident: vec![cb_ident],
+                                val: nv,
+                            },
+                        )
+                    })
+                    .size(13.0);
+                let this_action = Some(ActionSelection::Character(*ident));
+                let row_acting = current_action == &this_action;
+                let action_button =
+                    button(lucide::ellipsis_vertical().size(18.0))
+                        .on_press(if row_acting {
+                            Message::Overview(OverviewMessage::SetAction(None))
+                        } else {
+                            Message::Overview(OverviewMessage::SetAction(
+                                this_action,
+                            ))
+                        })
+                        .padding(4.0);
+                let action_dd = DropDown::new(
+                    action_button,
+                    overview_actions(),
+                    row_acting,
+                )
+                .width(Length::Fill)
+                .on_dismiss(Message::Overview(OverviewMessage::SetAction(
+                    None,
+                )))
+                .alignment(iced_aw::drop_down::Alignment::BottomStart);
+                let full_row = row!(cb, info_row, action_dd)
+                    .spacing(5.0)
+                    .align_y(Alignment::Center);
+                accounts = accounts.push(full_row);
             }
-        };
-
-        let mut accs: Vec<_> = server.accounts.values().collect();
-        accs.sort_by_key(|a| &a.name);
-        for acc in accs {
-            let info_row = overview_row(acc, server, &server_status, config);
-            let selected = selected.contains(&acc.ident);
-
-            let ident = acc.ident;
-
-            let cb = checkbox(selected)
-                .on_toggle(move |nv| {
-                    Message::Overview(OverviewMessage::SetOverviewSelected {
-                        ident: vec![ident],
-                        val: nv,
-                    })
-                })
-                .size(13.0);
-
-            let this_action = Some(ActionSelection::Character(ident));
-            let is_acting = currrent_action == &this_action;
-
-            let action_button =
-                button(lucide::ellipsis_vertical().size(18.0))
-                    .on_press(if is_acting {
-                        Message::Overview(OverviewMessage::SetAction(None))
-                    } else {
-                        Message::Overview(OverviewMessage::SetAction(
-                            this_action,
-                        ))
-                    })
-                    .padding(4.0);
-
-            let action_dd =
-                DropDown::new(action_button, overview_actions(), is_acting)
-                    .width(Length::Fill)
-                    .on_dismiss(Message::Overview(OverviewMessage::SetAction(
-                        None,
-                    )))
-                    .alignment(iced_aw::drop_down::Alignment::BottomStart);
-
-            let full_row = row!(cb, info_row, action_dd)
-                .spacing(5.0)
-                .align_y(Alignment::Center);
-
-            accounts = accounts.push(full_row);
+            OverviewEntry::Saved(saved) => {
+                let row =
+                    overview_offline_row(overview, saved.key(), saved_row(saved), offline_saved_actions(saved));
+                accounts = accounts.push(row);
+            }
+            OverviewEntry::Pending(pending) => {
+                let key = OfflineKey::Pending(pending.id);
+                let row = overview_offline_row(
+                    overview,
+                    key,
+                    pending_row(pending),
+                    offline_pending_actions(pending),
+                );
+                accounts = accounts.push(row);
+            }
         }
     }
 
-    column!(top_bar, widget::scrollable(accounts))
-        .spacing(5)
+    widget::scrollable(accounts)
         .height(Length::Fill)
         .width(Length::Fill)
+        .into()
+}
+
+fn overview_offline_row<'a>(
+    overview: &OverviewState,
+    key: OfflineKey,
+    info_row: Element<'a, Message>,
+    action_menu: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let is_acting = overview.offline_action.as_ref() == Some(&key);
+    let action_key = key.clone();
+    let action_button = button(lucide::ellipsis_vertical().size(18.0))
+        .on_press(if is_acting {
+            Message::Overview(OverviewMessage::SetOfflineAction(None))
+        } else {
+            Message::Overview(OverviewMessage::SetOfflineAction(Some(
+                action_key,
+            )))
+        })
+        .padding(4.0);
+    let action_dd = DropDown::new(action_button, action_menu, is_acting)
+        .width(Length::Fill)
+        .on_dismiss(Message::Overview(
+            OverviewMessage::SetOfflineAction(None),
+        ))
+        .alignment(iced_aw::drop_down::Alignment::BottomStart);
+    let placeholder =
+        space::horizontal().width(Length::Fixed(18.0));
+    row!(placeholder, info_row, action_dd)
+        .spacing(5.0)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn saved_row(saved: &SavedAccount) -> Element<'static, Message> {
+    let server_code = center(
+        text(get_server_code(&saved.server_url)).width(SERVER_CODE_WIDTH),
+    );
+    let name = text(titlecase::titlecase(&saved.name).to_string())
+        .width(ACC_NAME_WIDTH);
+    let auto_battle = center(
+        (if saved.config.auto_battle {
+            lucide::zap()
+        } else {
+            lucide::zap_off()
+        })
+        .size(18.0),
+    )
+    .width(NEXT_FIGHT_WIDTH);
+    let auto_lure = center(
+        (if saved.config.auto_lure {
+            lucide::zap()
+        } else {
+            lucide::zap_off()
+        })
+        .size(18.0),
+    )
+    .width(UNDERWORLD_WIDTH);
+    let info_row = row!(
+        center(text("Logged out").width(ACC_STATUS_WIDTH)),
+        server_code,
+        name,
+        space::horizontal(),
+        auto_lure,
+        auto_battle,
+        text("").width(SCRAPBOOK_COUNT_WIDTH),
+        text("").width(CRAWLING_STATUS_WIDTH),
+    )
+    .spacing(10.0)
+    .align_y(Alignment::Center);
+    let server_id = saved.server_id;
+    let name = saved.name.clone();
+    button(info_row)
+        .on_press(Message::Login(LoginMessage::LoginSaved {
+            server_id,
+            name,
+        }))
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .padding(4.0)
+        .style(button::secondary)
+        .into()
+}
+
+fn pending_row(
+    pending: &crate::backend::ImportEntry,
+) -> Element<'static, Message> {
+    let server_code = center(
+        text(get_server_code(&pending.ident.server)).width(SERVER_CODE_WIDTH),
+    );
+    let name = text(titlecase::titlecase(&pending.ident.name).to_string())
+        .width(ACC_NAME_WIDTH);
+    let info_row = row!(
+        center(text("SSO pending").width(ACC_STATUS_WIDTH)),
+        server_code,
+        name,
+        space::horizontal(),
+        center(lucide::x().size(18.0)).width(UNDERWORLD_WIDTH),
+        center(lucide::x().size(18.0)).width(NEXT_FIGHT_WIDTH),
+        text("").width(SCRAPBOOK_COUNT_WIDTH),
+        text("").width(CRAWLING_STATUS_WIDTH),
+    )
+    .spacing(10.0)
+    .align_y(Alignment::Center);
+    let id = pending.id;
+    button(info_row)
+        .on_press(Message::Login(LoginMessage::SSOImport { id }))
+        .width(Length::Fill)
+        .height(Length::Shrink)
+        .padding(4.0)
+        .style(button::secondary)
+        .into()
+}
+
+fn offline_saved_actions(saved: &SavedAccount) -> Element<'static, Message> {
+    let server_id = saved.server_id;
+    let server_url = saved.server_url.clone();
+    let name = saved.name.clone();
+    let login_name = name.clone();
+    let config_name = name.clone();
+    let config_url = server_url.clone();
+    let forget_name = name;
+    column!(
+        button("Login")
+            .width(100.0)
+            .on_press(Message::Login(LoginMessage::LoginSaved {
+                server_id,
+                name: login_name,
+            })),
+        button("Config").width(100.0).on_press(Message::Overview(
+            OverviewMessage::OpenSavedConfig {
+                server_id,
+                server_url: config_url,
+                name: config_name,
+            }
+        )),
+        button("Forget")
+            .width(100.0)
+            .style(button::danger)
+            .on_press(Message::Overview(OverviewMessage::ForgetSaved {
+                server_id,
+                name: forget_name,
+            })),
+    )
+    .spacing(4.0)
+    .into()
+}
+
+fn offline_pending_actions(
+    entry: &crate::backend::ImportEntry,
+) -> Element<'static, Message> {
+    let id = entry.id;
+    column!(
+        button("Login")
+            .width(100.0)
+            .on_press(Message::Login(LoginMessage::SSOImport { id })),
+        button("Forget")
+            .width(100.0)
+            .style(button::danger)
+            .on_press(Message::Login(LoginMessage::DiscardImport { id })),
+    )
+    .spacing(4.0)
+    .into()
+}
+
+fn crawling_status(server: &ServerInfo, config: &Config) -> String {
+    match &server.crawling {
+        CrawlingStatus::Waiting => "Waiting".into(),
+        CrawlingStatus::Restoring => "Restoring".into(),
+        CrawlingStatus::CrawlingFailed(_) => "Error".into(),
+        CrawlingStatus::Crawling { view, .. } => {
+            let remaining = view.remaining;
+            if remaining == 0 {
+                "Finished".into()
+            } else {
+                remaining.to_formatted_string(&config.num_format)
+            }
+        }
+    }
+}
+
+fn view_overview_empty_hint() -> Element<'static, Message> {
+    let header = row!(
+        button(row!(
+            lucide::arrow_left().size(16.0),
+            text("Accounts")
+        ))
+        .padding(4)
+        .style(button::secondary)
+        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
+        text("Account").size(20),
+        space::horizontal(),
+        settings_button(),
+    )
+    .spacing(15)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .padding(15);
+    let body = column![
+        text("This account is no longer available").size(18),
+        button("Back to Overview")
+            .on_press(Message::Overview(OverviewMessage::ViewOverview)),
+    ]
+    .spacing(15)
+    .align_x(Alignment::Center)
+    .padding(40);
+    column!(header, container(body).align_y(Alignment::Center))
+        .height(Length::Fill)
         .align_x(Alignment::Center)
         .into()
 }
+
 fn overview_actions<'a>() -> Element<'a, Message> {
     let mut all_actions = column!().spacing(4.0);
 
@@ -417,12 +767,19 @@ fn overview_actions<'a>() -> Element<'a, Message> {
             .on_press(Message::Overview(OverviewMessage::MultiAction {
                 action: OverviewAction::Logout,
             }))
+            .style(button::secondary),
+    ));
+
+    all_actions = all_actions.push(action(
+        button("Forget")
+            .on_press(Message::Overview(OverviewMessage::MultiAction {
+                action: OverviewAction::Forget,
+            }))
             .style(button::danger),
     ));
 
     all_actions.into()
 }
-
 const ACC_STATUS_WIDTH: f32 = 80.0;
 const ACC_NAME_WIDTH: f32 = 200.0;
 const SERVER_CODE_WIDTH: f32 = 50.0;
@@ -692,8 +1049,4 @@ pub fn view_crawling<'a>(
     }
 
     left_col.into()
-}
-
-pub fn has_accounts(servers: &Servers) -> bool {
-    servers.0.iter().any(|a| !a.1.accounts.is_empty())
 }
