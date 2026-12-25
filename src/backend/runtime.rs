@@ -10,6 +10,7 @@ use iced::futures::{SinkExt, Stream, future};
 use sf_api::session::{PWHash, ServerConnection, Session};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    task::spawn_blocking,
     time::{MissedTickBehavior, interval},
 };
 
@@ -170,6 +171,7 @@ pub(super) enum RuntimeInput {
         session: Box<Session>,
     },
     Crawl(CrawlEvent),
+    Ranked(RankedUpdate),
     Ui(Message),
 }
 
@@ -260,9 +262,151 @@ pub fn runtime_stream(
 }
 
 #[derive(Debug, Default, Clone)]
-struct RankedResults {
-    scrapbook_best: Vec<AttackTarget>,
-    underworld_best: Vec<CharacterInfo>,
+pub(super) struct RankedResults {
+    pub(super) scrapbook_best: Vec<AttackTarget>,
+    pub(super) underworld_best: Vec<CharacterInfo>,
+}
+
+pub(super) struct RankedUpdate {
+    ident: AccountIdent,
+    server: ServerID,
+    seq: u64,
+    results: RankedResults,
+    to_add: Vec<String>,
+    has_old: bool,
+    hof_is_empty: bool,
+}
+
+fn compute_ranked(
+    ident: AccountIdent,
+    server: ServerID,
+    criteria: &AccountCriteria,
+    shared_hof: Option<SharedHof>,
+    invalid_names: HashSet<String>,
+    blacklist_threshold: usize,
+    seq: u64,
+) -> RankedUpdate {
+    let invalid: HashSet<&str> =
+        invalid_names.iter().map(String::as_str).collect();
+
+    let mut results = RankedResults::default();
+    let mut to_add: Vec<String> = Vec::new();
+    let mut has_old = false;
+    let hof_is_empty;
+    let empty_hof = HofIndex::default();
+    let hof_guard = shared_hof.as_ref().map(|hof| hof.read().unwrap());
+    {
+        let hof: &HofIndex = match &hof_guard {
+            Some(guard) => guard,
+            None => &empty_hof,
+        };
+        if let Some(scrapbook) = &criteria.scrapbook {
+            let counts = calc_per_player_count(
+                hof,
+                &scrapbook.items,
+                scrapbook.max_level,
+                scrapbook.max_attributes,
+                &scrapbook.blacklist,
+                blacklist_threshold,
+            );
+            let mut best = find_best(&counts, &hof.player_info, 50, &invalid);
+            best.sort_by(|a, b| {
+                b.missing
+                    .cmp(&a.missing)
+                    .then(a.info.stats.cmp(&b.info.stats))
+                    .then(a.info.level.cmp(&b.info.level))
+            });
+            for target in &best {
+                if target.is_old() && !to_add.contains(&target.info.name) {
+                    has_old = true;
+                    to_add.push(target.info.name.clone());
+                }
+            }
+            results.scrapbook_best = best;
+        }
+
+        if let Some(max_level) = criteria.underworld_max_level {
+            let mut best = Vec::new();
+            'a: for (_, players) in hof.naked.range(..=max_level).rev() {
+                for player in players.iter() {
+                    if best.len() >= 50 {
+                        break 'a;
+                    }
+                    let Some(info) = hof.player_info.get(player) else {
+                        continue;
+                    };
+                    if info.is_old() && !to_add.contains(&info.name) {
+                        has_old = true;
+                        to_add.push(info.name.clone());
+                    }
+                    best.push(info.clone());
+                }
+            }
+            results.underworld_best = best;
+        }
+
+        hof_is_empty = hof.player_info.is_empty();
+    }
+    drop(hof_guard);
+
+    RankedUpdate {
+        ident,
+        server,
+        seq,
+        results,
+        to_add,
+        has_old,
+        hof_is_empty,
+    }
+}
+
+fn compute_battle_order(
+    criteria: AccountCriteria,
+    shared_hof: SharedHof,
+    invalid_names: HashSet<String>,
+    mut best: Option<AttackTarget>,
+    blacklist_threshold: usize,
+) -> Option<String> {
+    let hof_guard = shared_hof.read().unwrap();
+    let hof = &*hof_guard;
+    let invalid: HashSet<&str> =
+        invalid_names.iter().map(String::as_str).collect();
+    let scrapbook_criteria = criteria.scrapbook.as_ref()?;
+    let mut scrapbook = scrapbook_criteria.items.clone();
+    let mut per_player_counts = calc_per_player_count(
+        hof,
+        &scrapbook,
+        scrapbook_criteria.max_level,
+        scrapbook_criteria.max_attributes,
+        &scrapbook_criteria.blacklist,
+        blacklist_threshold,
+    );
+    let mut target_list = Vec::new();
+    let mut loop_count = 0;
+    while let Some(target) = best {
+        if loop_count > 300 || target.missing == 0 {
+            break;
+        }
+        loop_count += 1;
+        for eq in &target.info.equipment {
+            if scrapbook.contains(eq) {
+                continue;
+            }
+            let Some(players) = hof.equipment.get(eq) else {
+                continue;
+            };
+            for player in players {
+                let ppc = per_player_counts.entry(*player).or_insert(1);
+                *ppc = ppc.saturating_sub(1);
+            }
+        }
+        scrapbook.extend(target.info.equipment);
+        target_list.push(target.info.name);
+        best = find_best(&per_player_counts, &hof.player_info, 1, &invalid)
+            .into_iter()
+            .next();
+    }
+    Some(target_list.join("/"))
 }
 
 struct Runtime {
@@ -283,6 +427,8 @@ struct Runtime {
     crawl_threads: HashMap<ServerID, usize>,
     dirty: HashSet<AccountIdent>,
     last_ranked: HashMap<AccountIdent, Instant>,
+    in_flight: HashSet<AccountIdent>,
+    rank_seq: HashMap<AccountIdent, u64>,
 }
 
 impl Runtime {
@@ -305,6 +451,8 @@ impl Runtime {
             crawl_threads: HashMap::new(),
             dirty: HashSet::new(),
             last_ranked: HashMap::new(),
+            in_flight: HashSet::new(),
+            rank_seq: HashMap::new(),
         }
     }
 
@@ -322,11 +470,21 @@ impl Runtime {
             .collect()
     }
 
-    fn rank_account(
-        &mut self,
-        ident: AccountIdent,
-        force: bool,
-    ) -> Option<Message> {
+    fn invalidate_rank(&mut self, ident: AccountIdent) {
+        *self.rank_seq.entry(ident).or_insert(0) += 1;
+        if self.in_flight.contains(&ident) {
+            self.dirty.insert(ident);
+        }
+    }
+
+    fn rank_account(&mut self, ident: AccountIdent, force: bool) {
+        if self.in_flight.contains(&ident) {
+            self.dirty.insert(ident);
+            if force {
+                *self.rank_seq.entry(ident).or_insert(0) += 1;
+            }
+            return;
+        }
         if !force
             && self
                 .last_ranked
@@ -334,75 +492,66 @@ impl Runtime {
                 .is_some_and(|time| time.elapsed() < Duration::from_millis(500))
         {
             self.dirty.insert(ident);
-            return None;
+            return;
         }
-        let criteria = self.criteria.get(&ident)?.clone();
+        let Some(criteria) = self.criteria.get(&ident).cloned() else {
+            return;
+        };
         let server = criteria.server_id;
+        let shared_hof = self.hof.get(&server).cloned();
         let invalid_names =
             self.invalid.get(&server).cloned().unwrap_or_default();
-        let invalid: HashSet<&str> =
-            invalid_names.iter().map(String::as_str).collect();
+        let seq = {
+            let entry = self.rank_seq.entry(ident).or_insert(0);
+            *entry += 1;
+            *entry
+        };
+        self.in_flight.insert(ident);
+        self.dirty.remove(&ident);
+        let input_tx = self.input_tx.clone();
+        let blacklist_threshold = self.blacklist_threshold;
+        spawn_blocking(move || {
+            let update = compute_ranked(
+                ident,
+                server,
+                &criteria,
+                shared_hof,
+                invalid_names,
+                blacklist_threshold,
+                seq,
+            );
+            let _ = input_tx.send(RuntimeInput::Ranked(update));
+        });
+    }
 
-        let mut results = RankedResults::default();
-        let mut to_add: Vec<String> = Vec::new();
-        let mut has_old = false;
-        let hof_is_empty;
-        let threads;
-        let empty_hof = HofIndex::default();
-        let shared_hof = self.hof.get(&server).cloned();
-        let hof_guard = shared_hof.as_ref().map(|hof| hof.read().unwrap());
-        {
-            let hof: &HofIndex = match &hof_guard {
-                Some(guard) => guard,
-                None => &empty_hof,
-            };
-            if let Some(scrapbook) = &criteria.scrapbook {
-                let counts = calc_per_player_count(
-                    hof, &scrapbook.items, scrapbook.max_level,
-                    scrapbook.max_attributes, &scrapbook.blacklist,
-                    self.blacklist_threshold,
-                );
-                let mut best =
-                    find_best(&counts, &hof.player_info, 50, &invalid);
-                best.sort_by(|a, b| {
-                    b.missing
-                        .cmp(&a.missing)
-                        .then(a.info.stats.cmp(&b.info.stats))
-                        .then(a.info.level.cmp(&b.info.level))
-                });
-                for target in &best {
-                    if target.is_old() && !to_add.contains(&target.info.name) {
-                        has_old = true;
-                        to_add.push(target.info.name.clone());
-                    }
-                }
-                results.scrapbook_best = best;
-            }
-
-            if let Some(max_level) = criteria.underworld_max_level {
-                let mut best = Vec::new();
-                'a: for (_, players) in hof.naked.range(..=max_level).rev() {
-                    for player in players.iter() {
-                        if best.len() >= 50 {
-                            break 'a;
-                        }
-                        let Some(info) = hof.player_info.get(player) else {
-                            continue;
-                        };
-                        if info.is_old() && !to_add.contains(&info.name) {
-                            has_old = true;
-                            to_add.push(info.name.clone());
-                        }
-                        best.push(info.clone());
-                    }
-                }
-                results.underworld_best = best;
-            }
-
-            hof_is_empty = hof.player_info.is_empty();
-            threads = self.crawl_threads.get(&server).copied().unwrap_or(0);
+    fn rank_accounts_on_server(&mut self, server: ServerID, force: bool) {
+        for ident in self.accounts_on_server(server) {
+            self.rank_account(ident, force);
         }
-        drop(hof_guard);
+    }
+
+    fn apply_ranked(
+        &mut self,
+        update: RankedUpdate,
+        messages: &mut Vec<Message>,
+    ) {
+        let RankedUpdate {
+            ident,
+            server,
+            seq,
+            results,
+            to_add,
+            has_old,
+            hof_is_empty,
+        } = update;
+        self.in_flight.remove(&ident);
+        let current_seq = self.rank_seq.get(&ident).copied().unwrap_or(0);
+        if seq != current_seq || !self.accounts.contains_key(&ident) {
+            if self.accounts.contains_key(&ident) {
+                self.dirty.insert(ident);
+            }
+            return;
+        }
 
         self.ranked.insert(ident, results.clone());
         self.last_ranked.insert(ident, Instant::now());
@@ -420,84 +569,53 @@ impl Runtime {
             let _ = crawler.send(CrawlCommand::EnqueueAccounts(to_add));
         }
 
+        let threads = self.crawl_threads.get(&server).copied().unwrap_or(0);
         if (has_old || hof_is_empty)
             && threads == 0
             && let Some(crawler) = self.crawlers.get(&server)
         {
             let _ = crawler.send(CrawlCommand::SetThreads(1));
             self.crawl_threads.insert(server, 1);
-            return Some(Message::Crawling(CrawlingMessage::ThreadsChanged {
+            messages.push(Message::Crawling(CrawlingMessage::ThreadsChanged {
                 server,
                 threads: 1,
             }));
         }
-        None
     }
 
-    fn rank_accounts_on_server(
-        &mut self,
-        server: ServerID,
-        force: bool,
-    ) -> Vec<Message> {
-        let ids = self.accounts_on_server(server);
-        let mut messages = Vec::new();
-        for ident in ids {
-            if let Some(msg) = self.rank_account(ident, force) {
-                messages.push(msg);
-            }
-        }
-        messages
-    }
-
-    fn copy_battle_order(&mut self, ident: AccountIdent) -> Option<String> {
-        let criteria = self.criteria.get(&ident)?.clone();
-        let shared_hof = self.hof.get(&criteria.server_id)?.clone();
-        let hof_guard = shared_hof.read().unwrap();
-        let hof = &*hof_guard;
+    fn copy_battle_order(&self, ident: AccountIdent) {
+        let Some(criteria) = self.criteria.get(&ident).cloned() else {
+            return;
+        };
+        let Some(shared_hof) =
+            self.hof.get(&criteria.server_id).cloned()
+        else {
+            return;
+        };
         let invalid_names = self
             .invalid
             .get(&criteria.server_id)
             .cloned()
             .unwrap_or_default();
-        let invalid: HashSet<&str> =
-            invalid_names.iter().map(String::as_str).collect();
-        let scrapbook_criteria = criteria.scrapbook.as_ref()?;
-        let mut best = self
+        let best = self
             .ranked
             .get(&ident)
             .and_then(|ranked| ranked.scrapbook_best.first().cloned());
-        let mut scrapbook = scrapbook_criteria.items.clone();
-        let mut per_player_counts = calc_per_player_count(
-            hof, &scrapbook, scrapbook_criteria.max_level,
-            scrapbook_criteria.max_attributes, &scrapbook_criteria.blacklist,
-            self.blacklist_threshold,
-        );
-        let mut target_list = Vec::new();
-        let mut loop_count = 0;
-        while let Some(target) = best {
-            if loop_count > 300 || target.missing == 0 {
-                break;
+        let input_tx = self.input_tx.clone();
+        let blacklist_threshold = self.blacklist_threshold;
+        spawn_blocking(move || {
+            if let Some(text) = compute_battle_order(
+                criteria,
+                shared_hof,
+                invalid_names,
+                best,
+                blacklist_threshold,
+            ) {
+                let _ = input_tx.send(RuntimeInput::Ui(Message::Account(
+                    AccountMessage::ClipboardText(text),
+                )));
             }
-            loop_count += 1;
-            for eq in &target.info.equipment {
-                if scrapbook.contains(eq) {
-                    continue;
-                }
-                let Some(players) = hof.equipment.get(eq) else {
-                    continue;
-                };
-                for player in players {
-                    let ppc = per_player_counts.entry(*player).or_insert(1);
-                    *ppc = ppc.saturating_sub(1);
-                }
-            }
-            scrapbook.extend(target.info.equipment);
-            target_list.push(target.info.name);
-            best = find_best(&per_player_counts, &hof.player_info, 1, &invalid)
-                .into_iter()
-                .next();
-        }
-        Some(target_list.join("/"))
+        });
     }
 
     fn copy_best_lures(&self, ident: AccountIdent) -> Option<String> {
@@ -636,16 +754,14 @@ impl Runtime {
                 self.ranked.remove(&ident);
                 self.dirty.remove(&ident);
                 self.last_ranked.remove(&ident);
+                self.in_flight.remove(&ident);
+                self.rank_seq.remove(&ident);
             }
             Command::Account { ident, command } => {
                 self.send_account(ident, command);
             }
             Command::CopyBattleOrder(ident) => {
-                if let Some(text) = self.copy_battle_order(ident) {
-                    messages.push(Message::Account(
-                        AccountMessage::ClipboardText(text),
-                    ));
-                }
+                self.copy_battle_order(ident);
             }
             Command::CopyBestLures(ident) => {
                 if let Some(text) = self.copy_best_lures(ident) {
@@ -655,9 +771,7 @@ impl Runtime {
                 }
             }
             Command::RefreshRanking(ident) => {
-                if let Some(msg) = self.rank_account(ident, true) {
-                    messages.push(msg);
-                }
+                self.rank_account(ident, true);
             }
             Command::StartCrawler {
                 server_id,
@@ -685,7 +799,10 @@ impl Runtime {
                 self.emit_accounts_on_server(server_id, || {
                     AccountCommand::SetCrawlActive(true)
                 });
-                messages.extend(self.rank_accounts_on_server(server_id, true));
+                for ident in self.accounts_on_server(server_id) {
+                    self.invalidate_rank(ident);
+                }
+                self.rank_accounts_on_server(server_id, true);
             }
             Command::Crawl { server, command } => {
                 if let CrawlCommand::SetThreads(threads) = &command {
@@ -708,6 +825,7 @@ impl Runtime {
                 self.blacklist_threshold = threshold;
                 for ident in self.accounts.keys().copied().collect::<Vec<_>>() {
                     self.dirty.insert(ident);
+                    self.invalidate_rank(ident);
                 }
             }
             Command::SetPreferenceByName {
@@ -764,9 +882,8 @@ impl Runtime {
                             AccountCommand::SetCrawlActive(true),
                         );
                     }
-                    if let Some(msg) = self.rank_account(ident, false) {
-                        messages.push(msg);
-                    }
+                    self.invalidate_rank(ident);
+                    self.rank_account(ident, false);
                 }
             }
             RuntimeInput::PreferenceChanged {
@@ -800,9 +917,7 @@ impl Runtime {
                         .insert(server, invalid_accounts.into_iter().collect());
                     let ids = self.accounts_on_server(server);
                     for ident in ids {
-                        if let Some(msg) = self.rank_account(ident, finished) {
-                            messages.push(msg);
-                        }
+                        self.rank_account(ident, finished);
                     }
                 }
                 CrawlEvent::HofReset {
@@ -811,7 +926,10 @@ impl Runtime {
                 } => {
                     self.invalid
                         .insert(server, invalid_accounts.into_iter().collect());
-                    messages.extend(self.rank_accounts_on_server(server, true));
+                    for ident in self.accounts_on_server(server) {
+                        self.invalidate_rank(ident);
+                    }
+                    self.rank_accounts_on_server(server, true);
                 }
                 CrawlEvent::Failed { server, error } => {
                     self.crawlers.remove(&server);
@@ -831,6 +949,9 @@ impl Runtime {
                     ));
                 }
             },
+            RuntimeInput::Ranked(update) => {
+                self.apply_ranked(update, messages);
+            }
             RuntimeInput::Ui(message) => messages.push(message),
         }
     }
@@ -869,19 +990,19 @@ where
                     .iter()
                     .copied()
                     .filter(|ident| {
-                        runtime
-                            .last_ranked
-                            .get(ident)
-                            .is_none_or(|time| {
-                                time.elapsed() >= Duration::from_millis(500)
-                            })
+                        !runtime.in_flight.contains(ident)
+                            && runtime
+                                .last_ranked
+                                .get(ident)
+                                .is_none_or(|time| {
+                                    time.elapsed()
+                                        >= Duration::from_millis(500)
+                                })
                     })
                     .collect();
                 for ident in due {
                     runtime.dirty.remove(&ident);
-                    if let Some(msg) = runtime.rank_account(ident, true) {
-                        messages.push(msg);
-                    }
+                    runtime.rank_account(ident, true);
                 }
             }
         }
@@ -995,8 +1116,8 @@ mod tests {
         assert!(store.take(entries[0].id).is_none());
     }
 
-    #[test]
-    fn rank_account_sends_ranked_best_and_uses_invalid_list() {
+    #[tokio::test]
+    async fn rank_account_sends_ranked_best_and_uses_invalid_list() {
         let server = ServerID(7);
         let account = ident(server, 1);
         let mut runtime = test_runtime(2);
@@ -1013,8 +1134,15 @@ mod tests {
             .invalid
             .insert(server, ["invalid".to_string()].into_iter().collect());
 
-        let msg = runtime.rank_account(account, true);
-        assert!(msg.is_none());
+        runtime.rank_account(account, true);
+        let input = tokio::time::timeout(
+            Duration::from_secs(5),
+            runtime.inputs.recv(),
+        )
+        .await
+        .expect("rank timed out")
+        .expect("rank result missing");
+        runtime.handle_input(input, &mut Vec::new());
 
         let command = rx.try_recv().expect("SetBest command");
         match command {
@@ -1034,8 +1162,8 @@ mod tests {
         assert!(runtime.ranked.contains_key(&account));
     }
 
-    #[test]
-    fn copy_battle_order_and_best_lures_format_ranked_results() {
+    #[tokio::test]
+    async fn copy_battle_order_and_best_lures_format_ranked_results() {
         let server = ServerID(8);
         let account = ident(server, 1);
         let mut runtime = test_runtime(2);
@@ -1064,7 +1192,20 @@ mod tests {
             },
         );
 
-        let order = runtime.copy_battle_order(account).unwrap();
+        runtime.copy_battle_order(account);
+        let input = tokio::time::timeout(
+            Duration::from_secs(5),
+            runtime.inputs.recv(),
+        )
+        .await
+        .expect("copy timed out")
+        .expect("copy result missing");
+        let mut messages = Vec::new();
+        runtime.handle_input(input, &mut messages);
+        let order = match messages.into_iter().next().unwrap() {
+            Message::Account(AccountMessage::ClipboardText(text)) => text,
+            other => panic!("unexpected message: {other:?}"),
+        };
         assert!(order.starts_with("best"));
         let lures = runtime.copy_best_lures(account).unwrap();
         assert!(lures.contains("lvl: 100"));
@@ -1082,4 +1223,128 @@ mod tests {
         assert!(!fresh.is_old());
         let _ = NaiveDate::from_ymd_opt(2020, 1, 1);
     }
+    #[tokio::test]
+    #[ignore = "manual benchmark; set ZHOF_BENCH or use f8sfgamenet.zhof"]
+    async fn bench_rank_real_hof() {
+        let path = std::env::var("ZHOF_BENCH")
+            .unwrap_or_else(|_| "f8sfgamenet.zhof".to_string());
+        let path = std::path::Path::new(&path);
+
+        let start = Instant::now();
+        let backup = crate::domain::backup::ZHofBackup::read_from(path)
+            .await
+            .expect("read backup");
+        println!(
+            "read_from: {:?} ({} characters, {})",
+            start.elapsed(),
+            backup.characters.len(),
+            path.display()
+        );
+
+        let start = Instant::now();
+        let job = crate::domain::backup::restore_backup(
+            Some(Box::new(backup)),
+            0,
+        )
+        .await;
+        println!(
+            "restore_backup (parse + HofIndex insert): {:?}",
+            start.elapsed()
+        );
+
+        {
+            let hof = job.hof.read().unwrap();
+            let owner_entries: usize =
+                hof.equipment.values().map(|s| s.len()).sum();
+            println!(
+                "hof: {} players, {} equipment keys, {} owner entries",
+                hof.player_info.len(),
+                hof.equipment.len(),
+                owner_entries
+            );
+        }
+
+        let server = ServerID(1);
+        let account = ident(server, 1);
+        let mut runtime = test_runtime(2);
+        let (tx, _rx) = unbounded_channel();
+        runtime.accounts.insert(account, tx);
+        runtime.account_servers.insert(account, server);
+        let mut crit = criteria(account, server);
+        crit.scrapbook = Some(ScrapbookCriteria {
+            items: HashSet::new(),
+            max_level: 9999,
+            max_attributes: 9_999_999,
+            blacklist: IntMap::default(),
+        });
+        crit.underworld_max_level = None;
+        runtime.criteria.insert(account, crit);
+        runtime.hof.insert(server, job.hof.clone());
+
+        let scrapbook_items = HashSet::new();
+        let blacklist = IntMap::default();
+        let invalid: HashSet<&str> = HashSet::new();
+        for iter in 0..3 {
+            let start = Instant::now();
+            let counts = {
+                let hof = job.hof.read().unwrap();
+                calc_per_player_count(
+                    &hof,
+                    &scrapbook_items,
+                    9999,
+                    9_999_999,
+                    &blacklist,
+                    2,
+                )
+            };
+            let calc_time = start.elapsed();
+            let start = Instant::now();
+            let best = {
+                let hof = job.hof.read().unwrap();
+                find_best(&counts, &hof.player_info, 50, &invalid)
+            };
+            println!(
+                "iter {iter}: calc_per_player_count={calc_time:?}, find_best={:?} ({} counted, {} best)",
+                start.elapsed(),
+                counts.len(),
+                best.len()
+            );
+        }
+
+        let start = Instant::now();
+        runtime.rank_account(account, true);
+        let input = tokio::time::timeout(
+            Duration::from_secs(30),
+            runtime.inputs.recv(),
+        )
+        .await
+        .expect("rank timed out")
+        .expect("rank result missing");
+        let mut messages = Vec::new();
+        runtime.handle_input(input, &mut messages);
+        println!("rank_account(force): {:?}", start.elapsed());
+
+        let start = Instant::now();
+        runtime.copy_battle_order(account);
+        let input = tokio::time::timeout(
+            Duration::from_secs(30),
+            runtime.inputs.recv(),
+        )
+        .await
+        .expect("copy timed out")
+        .expect("copy result missing");
+        let mut messages = Vec::new();
+        runtime.handle_input(input, &mut messages);
+        let order = match messages.into_iter().next().unwrap() {
+            Message::Account(AccountMessage::ClipboardText(text)) => text,
+            other => panic!("unexpected message: {other:?}"),
+        };
+        println!(
+            "copy_battle_order: {:?} ({} entries, {} chars)",
+            start.elapsed(),
+            order.matches('/').count() + 1,
+            order.len()
+        );
+    }
+
 }
