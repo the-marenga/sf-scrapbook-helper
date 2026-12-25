@@ -107,10 +107,10 @@ pub fn link_button_style(
     let palette = theme.extended_palette();
     let text_color = match status {
         button::Status::Hovered | button::Status::Pressed => {
-            palette.primary.base.color
+            palette.primary.strong.color
         }
         button::Status::Disabled => muted_color(theme),
-        button::Status::Active => palette.background.base.text,
+        button::Status::Active => palette.primary.base.color,
     };
     button::Style {
         background: None,

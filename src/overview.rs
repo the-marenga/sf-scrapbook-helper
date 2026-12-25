@@ -208,6 +208,7 @@ pub struct OverviewRow {
     pub name: String,
     pub server_url: String,
     pub status_label: String,
+    pub status_detail: Option<String>,
     pub status_kind: RowStatusKind,
     pub online: bool,
     pub next_free_fight: Option<DateTime<Local>>,
@@ -222,16 +223,18 @@ fn active_row(
     server: &ServerInfo,
     config: &Config,
 ) -> OverviewRow {
-    let (status_label, status_kind, next_free_fight) =
+    let (status_label, status_kind, status_detail, next_free_fight) =
         match &account.status {
             AccountStatus::LoggingIn | AccountStatus::LoggingInAgain => (
                 "Logging in".to_string(),
                 RowStatusKind::LoggingIn,
                 None,
+                None,
             ),
             AccountStatus::Idle => (
                 "Idle".to_string(),
                 RowStatusKind::Idle,
+                None,
                 account.next_free_fight,
             ),
             AccountStatus::Busy(reason) => (
@@ -241,11 +244,13 @@ fn active_row(
                     reason.clone()
                 },
                 RowStatusKind::Busy,
+                None,
                 account.next_free_fight,
             ),
-            AccountStatus::FatalError(_) => (
+            AccountStatus::FatalError(error) => (
                 "Error".to_string(),
                 RowStatusKind::Error,
+                (!error.trim().is_empty()).then(|| error.clone()),
                 None,
             ),
         };
@@ -257,6 +262,7 @@ fn active_row(
         name: account.name.clone(),
         server_url: server.ident.url.clone(),
         status_label,
+        status_detail,
         status_kind,
         online: true,
         next_free_fight,
@@ -289,6 +295,7 @@ fn saved_row(
         name,
         server_url,
         status_label: "Logged out".to_string(),
+        status_detail: None,
         status_kind: RowStatusKind::LoggedOut,
         online: false,
         next_free_fight: None,
@@ -306,6 +313,7 @@ fn pending_row(entry: &ImportEntry) -> OverviewRow {
         name: entry.ident.name.clone(),
         server_url: entry.ident.server.clone(),
         status_label: "SSO pending".to_string(),
+        status_detail: None,
         status_kind: RowStatusKind::SsoPending,
         online: false,
         next_free_fight: None,

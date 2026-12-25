@@ -121,9 +121,9 @@ fn batch_actions<'a>(
     actions = actions.push(settings_button);
 
     let forget_label = if overview.confirm_batch_forget {
-        "Forget?"
+        "Remove?"
     } else {
-        "Forget"
+        "Remove"
     };
     let mut forget = button(row!(
         lucide::trash().size(13.0),
@@ -932,8 +932,16 @@ fn overview_header<'a>(
             })
         })
         .size(14);
-    let contents = row!(
+    let select_all = tip(
         fixed_cell(CHECK_WIDTH, select_all),
+        if all_selected {
+            "Clear selection"
+        } else {
+            "Select all visible accounts"
+        },
+    );
+    let contents = row!(
+        select_all,
         fixed_cell(
             STATUS_WIDTH,
             sort_icon_header(
@@ -955,7 +963,7 @@ fn overview_header<'a>(
         fixed_cell(
             AUTO_BATTLE_WIDTH,
             sort_icon_header(
-                lucide::zap().size(14.0).into(),
+                lucide::sword().size(14.0).into(),
                 "Auto-Battle",
                 SortColumn::AutoBattle,
                 sort,
@@ -1072,7 +1080,10 @@ fn status_cell(entry: &OverviewRow) -> Element<'static, Message> {
         }
         RowStatusKind::Busy => format!("Busy: {}", entry.status_label),
         RowStatusKind::LoggingIn => "Logging in".to_string(),
-        RowStatusKind::Error => "Error".to_string(),
+        RowStatusKind::Error => match &entry.status_detail {
+            Some(detail) => format!("Error: {detail}"),
+            None => "Error".to_string(),
+        },
         RowStatusKind::LoggedOut => "Logged out".to_string(),
         RowStatusKind::SsoPending => "SSO pending".to_string(),
     };
@@ -1140,35 +1151,48 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
         None => dash_cell(ARENA_WIDTH),
         Some(time) if time <= Local::now() => fixed_cell(
             ARENA_WIDTH,
-            row!(
-                lucide::circle_check().size(12.0).style(
-                    |theme: &Theme| text::Style {
-                        color: Some(
-                            theme.extended_palette().success.base.color
-                        ),
-                    }
-                ),
-                text("Ready").size(11),
-            )
-            .spacing(3)
-            .align_y(Alignment::Center),
+            tip(
+                row!(
+                    lucide::circle_check().size(12.0).style(
+                        |theme: &Theme| text::Style {
+                            color: Some(
+                                theme.extended_palette().success.base.color
+                            ),
+                        }
+                    ),
+                    text("Ready").size(11),
+                )
+                .spacing(3)
+                .align_y(Alignment::Center),
+                "Arena fight ready",
+            ),
         ),
         Some(time) => {
             let seconds = (time - Local::now()).num_seconds().max(0);
             fixed_cell(
                 ARENA_WIDTH,
-                row!(
-                    lucide::timer().size(11.0).style(
-                        |theme: &Theme| text::Style {
-                            color: Some(style::muted_color(theme)),
-                        }
-                    ),
-                    text(format!("{:02}:{:02}", seconds / 60, seconds % 60))
+                tip(
+                    row!(
+                        lucide::timer().size(11.0).style(
+                            |theme: &Theme| text::Style {
+                                color: Some(style::muted_color(theme)),
+                            }
+                        ),
+                        text(format!(
+                            "{:02}:{:02}",
+                            seconds / 60,
+                            seconds % 60
+                        ))
                         .size(11)
                         .font(Font::MONOSPACE),
-                )
-                .spacing(3)
-                .align_y(Alignment::Center),
+                    )
+                    .spacing(3)
+                    .align_y(Alignment::Center),
+                    format!(
+                        "Next free arena fight at {}",
+                        time.format("%H:%M:%S")
+                    ),
+                ),
             )
         }
     }
@@ -1179,9 +1203,15 @@ fn auto_cell(
     value: Option<bool>,
     ident: Option<AccountIdent>,
     is_battle: bool,
+    name: &str,
 ) -> Element<'static, Message> {
     match (value, ident) {
         (Some(value), Some(ident)) => {
+            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            let hint = format!(
+                "{setting} for {name}: {}",
+                if value { "on" } else { "off" }
+            );
             let toggle = checkbox(value).size(14).on_toggle(move |nv| {
                 if is_battle {
                     Message::Account(AccountMessage::AutoBattle {
@@ -1195,7 +1225,7 @@ fn auto_cell(
                     })
                 }
             });
-            fixed_cell(width, toggle)
+            fixed_cell(width, tip(toggle, hint))
         }
         (Some(true), None) => {
             let icon = lucide::check().size(14.0).style(
@@ -1323,14 +1353,16 @@ fn table_row<'a>(
     let name_cell_el: Element<'a, Message> = match &entry.kind {
         RowKind::Active(ident) => {
             let ident = *ident;
-            name_cell(
+            let open_hint = format!("Open {name}");
+            name_cell(tip(
                 button(text(name).size(13))
                     .padding(0)
                     .style(style::link_button_style)
                     .on_press(Message::Account(AccountMessage::ShowPlayer {
                         ident,
                     })),
-            )
+                open_hint,
+            ))
         }
         _ => name_cell(muted_text(name).size(13)),
     };
@@ -1347,10 +1379,20 @@ fn table_row<'a>(
         RowKind::Active(ident) => Some(*ident),
         _ => None,
     };
-    let battle_cell =
-        auto_cell(AUTO_BATTLE_WIDTH, entry.auto_battle, active_ident, true);
-    let lure_cell =
-        auto_cell(AUTO_LURE_WIDTH, entry.auto_lure, active_ident, false);
+    let battle_cell = auto_cell(
+        AUTO_BATTLE_WIDTH,
+        entry.auto_battle,
+        active_ident,
+        true,
+        &entry.name,
+    );
+    let lure_cell = auto_cell(
+        AUTO_LURE_WIDTH,
+        entry.auto_lure,
+        active_ident,
+        false,
+        &entry.name,
+    );
     let scrapbook_cell = match entry.scrapbook_count {
         Some(count) => right_cell(
             SCRAPBOOK_COUNT_WIDTH,
@@ -1382,7 +1424,14 @@ fn table_row<'a>(
         .style(style::row_style(index % 2 == 1, selected, hovered));
     let enter_key = entry.key.clone();
     let exit_key = entry.key.clone();
+    let select_key = entry.key.clone();
     mouse_area(row_container)
+        .on_press(Message::Overview(
+            OverviewMessage::SetOverviewSelected {
+                keys: vec![select_key],
+                val: !selected,
+            },
+        ))
         .on_enter(Message::Overview(OverviewMessage::SetHovered {
             key: enter_key,
             hovered: true,
@@ -1427,7 +1476,7 @@ fn view_overview_empty_hint() -> Element<'static, Message> {
 
 const CHECK_WIDTH: f32 = 24.0;
 const STATUS_WIDTH: f32 = 32.0;
-const SERVER_CODE_WIDTH: f32 = 36.0;
+const SERVER_CODE_WIDTH: f32 = 56.0;
 const ARENA_WIDTH: f32 = 58.0;
 const AUTO_BATTLE_WIDTH: f32 = 56.0;
 const AUTO_LURE_WIDTH: f32 = 56.0;
