@@ -12,7 +12,7 @@ mod ui;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     hash::{Hash, Hasher},
-    sync::{Arc, Mutex, atomic::AtomicU64},
+    sync::{Arc, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -33,12 +33,9 @@ use log4rs::{
     config::{Appender, Logger, Root},
     encode::pattern::PatternEncoder,
 };
-use login::{LoginState, LoginType, PlayerAuth, SSOStatus, SSOValidator};
+use login::{LoginState, LoginType, PlayerAuth, SSOStatus};
 use nohash_hasher::{IntMap, IntSet};
-use player::{
-    AccountInfo, AccountStatus, AutoAttackChecker, AutoLureChecker, AutoPoll,
-    ScrapbookInfo,
-};
+use player::{AccountInfo, AccountStatus, ScrapbookInfo};
 use serde::{Deserialize, Serialize};
 use server::{CrawlingStatus, ServerInfo, Servers};
 use sf_api::{
@@ -50,7 +47,8 @@ use tokio::time::sleep;
 use crate::{
     config::AccountCreds,
     message::{
-        CrawlingMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
+        AccountMessage, CrawlingMessage, LoginMessage, Message,
+        SettingsMessage, SystemMessage,
     },
     overview::ActionSelection,
 };
@@ -110,7 +108,6 @@ enum SubIdent {
     AutoPoll(AccountIdent),
     AutoBattle(AccountIdent),
     AutoLure(AccountIdent),
-    SSOCheck(SSOProvider),
     Crawling(usize, ServerID),
 }
 
@@ -133,32 +130,36 @@ fn refresh_stream(_: &Keyed<()>) -> impl Stream<Item = Message> + Send + use<> {
 }
 
 fn auto_poll_stream(
-    d: &Keyed<AutoPoll>,
+    d: &Keyed<AccountIdent>,
 ) -> impl Stream<Item = Message> + Send + use<> {
-    let state = d.state.clone();
-    stream::unfold(state, |a: AutoPoll| async move {
-        let msg = a.check().await;
-        Some((msg, a))
+    let ident = d.state;
+    stream::unfold(ident, |ident: AccountIdent| async move {
+        sleep(Duration::from_millis(fastrand::u64(5000..=10000))).await;
+        let msg = Message::Account(AccountMessage::AutoPollDue { ident });
+        Some((msg, ident))
     })
 }
 
 fn auto_battle_stream(
-    d: &Keyed<AutoAttackChecker>,
+    d: &Keyed<AccountIdent>,
 ) -> impl Stream<Item = Message> + Send + use<> {
-    let state = d.state.clone();
-    stream::unfold(state, |a: AutoAttackChecker| async move {
-        let msg = a.check().await;
-        Some((msg, a))
+    let ident = d.state;
+    stream::unfold(ident, |ident: AccountIdent| async move {
+        sleep(Duration::from_secs(2)).await;
+        let msg =
+            Message::Account(AccountMessage::AutoBattlePossible { ident });
+        Some((msg, ident))
     })
 }
 
 fn auto_lure_stream(
-    d: &Keyed<AutoLureChecker>,
+    d: &Keyed<AccountIdent>,
 ) -> impl Stream<Item = Message> + Send + use<> {
-    let state = d.state.clone();
-    stream::unfold(state, |a: AutoLureChecker| async move {
-        let msg = a.check().await;
-        Some((msg, a))
+    let ident = d.state;
+    stream::unfold(ident, |ident: AccountIdent| async move {
+        sleep(Duration::from_secs(5)).await;
+        let msg = Message::Account(AccountMessage::AutoLurePossible { ident });
+        Some((msg, ident))
     })
 }
 
@@ -168,29 +169,6 @@ fn crawling_stream(
     let state = d.state.clone();
     stream::unfold(state, |mut a: Crawler| async move {
         let msg = a.crawl().await;
-        Some((msg, a))
-    })
-}
-
-fn sso_stream(
-    d: &Keyed<SSOValidator>,
-) -> impl Stream<Item = Message> + Send + use<> {
-    let state = d.state.clone();
-    stream::unfold(state, |a: SSOValidator| async move {
-        let msg = match a.check().await {
-            Ok(Some((chars, name))) => {
-                let chars = chars.into_iter().flatten().collect();
-                Message::Login(LoginMessage::SSOSuccess {
-                    auth_name: name,
-                    chars,
-                    provider: a.provider,
-                })
-            }
-            Ok(None) => Message::Login(LoginMessage::SSORetry),
-            Err(e) => Message::Login(LoginMessage::SSOAuthError {
-                _error: e.to_string(),
-            }),
-        };
         Some((msg, a))
     })
 }
@@ -441,8 +419,8 @@ impl App {
                 remember_me: true,
                 active_sso: vec![],
                 import_que: vec![],
-                google_sso: Arc::new(Mutex::new(SSOStatus::Initializing)),
-                steam_sso: Arc::new(Mutex::new(SSOStatus::Initializing)),
+                google_sso: SSOStatus::Initializing,
+                steam_sso: SSOStatus::Initializing,
             },
             current_view: View::Login,
             overview: Default::default(),
@@ -568,10 +546,7 @@ impl App {
                     let subscription = Subscription::run_with(
                         Keyed {
                             key: SubIdent::AutoPoll(acc.ident),
-                            state: AutoPoll {
-                                player_status: acc.status.clone(),
-                                ident: acc.ident,
-                            },
+                            state: acc.ident,
                         },
                         auto_poll_stream,
                     );
@@ -584,10 +559,7 @@ impl App {
                     let subscription = Subscription::run_with(
                         Keyed {
                             key: SubIdent::AutoBattle(acc.ident),
-                            state: AutoAttackChecker {
-                                player_status: acc.status.clone(),
-                                ident: acc.ident,
-                            },
+                            state: acc.ident,
                         },
                         auto_battle_stream,
                     );
@@ -600,10 +572,7 @@ impl App {
                     let subscription = Subscription::run_with(
                         Keyed {
                             key: SubIdent::AutoLure(acc.ident),
-                            state: AutoLureChecker {
-                                player_status: acc.status.clone(),
-                                ident: acc.ident,
-                            },
+                            state: acc.ident,
                         },
                         auto_lure_stream,
                     );
@@ -638,21 +607,9 @@ impl App {
             }
         }
 
-        for (arc, prov) in [
-            (&self.login_state.steam_sso, SSOProvider::Steam),
-            (&self.login_state.google_sso, SSOProvider::Google),
-        ] {
-            let arc = arc.clone();
-            let subscription = Subscription::run_with(
-                Keyed {
-                    key: SubIdent::SSOCheck(prov),
-                    state: SSOValidator {
-                        status: arc,
-                        provider: prov,
-                    },
-                },
-                sso_stream,
-            );
+        for provider in [SSOProvider::Steam, SSOProvider::Google] {
+            let subscription =
+                Subscription::run_with(provider, login::sso_stream);
             subs.push(subscription);
         }
 

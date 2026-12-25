@@ -10,7 +10,7 @@ use crate::{
     View,
     backup::{get_newest_backup, restore_backup},
     config::{CharacterConfig, Config, SFAccCharacter, SFCharIdent},
-    login::{LoginState, SSOIdent, SSOLogin, SSOLoginStatus},
+    login::{LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus},
     player::{ScrapbookInfo, UnderworldInfo},
     server::{ServerIdent, Servers},
     *,
@@ -61,6 +61,10 @@ pub enum Message {
     SSORetry,
     SSOAuthError {
         _error: String,
+    },
+    SSOStatusUpdated {
+        provider: SSOProvider,
+        status: SSOStatus,
     },
     SSOImport {
         pos: usize,
@@ -180,7 +184,7 @@ pub fn update(
             player.scrapbook_info = ScrapbookInfo::new(&gs, char_conf);
             player.underworld_info = UnderworldInfo::new(&gs, char_conf);
 
-            *player.status.lock().unwrap() = AccountStatus::Idle(session, gs);
+            player.status = AccountStatus::Idle(session, gs);
 
             let server_ident = server.ident.ident.clone();
             let server_id = server.ident.id;
@@ -215,10 +219,13 @@ pub fn update(
         }
         Message::LoggininFailure { error, ident } => {
             error!("Error loggin in {ident}: {error}");
-            let Some((_, player)) = servers.get_ident(&ident) else {
+            let Some(server) = servers.get_mut(&ident.server_id) else {
                 return Task::none();
             };
-            *player.status.lock().unwrap() = AccountStatus::FatalError(error)
+            let Some(player) = server.accounts.get_mut(&ident.account) else {
+                return Task::none();
+            };
+            player.status = AccountStatus::FatalError(error)
         }
         Message::SSOLoginSuccess {
             name,
@@ -379,6 +386,10 @@ pub fn update(
         Message::SSOAuthError { .. } => {
             // TODO: Display this I guess
         }
+        Message::SSOStatusUpdated { provider, status } => match provider {
+            SSOProvider::Google => login_state.google_sso = status,
+            SSOProvider::Steam => login_state.steam_sso = status,
+        },
         Message::SSOImport { pos } => {
             // TODO: Bounds check this?
             let account = login_state.import_que.remove(pos);

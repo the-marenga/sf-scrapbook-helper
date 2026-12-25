@@ -20,8 +20,7 @@ pub fn view_underworld<'a>(
     config: &'a Config,
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
-    let lock = player.status.lock().unwrap();
-    let _gs = match &*lock {
+    let _gs = match &player.status {
         AccountStatus::LoggingIn => return text("Loggin in").size(20).into(),
         AccountStatus::Idle(_, gs) => gs,
         AccountStatus::Busy(gs, _) => gs,

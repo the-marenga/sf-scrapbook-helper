@@ -453,7 +453,7 @@ fn overview_row<'a>(
 
     let mut next_free_fight = None;
 
-    let acc_status = match &*acc.status.lock().unwrap() {
+    let acc_status = match &acc.status {
         AccountStatus::LoggingIn => status_text("Logging in"),
         AccountStatus::Idle(_, gs) => {
             next_free_fight = Some(gs.arena.next_free_fight);

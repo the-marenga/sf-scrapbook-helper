@@ -1,10 +1,8 @@
-use std::{
-    sync::{Arc, Mutex, atomic::AtomicU64},
-    time::Duration,
-};
+use std::{sync::atomic::AtomicU64, time::Duration};
 
 use iced::{
     Alignment, Element, Length, Renderer, Task, Theme,
+    futures::SinkExt,
     widget::{
         self, button, checkbox, column, container, row, space, text, text_input,
     },
@@ -35,10 +33,11 @@ pub struct LoginState {
     pub error: Option<String>,
     pub active_sso: Vec<SSOLogin>,
     pub import_que: Vec<Session>,
-    pub google_sso: Arc<Mutex<SSOStatus>>,
-    pub steam_sso: Arc<Mutex<SSOStatus>>,
+    pub google_sso: SSOStatus,
+    pub steam_sso: SSOStatus,
 }
 
+#[derive(Debug, Clone)]
 pub enum SSOStatus {
     Waiting { url: String },
     Initializing,
@@ -212,15 +211,14 @@ impl LoginState {
                 let title: widget::text::Text<'_, Theme, Renderer> =
                     text("Steam").size(20);
 
-                let info: Element<Message> =
-                    match &*self.steam_sso.lock().unwrap() {
-                        SSOStatus::Waiting { url } => button(text("Login"))
-                            .on_press(Message::System(SystemMessage::OpenLink(
-                                url.to_string(),
-                            )))
-                            .into(),
-                        _ => text("Waiting...").into(),
-                    };
+                let info: Element<Message> = match &self.steam_sso {
+                    SSOStatus::Waiting { url } => button(text("Login"))
+                        .on_press(Message::System(SystemMessage::OpenLink(
+                            url.to_string(),
+                        )))
+                        .into(),
+                    _ => text("Waiting...").into(),
+                };
 
                 let info = container(info).padding(20);
                 column!(title, info)
@@ -229,15 +227,14 @@ impl LoginState {
                 let title: widget::text::Text<'_, Theme, Renderer> =
                     text("Google").size(20);
 
-                let info: Element<Message> =
-                    match &*self.google_sso.lock().unwrap() {
-                        SSOStatus::Waiting { url } => button(text("Login"))
-                            .on_press(Message::System(SystemMessage::OpenLink(
-                                url.to_string(),
-                            )))
-                            .into(),
-                        _ => text("Waiting...").into(),
-                    };
+                let info: Element<Message> = match &self.google_sso {
+                    SSOStatus::Waiting { url } => button(text("Login"))
+                        .on_press(Message::System(SystemMessage::OpenLink(
+                            url.to_string(),
+                        )))
+                        .into(),
+                    _ => text("Waiting...").into(),
+                };
 
                 let info = container(info).padding(20);
                 column!(title, info)
@@ -411,32 +408,71 @@ pub enum LoginType {
     SSOChars,
 }
 
-#[derive(Clone)]
-pub struct SSOValidator {
-    pub status: Arc<Mutex<SSOStatus>>,
-    pub provider: SSOProvider,
-}
-
-impl SSOValidator {
-    pub async fn check(
-        &self,
-    ) -> Result<Option<(Vec<Result<Session, SFError>>, String)>, SFError> {
+pub fn sso_stream(
+    provider: &SSOProvider,
+) -> impl iced::futures::Stream<Item = Message> + Send + use<> {
+    let provider = *provider;
+    iced::stream::channel(16, async move |mut output| {
         sleep(Duration::from_millis(fastrand::u64(500..=1000))).await;
-        let mut auth = SSOAuth::new(self.provider).await?;
-        {
-            *self.status.lock().unwrap() = SSOStatus::Waiting {
-                url: auth.auth_url().to_string(),
+        let mut auth = match SSOAuth::new(provider).await {
+            Ok(auth) => auth,
+            Err(e) => {
+                let _ = output
+                    .send(Message::Login(LoginMessage::SSOAuthError {
+                        _error: e.to_string(),
+                    }))
+                    .await;
+                return;
             }
-        }
+        };
+        let _ = output
+            .send(Message::Login(LoginMessage::SSOStatusUpdated {
+                provider,
+                status: SSOStatus::Waiting {
+                    url: auth.auth_url().to_string(),
+                },
+            }))
+            .await;
 
         for _ in 0..50 {
-            let resp = auth.try_login().await?;
+            let resp = match auth.try_login().await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    let _ = output
+                        .send(Message::Login(LoginMessage::SSOAuthError {
+                            _error: e.to_string(),
+                        }))
+                        .await;
+                    return;
+                }
+            };
             match resp {
                 sf_api::sso::AuthResponse::Success(res) => {
                     println!("Success");
                     let name = res.username().to_string();
-                    let chars = res.characters().await?;
-                    return Ok(Some((chars, name)));
+                    let chars = match res.characters().await {
+                        Ok(chars) => {
+                            chars.into_iter().flatten().collect::<Vec<_>>()
+                        }
+                        Err(e) => {
+                            let _ = output
+                                .send(Message::Login(
+                                    LoginMessage::SSOAuthError {
+                                        _error: e.to_string(),
+                                    },
+                                ))
+                                .await;
+                            return;
+                        }
+                    };
+                    let _ = output
+                        .send(Message::Login(LoginMessage::SSOSuccess {
+                            auth_name: name,
+                            chars,
+                            provider,
+                        }))
+                        .await;
+                    return;
                 }
                 sf_api::sso::AuthResponse::NoAuth(res) => {
                     auth = res;
@@ -444,11 +480,14 @@ impl SSOValidator {
             }
             sleep(Duration::from_secs(6)).await;
         }
-        {
-            *self.status.lock().unwrap() = SSOStatus::Initializing
-        }
-        Ok(None)
-    }
+        let _ = output
+            .send(Message::Login(LoginMessage::SSOStatusUpdated {
+                provider,
+                status: SSOStatus::Initializing,
+            }))
+            .await;
+        let _ = output.send(Message::Login(LoginMessage::SSORetry)).await;
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

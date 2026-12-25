@@ -87,10 +87,9 @@ pub fn update(
             let Some(server) = servers.get_mut(&ident.server_id) else {
                 return Task::none();
             };
-            if let Some(old) = server.accounts.remove(&ident.account)
+            if let Some(mut old) = server.accounts.remove(&ident.account)
                 && matches!(old.auth, PlayerAuth::SSO)
-                && let Ok(mut sl) = old.status.lock()
-                && let Some(session) = sl.take_session("Removing")
+                && let Some(session) = old.status.take_session("Removing")
             {
                 login_state.import_que.push(*session);
             }

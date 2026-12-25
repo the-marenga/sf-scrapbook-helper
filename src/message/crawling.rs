@@ -148,18 +148,16 @@ pub fn update(
                 return Task::none();
             };
 
-            let Some(tp) = server.accounts.iter().find_map(|(_, b)| match &*b
-                .status
-                .lock()
-                .unwrap()
-            {
-                AccountStatus::LoggingInAgain
-                | AccountStatus::LoggingIn
-                | AccountStatus::FatalError(_) => None,
-                AccountStatus::Idle(_, gs) | AccountStatus::Busy(gs, _) => {
-                    Some(gs.hall_of_fames.players_total)
-                }
-            }) else {
+            let Some(tp) =
+                server.accounts.iter().find_map(|(_, b)| match &b.status {
+                    AccountStatus::LoggingInAgain
+                    | AccountStatus::LoggingIn
+                    | AccountStatus::FatalError(_) => None,
+                    AccountStatus::Idle(_, gs) | AccountStatus::Busy(gs, _) => {
+                        Some(gs.hall_of_fames.players_total)
+                    }
+                })
+            else {
                 return Task::none();
             };
 
