@@ -146,7 +146,6 @@ pub enum Command {
         job: Box<CrawlJobState>,
         connection: ServerConnection,
         base_name: String,
-        threads: usize,
     },
     Crawl {
         server: ServerID,
@@ -427,7 +426,7 @@ struct Runtime {
     invalid: HashMap<ServerID, HashSet<String>>,
     ranked: HashMap<AccountIdent, RankedResults>,
     crawlers: HashMap<ServerID, UnboundedSender<CrawlCommand>>,
-    crawl_threads: HashMap<ServerID, usize>,
+    crawl_active: HashMap<ServerID, bool>,
     dirty: HashSet<AccountIdent>,
     last_ranked: HashMap<AccountIdent, Instant>,
     in_flight: HashSet<AccountIdent>,
@@ -451,7 +450,7 @@ impl Runtime {
             invalid: HashMap::new(),
             ranked: HashMap::new(),
             crawlers: HashMap::new(),
-            crawl_threads: HashMap::new(),
+            crawl_active: HashMap::new(),
             dirty: HashSet::new(),
             last_ranked: HashMap::new(),
             in_flight: HashSet::new(),
@@ -533,11 +532,7 @@ impl Runtime {
         }
     }
 
-    fn apply_ranked(
-        &mut self,
-        update: RankedUpdate,
-        messages: &mut Vec<Message>,
-    ) {
+    fn apply_ranked(&mut self, update: RankedUpdate) {
         let RankedUpdate {
             ident,
             server,
@@ -572,17 +567,13 @@ impl Runtime {
             let _ = crawler.send(CrawlCommand::EnqueueAccounts(to_add));
         }
 
-        let threads = self.crawl_threads.get(&server).copied().unwrap_or(0);
+        let active = self.crawl_active.get(&server).copied().unwrap_or(false);
         if (has_old || hof_is_empty)
-            && threads == 0
+            && !active
             && let Some(crawler) = self.crawlers.get(&server)
         {
-            let _ = crawler.send(CrawlCommand::SetThreads(1));
-            self.crawl_threads.insert(server, 1);
-            messages.push(Message::Crawling(CrawlingMessage::ThreadsChanged {
-                server,
-                threads: 1,
-            }));
+            let _ = crawler.send(CrawlCommand::SetActive(true));
+            self.crawl_active.insert(server, true);
         }
     }
 
@@ -788,7 +779,6 @@ impl Runtime {
                 job,
                 connection,
                 base_name,
-                threads,
             } => {
                 let job = *job;
                 let invalid: HashSet<String> =
@@ -799,12 +789,11 @@ impl Runtime {
                     job,
                     connection,
                     base_name,
-                    threads,
                     self.input_tx.clone(),
                 );
                 self.crawlers.insert(server_id, crawler);
                 self.hof.insert(server_id, shared_hof);
-                self.crawl_threads.insert(server_id, threads);
+                self.crawl_active.insert(server_id, true);
                 self.invalid.insert(server_id, invalid);
                 self.emit_accounts_on_server(server_id, || {
                     AccountCommand::SetCrawlActive(true)
@@ -815,8 +804,8 @@ impl Runtime {
                 self.rank_accounts_on_server(server_id, true);
             }
             Command::Crawl { server, command } => {
-                if let CrawlCommand::SetThreads(threads) = &command {
-                    self.crawl_threads.insert(server, *threads);
+                if let CrawlCommand::SetActive(active) = &command {
+                    self.crawl_active.insert(server, *active);
                 }
                 if let Some(crawler) = self.crawlers.get(&server) {
                     let _ = crawler.send(command);
@@ -943,7 +932,7 @@ impl Runtime {
                 }
                 CrawlEvent::Failed { server, error } => {
                     self.crawlers.remove(&server);
-                    self.crawl_threads.remove(&server);
+                    self.crawl_active.remove(&server);
                     self.hof.remove(&server);
                     self.invalid.remove(&server);
                     self.emit_accounts_on_server(server, || {
@@ -960,7 +949,7 @@ impl Runtime {
                 }
             },
             RuntimeInput::Ranked(update) => {
-                self.apply_ranked(update, messages);
+                self.apply_ranked(update);
             }
             RuntimeInput::Ui(message) => messages.push(message),
         }

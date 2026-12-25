@@ -508,25 +508,6 @@ fn view_settings<'a>(config: &'a Config) -> Element<'a, Message> {
         .label("Show class icons")
         .on_toggle(|v| Message::Settings(SettingsMessage::ShowClasses(v)));
 
-    let max_threads = number_input(&config.max_threads, 0..=50, |v| {
-        Message::Settings(SettingsMessage::SetMaxThreads(v))
-    });
-
-    let max_threads = row!("Max threads:", space::horizontal(), max_threads)
-        .width(Length::Fill)
-        .align_y(Alignment::Center);
-
-    let start_threads = number_input(
-        &config.start_threads,
-        0..=50.min(config.max_threads),
-        |v| Message::Settings(SettingsMessage::SetStartThreads(v)),
-    );
-
-    let start_threads =
-        row!("Starting threads:", space::horizontal(), start_threads)
-            .width(Length::Fill)
-            .align_y(Alignment::Center);
-
     let blacklist_threshold =
         number_input(&config.blacklist_threshold, 0..=10, |v| {
             Message::Settings(SettingsMessage::SetBlacklistThr(v))
@@ -541,8 +522,8 @@ fn view_settings<'a>(config: &'a Config) -> Element<'a, Message> {
     .align_y(Alignment::Center);
 
     let settings_column = column!(
-        theme_row, auto_fetch_hof, auto_poll, max_threads, start_threads,
-        blacklist_threshold, crawling_restrict, show_class_icons
+        theme_row, auto_fetch_hof, auto_poll, blacklist_threshold,
+        crawling_restrict, show_class_icons
     )
     .width(Length::Fixed(300.0))
     .spacing(20);
@@ -2274,7 +2255,7 @@ pub fn view_crawling<'a>(
     let sid = server.ident.id;
 
     match &server.crawling {
-        CrawlingStatus::Crawling { threads, view, .. } => {
+        CrawlingStatus::Crawling { view } => {
             let remaining = view.remaining;
             let crawled = view.crawled;
             let total = remaining + crawled;
@@ -2290,17 +2271,6 @@ pub fn view_crawling<'a>(
                 .girth(Length::Fixed(10.0));
             left_col = left_col.push(progress);
 
-            let thread_num =
-                number_input(threads, 0..=config.max_threads, move |nv| {
-                    Message::Crawling(CrawlingMessage::CrawlerSetThreads {
-                        server: sid,
-                        new_count: nv,
-                    })
-                });
-            let thread_num =
-                row!(text("Threads: "), space::horizontal(), thread_num)
-                    .align_y(Alignment::Center);
-            left_col = left_col.push(thread_num);
             let order_picker = pick_list(
                 [
                     CrawlingOrder::Random,

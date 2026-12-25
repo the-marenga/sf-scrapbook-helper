@@ -20,10 +20,6 @@ pub struct Config {
     pub auto_fetch_newest: bool,
     #[serde(default)]
     pub auto_poll: bool,
-    #[serde(default = "default_threads")]
-    pub max_threads: usize,
-    #[serde(default = "default_start_threads")]
-    pub start_threads: usize,
     #[serde(default)]
     pub show_crawling_restrict: bool,
     #[serde(default = "default_class_icons")]
@@ -33,14 +29,6 @@ pub struct Config {
 
     #[serde(default = "default_locale", skip)]
     pub num_format: CustomFormat,
-}
-
-fn default_threads() -> usize {
-    10
-}
-
-fn default_start_threads() -> usize {
-    1
 }
 
 fn default_locale() -> CustomFormat {
@@ -75,13 +63,11 @@ impl Default for Config {
             theme: Theme::Dark,
             base_name,
             auto_fetch_newest: true,
-            max_threads: default_threads(),
             auto_poll: false,
             show_crawling_restrict: false,
             show_class_icons: true,
             blacklist_threshold: default_blacklist_threshhold(),
             num_format: default_locale(),
-            start_threads: default_start_threads(),
         }
     }
 }
@@ -483,7 +469,7 @@ mod tests {
 
         let mut config = Config {
             auto_poll: true,
-            max_threads: 7,
+            blacklist_threshold: 7,
             ..Default::default()
         };
         config.remember_regular_account(
@@ -495,7 +481,7 @@ mod tests {
 
         let restored = Config::restore_from(&path).unwrap();
         assert!(restored.auto_poll);
-        assert_eq!(restored.max_threads, 7);
+        assert_eq!(restored.blacklist_threshold, 7);
         assert_eq!(restored.accounts.len(), 1);
 
         let entries: Vec<_> = std::fs::read_dir(dir.path())
@@ -546,8 +532,6 @@ auto_fetch_newest = true
 "#;
         let config: Config = toml::from_str(legacy).unwrap();
         assert!(!config.auto_poll);
-        assert_eq!(config.max_threads, 10);
-        assert_eq!(config.start_threads, 1);
         assert!(!config.show_crawling_restrict);
         assert!(config.show_class_icons);
         assert_eq!(config.blacklist_threshold, 2);

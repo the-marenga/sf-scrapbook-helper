@@ -371,11 +371,10 @@ fn remove_active_account(
     }
     if server.accounts.is_empty() {
         match &mut server.crawling {
-            CrawlingStatus::Crawling { threads, .. } => {
-                *threads = 0;
+            CrawlingStatus::Crawling { .. } => {
                 rt.send(Command::Crawl {
                     server: ident.server_id,
-                    command: CrawlCommand::SetThreads(0),
+                    command: CrawlCommand::SetActive(false),
                 });
             }
             CrawlingStatus::CrawlingFailed(_) => {

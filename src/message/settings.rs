@@ -10,8 +10,6 @@ use crate::{
 pub enum Message {
     AdvancedLevelRestrict(bool),
     ShowClasses(bool),
-    SetMaxThreads(usize),
-    SetStartThreads(usize),
     SetBlacklistThr(usize),
     SetAutoFetch(bool),
     SetAutoPoll(bool),
@@ -47,16 +45,6 @@ pub fn update(
         }
         Message::ShowClasses(val) => {
             config.show_class_icons = val;
-            config.save();
-        }
-        Message::SetMaxThreads(nv) => {
-            config.max_threads = nv.clamp(0, 50);
-            config.start_threads =
-                config.start_threads.clamp(0, 50.min(config.max_threads));
-            config.save();
-        }
-        Message::SetStartThreads(nv) => {
-            config.start_threads = nv.clamp(0, 50.min(config.max_threads));
             config.save();
         }
         Message::SetBlacklistThr(nv) => {

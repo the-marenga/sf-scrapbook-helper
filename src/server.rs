@@ -16,7 +16,7 @@ pub enum CrawlingStatus {
     Waiting,
     Restoring,
     CrawlingFailed(String),
-    Crawling { threads: usize, view: CrawlView },
+    Crawling { view: CrawlView },
 }
 
 pub struct ServerInfo {
