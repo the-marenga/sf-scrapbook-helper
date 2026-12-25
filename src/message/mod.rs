@@ -14,7 +14,7 @@ pub use system::Message as SystemMessage;
 
 use iced::Task;
 
-use crate::Helper;
+use crate::App;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -26,7 +26,7 @@ pub enum Message {
     System(system::Message),
 }
 
-impl Helper {
+impl App {
     pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Login(msg) => login::update(

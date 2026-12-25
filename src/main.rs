@@ -83,17 +83,17 @@ fn main() -> iced::Result {
         window.icon = icon;
     }
 
-    iced::application(Helper::new, Helper::update, Helper::view)
-        .title(Helper::title)
-        .theme(Helper::theme)
-        .subscription(Helper::subscription)
+    iced::application(App::new, App::update, App::view)
+        .title(App::title)
+        .theme(App::theme)
+        .subscription(App::subscription)
         .settings(settings)
         .window(window)
         .font(iced_aw::ICED_AW_FONT_BYTES)
         .run()
 }
 
-struct Helper {
+struct App {
     servers: Servers,
     current_view: View,
     login_state: LoginState,
@@ -423,10 +423,10 @@ impl Ord for CharacterInfo {
     }
 }
 
-impl Helper {
+impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::restore().unwrap_or_default();
-        let mut helper = Helper {
+        let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
                 login_typ: if config.accounts.is_empty() {
@@ -546,7 +546,10 @@ impl Helper {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        self.view_current_page()
+        ui::view(
+            &self.current_view, &self.config, &self.login_state, &self.servers,
+            &self.overview, &self.class_images, self.should_update,
+        )
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -654,12 +657,6 @@ impl Helper {
         }
 
         Subscription::batch(subs)
-    }
-}
-
-impl Helper {
-    fn has_accounts(&self) -> bool {
-        self.servers.0.iter().any(|a| !a.1.accounts.is_empty())
     }
 }
 

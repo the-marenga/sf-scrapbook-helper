@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use chrono::{DateTime, Local};
 use iced::{
     Alignment, Element, Length,
@@ -15,18 +13,19 @@ use num_format::ToFormattedString;
 use options::view_options;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
-use crate::overview::{ActionSelection, OverviewAction};
+use crate::overview::{ActionSelection, OverviewAction, OverviewState};
 use crate::{
-    AccountIdent, AccountPage, Helper, View,
+    AccountIdent, AccountPage, ClassImages, View,
     config::{AvailableTheme, Config},
     crawler::CrawlingOrder,
     get_server_code,
+    login::LoginState,
     message::{
         AccountMessage, CrawlingMessage, LoginMessage, Message,
         OverviewMessage, SettingsMessage, SystemMessage,
     },
     player::{AccountInfo, AccountStatus},
-    server::{CrawlingStatus, ServerInfo},
+    server::{CrawlingStatus, ServerInfo, Servers},
     top_bar,
 };
 
@@ -34,405 +33,405 @@ mod options;
 mod scrapbook;
 pub mod underworld;
 
-impl Helper {
-    pub fn view_current_page(&self) -> Element<'_, Message> {
-        let view: Element<Message> = match &self.current_view {
-            View::Account { ident, page } => self.view_account(*ident, *page),
-            View::Login => self
-                .login_state
-                .view(&self.config.accounts, self.has_accounts()),
-            View::Overview => self
-                .view_overview(&self.overview.selected, &self.overview.action),
-            View::Settings => self.view_settings(),
-        };
-        let main_part = container(view)
-            .width(Length::Fill)
-            .align_x(Horizontal::Center);
-        let mut res = column!();
+pub fn view<'a>(
+    current_view: &'a View,
+    config: &'a Config,
+    login_state: &'a LoginState,
+    servers: &'a Servers,
+    overview: &'a OverviewState,
+    class_images: &'a ClassImages,
+    should_update: bool,
+) -> Element<'a, Message> {
+    let has_accounts = has_accounts(servers);
+    let view: Element<Message> = match current_view {
+        View::Account { ident, page } => view_account(
+            *ident, *page, servers, config, class_images, login_state,
+            has_accounts,
+        ),
+        View::Login => login_state.view(&config.accounts, has_accounts),
+        View::Overview => view_overview(servers, overview, config),
+        View::Settings => view_settings(config, has_accounts),
+    };
+    let main_part = container(view)
+        .width(Length::Fill)
+        .align_x(Horizontal::Center);
+    let mut res = column!();
 
-        if self.should_update {
-            let dl_button =  button("Download").on_press(
+    if should_update {
+        let dl_button =  button("Download").on_press(
                 Message::System(SystemMessage::OpenLink("https://github.com/the-marenga/sf-scrapbook-helper/releases/latest".to_string()))
             );
 
-            let ignore_button = button("Ignore")
-                .on_press(Message::System(SystemMessage::UpdateResult(false)))
-                .style(button::danger);
+        let ignore_button = button("Ignore")
+            .on_press(Message::System(SystemMessage::UpdateResult(false)))
+            .style(button::danger);
 
-            let update_msg = row!(
-                space::horizontal(),
-                text("A new Version is available!").size(20),
-                dl_button,
-                space::horizontal(),
-                ignore_button,
-            )
-            .align_y(Alignment::Center)
-            .spacing(10)
-            .width(Length::Fill)
-            .padding(15);
-
-            res = res.push(update_msg);
-        }
-        res.push(main_part).into()
-    }
-
-    fn view_account(
-        &self,
-        ident: AccountIdent,
-        page: AccountPage,
-    ) -> Element<'_, Message> {
-        let Some((server, player)) = self.servers.get_ident(&ident) else {
-            return self
-                .login_state
-                .view(&self.config.accounts, self.has_accounts());
-        };
-
-        let selection = |this_page: AccountPage| -> Element<Message> {
-            button(text(format!("{this_page:?}")))
-                .on_press(Message::Account(AccountMessage::ViewSubPage {
-                    player: player.ident,
-                    page: this_page,
-                }))
-                .padding(4)
-                .style(if this_page == page {
-                    button::primary
-                } else {
-                    button::secondary
-                })
-                .into()
-        };
-
-        let top = row!(
-            text(titlecase::titlecase(&player.name).to_string()).size(20),
-            text(get_server_code(&server.ident.url))
-                .align_x(iced::alignment::Horizontal::Right)
-                .size(20),
-            selection(AccountPage::Scrapbook),
-            selection(AccountPage::Underworld),
-            selection(AccountPage::Options),
-            button(text("Logout"))
-                .on_press(Message::Overview(OverviewMessage::RemoveAccount {
-                    ident: player.ident,
-                }))
-                .padding(4)
-                .style(button::danger)
+        let update_msg = row!(
+            space::horizontal(),
+            text("A new Version is available!").size(20),
+            dl_button,
+            space::horizontal(),
+            ignore_button,
         )
-        .spacing(15)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .spacing(10)
+        .width(Length::Fill)
+        .padding(15);
 
-        let top_bar = top_bar(
-            top.into(),
-            Some(Message::Overview(OverviewMessage::ViewOverview)),
-        );
-
-        let middle = match page {
-            AccountPage::Scrapbook => {
-                view_scrapbook(server, player, &self.config, &self.class_images)
-            }
-            AccountPage::Underworld => view_underworld(
-                server, player, &self.config, &self.class_images,
-            ),
-            AccountPage::Options => view_options(player, server, &self.config),
-        };
-
-        let col_container = container(middle).align_y(Alignment::Center);
-
-        column!(top_bar, col_container)
-            .spacing(5)
-            .height(Length::Fill)
-            .align_x(Alignment::Center)
-            .into()
+        res = res.push(update_msg);
     }
+    res.push(main_part).into()
+}
 
-    fn view_settings(&self) -> Element<'_, Message> {
-        let top_row = top_bar(
-            text("Settings").size(20).into(),
-            if self.has_accounts() {
-                Some(Message::Overview(OverviewMessage::ViewOverview))
+fn view_account<'a>(
+    ident: AccountIdent,
+    page: AccountPage,
+    servers: &'a Servers,
+    config: &'a Config,
+    class_images: &'a ClassImages,
+    login_state: &'a LoginState,
+    has_accounts: bool,
+) -> Element<'a, Message> {
+    let Some((server, player)) = servers.get_ident(&ident) else {
+        return login_state.view(&config.accounts, has_accounts);
+    };
+
+    let selection = |this_page: AccountPage| -> Element<Message> {
+        button(text(format!("{this_page:?}")))
+            .on_press(Message::Account(AccountMessage::ViewSubPage {
+                player: player.ident,
+                page: this_page,
+            }))
+            .padding(4)
+            .style(if this_page == page {
+                button::primary
             } else {
-                Some(Message::Login(LoginMessage::ViewLogin))
-            },
-        );
-        use AvailableTheme::*;
-        let all_themes = [
-            Light, Dark, Dracula, Nord, SolarizedLight, SolarizedDark,
-            GruvboxLight, GruvboxDark, CatppuccinLatte, CatppuccinFrappe,
-            CatppuccinMacchiato, CatppuccinMocha, TokyoNight, TokyoNightStorm,
-            TokyoNightLight, KanagawaWave, KanagawaDragon, KanagawaLotus,
-            Moonfly, Nightfly, Oxocarbon,
-        ];
-
-        let theme_picker =
-            pick_list(all_themes, Some(self.config.theme), |v| {
-                Message::Settings(SettingsMessage::ChangeTheme(v))
+                button::secondary
             })
-            .width(Length::Fixed(200.0));
+            .into()
+    };
 
-        let theme_row =
-            row!(text("Theme: ").width(Length::Fixed(100.0)), theme_picker)
-                .width(Length::Fill)
-                .align_y(Alignment::Center);
+    let top = row!(
+        text(titlecase::titlecase(&player.name).to_string()).size(20),
+        text(get_server_code(&server.ident.url))
+            .align_x(iced::alignment::Horizontal::Right)
+            .size(20),
+        selection(AccountPage::Scrapbook),
+        selection(AccountPage::Underworld),
+        selection(AccountPage::Options),
+        button(text("Logout"))
+            .on_press(Message::Overview(OverviewMessage::RemoveAccount {
+                ident: player.ident,
+            }))
+            .padding(4)
+            .style(button::danger)
+    )
+    .spacing(15)
+    .align_y(Alignment::Center);
 
-        let auto_fetch_hof = checkbox(self.config.auto_fetch_newest)
-            .label("Fetch online HoF backup during login")
-            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v)));
+    let top_bar = top_bar(
+        top.into(),
+        Some(Message::Overview(OverviewMessage::ViewOverview)),
+    );
 
-        let auto_poll = checkbox(self.config.auto_poll)
-            .label("Keep characters logged in")
-            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v)));
+    let middle = match page {
+        AccountPage::Scrapbook => {
+            view_scrapbook(server, player, config, class_images)
+        }
+        AccountPage::Underworld => {
+            view_underworld(server, player, config, class_images)
+        }
+        AccountPage::Options => view_options(player, server, config),
+    };
 
-        let crawling_restrict = checkbox(self.config.show_crawling_restrict)
-            .label("Show advanced crawling options")
-            .on_toggle(|v| {
-                Message::Settings(SettingsMessage::AdvancedLevelRestrict(v))
-            });
+    let col_container = container(middle).align_y(Alignment::Center);
 
-        let show_class_icons = checkbox(self.config.show_class_icons)
-            .label("Show class icons")
-            .on_toggle(|v| Message::Settings(SettingsMessage::ShowClasses(v)));
+    column!(top_bar, col_container)
+        .spacing(5)
+        .height(Length::Fill)
+        .align_x(Alignment::Center)
+        .into()
+}
 
-        let max_threads = number_input(&self.config.max_threads, 0..=50, |v| {
-            Message::Settings(SettingsMessage::SetMaxThreads(v))
+fn view_settings<'a>(
+    config: &'a Config,
+    has_accounts: bool,
+) -> Element<'a, Message> {
+    let top_row = top_bar(
+        text("Settings").size(20).into(),
+        if has_accounts {
+            Some(Message::Overview(OverviewMessage::ViewOverview))
+        } else {
+            Some(Message::Login(LoginMessage::ViewLogin))
+        },
+    );
+    use AvailableTheme::*;
+    let all_themes = [
+        Light, Dark, Dracula, Nord, SolarizedLight, SolarizedDark,
+        GruvboxLight, GruvboxDark, CatppuccinLatte, CatppuccinFrappe,
+        CatppuccinMacchiato, CatppuccinMocha, TokyoNight, TokyoNightStorm,
+        TokyoNightLight, KanagawaWave, KanagawaDragon, KanagawaLotus, Moonfly,
+        Nightfly, Oxocarbon,
+    ];
+
+    let theme_picker = pick_list(all_themes, Some(config.theme), |v| {
+        Message::Settings(SettingsMessage::ChangeTheme(v))
+    })
+    .width(Length::Fixed(200.0));
+
+    let theme_row =
+        row!(text("Theme: ").width(Length::Fixed(100.0)), theme_picker)
+            .width(Length::Fill)
+            .align_y(Alignment::Center);
+
+    let auto_fetch_hof = checkbox(config.auto_fetch_newest)
+        .label("Fetch online HoF backup during login")
+        .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v)));
+
+    let auto_poll = checkbox(config.auto_poll)
+        .label("Keep characters logged in")
+        .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v)));
+
+    let crawling_restrict = checkbox(config.show_crawling_restrict)
+        .label("Show advanced crawling options")
+        .on_toggle(|v| {
+            Message::Settings(SettingsMessage::AdvancedLevelRestrict(v))
         });
 
-        let max_threads =
-            row!("Max threads:", space::horizontal(), max_threads)
-                .width(Length::Fill)
-                .align_y(Alignment::Center);
+    let show_class_icons = checkbox(config.show_class_icons)
+        .label("Show class icons")
+        .on_toggle(|v| Message::Settings(SettingsMessage::ShowClasses(v)));
 
-        let start_threads = number_input(
-            &self.config.start_threads,
-            0..=50.min(self.config.max_threads),
-            |v| Message::Settings(SettingsMessage::SetStartThreads(v)),
-        );
+    let max_threads = number_input(&config.max_threads, 0..=50, |v| {
+        Message::Settings(SettingsMessage::SetMaxThreads(v))
+    });
 
-        let start_threads =
-            row!("Starting threads:", space::horizontal(), start_threads)
-                .width(Length::Fill)
-                .align_y(Alignment::Center);
-
-        let blacklist_threshold =
-            number_input(&self.config.blacklist_threshold, 0..=10, |v| {
-                Message::Settings(SettingsMessage::SetBlacklistThr(v))
-            });
-
-        let blacklist_threshold = row!(
-            "Blacklist threshhold:",
-            space::horizontal(),
-            blacklist_threshold
-        )
+    let max_threads = row!("Max threads:", space::horizontal(), max_threads)
         .width(Length::Fill)
         .align_y(Alignment::Center);
 
-        let settings_column = column!(
-            theme_row, auto_fetch_hof, auto_poll, max_threads, start_threads,
-            blacklist_threshold, crawling_restrict, show_class_icons
-        )
-        .width(Length::Fixed(300.0))
-        .spacing(20);
+    let start_threads = number_input(
+        &config.start_threads,
+        0..=50.min(config.max_threads),
+        |v| Message::Settings(SettingsMessage::SetStartThreads(v)),
+    );
 
-        column!(top_row, settings_column)
-            .spacing(20)
-            .height(Length::Fill)
+    let start_threads =
+        row!("Starting threads:", space::horizontal(), start_threads)
             .width(Length::Fill)
-            .align_x(Alignment::Center)
-            .into()
-    }
+            .align_y(Alignment::Center);
 
-    fn view_overview(
-        &self,
-        selected: &HashSet<AccountIdent>,
-        currrent_action: &Option<ActionSelection>,
-    ) -> Element<'_, Message> {
-        let top_bar = top_bar(
-            text("Overview").size(20).into(),
-            Some(Message::Login(LoginMessage::ViewLogin)),
-        );
+    let blacklist_threshold =
+        number_input(&config.blacklist_threshold, 0..=10, |v| {
+            Message::Settings(SettingsMessage::SetBlacklistThr(v))
+        });
 
-        let mut accounts = column!()
-            .padding(20)
-            .spacing(5)
-            .width(Length::Fill)
-            .align_x(Alignment::Center);
+    let blacklist_threshold = row!(
+        "Blacklist threshhold:",
+        space::horizontal(),
+        blacklist_threshold
+    )
+    .width(Length::Fill)
+    .align_y(Alignment::Center);
 
-        let info_row = row!(
-            center(text("Status").width(ACC_STATUS_WIDTH)),
-            center(text("Server").width(SERVER_CODE_WIDTH)),
-            text("Name").width(ACC_NAME_WIDTH),
-            space::horizontal(),
-            center(text("Underworld").width(UNDERWORLD_WIDTH)),
-            center(text("Arena").width(NEXT_FIGHT_WIDTH)),
-            center(text("Scrapbook").width(SCRAPBOOK_COUNT_WIDTH)),
-            text("Crawling").width(CRAWLING_STATUS_WIDTH),
-        )
-        .spacing(10.0)
+    let settings_column = column!(
+        theme_row, auto_fetch_hof, auto_poll, max_threads, start_threads,
+        blacklist_threshold, crawling_restrict, show_class_icons
+    )
+    .width(Length::Fixed(300.0))
+    .spacing(20);
+
+    column!(top_row, settings_column)
+        .spacing(20)
+        .height(Length::Fill)
         .width(Length::Fill)
-        .padding(5.0);
+        .align_x(Alignment::Center)
+        .into()
+}
 
-        let all_active: Vec<_> = self
-            .servers
-            .0
-            .values()
-            .flat_map(|a| a.accounts.values())
-            .map(|a| a.ident)
-            .collect();
+fn view_overview<'a>(
+    servers: &'a Servers,
+    overview: &'a OverviewState,
+    config: &'a Config,
+) -> Element<'a, Message> {
+    let selected = &overview.selected;
+    let currrent_action = &overview.action;
+    let top_bar = top_bar(
+        text("Overview").size(20).into(),
+        Some(Message::Login(LoginMessage::ViewLogin)),
+    );
 
-        let cb = checkbox(all_active.iter().all(|a| selected.contains(a)))
-            .on_toggle(move |nv| {
-                Message::Overview(OverviewMessage::SetOverviewSelected {
-                    ident: all_active.clone(),
-                    val: nv,
-                })
+    let mut accounts = column!()
+        .padding(20)
+        .spacing(5)
+        .width(Length::Fill)
+        .align_x(Alignment::Center);
+
+    let info_row = row!(
+        center(text("Status").width(ACC_STATUS_WIDTH)),
+        center(text("Server").width(SERVER_CODE_WIDTH)),
+        text("Name").width(ACC_NAME_WIDTH),
+        space::horizontal(),
+        center(text("Underworld").width(UNDERWORLD_WIDTH)),
+        center(text("Arena").width(NEXT_FIGHT_WIDTH)),
+        center(text("Scrapbook").width(SCRAPBOOK_COUNT_WIDTH)),
+        text("Crawling").width(CRAWLING_STATUS_WIDTH),
+    )
+    .spacing(10.0)
+    .width(Length::Fill)
+    .padding(5.0);
+
+    let all_active: Vec<_> = servers
+        .0
+        .values()
+        .flat_map(|a| a.accounts.values())
+        .map(|a| a.ident)
+        .collect();
+
+    let cb = checkbox(all_active.iter().all(|a| selected.contains(a)))
+        .on_toggle(move |nv| {
+            Message::Overview(OverviewMessage::SetOverviewSelected {
+                ident: all_active.clone(),
+                val: nv,
             })
-            .size(13.0);
+        })
+        .size(13.0);
 
-        let this_action = Some(ActionSelection::Multi);
-        let is_acting = currrent_action == &this_action;
+    let this_action = Some(ActionSelection::Multi);
+    let is_acting = currrent_action == &this_action;
 
-        let mut action_button =
-            button(bootstrap::three_dots_vertical().size(18.0)).padding(4.0);
+    let mut action_button =
+        button(bootstrap::three_dots_vertical().size(18.0)).padding(4.0);
 
-        if is_acting {
-            action_button = action_button
-                .on_press(Message::Overview(OverviewMessage::SetAction(None)))
-        } else if !selected.is_empty() {
-            action_button = action_button.on_press(Message::Overview(
-                OverviewMessage::SetAction(this_action),
-            ))
-        }
+    if is_acting {
+        action_button = action_button
+            .on_press(Message::Overview(OverviewMessage::SetAction(None)))
+    } else if !selected.is_empty() {
+        action_button = action_button.on_press(Message::Overview(
+            OverviewMessage::SetAction(this_action),
+        ))
+    }
 
-        let action_dd =
-            DropDown::new(action_button, self.overview_actions(), is_acting)
-                .width(Length::Fill)
-                .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
-                .alignment(iced_aw::drop_down::Alignment::BottomStart);
+    let action_dd = DropDown::new(action_button, overview_actions(), is_acting)
+        .width(Length::Fill)
+        .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
+        .alignment(iced_aw::drop_down::Alignment::BottomStart);
 
-        let full_row = row!(cb, info_row, action_dd).align_y(Alignment::Center);
+    let full_row = row!(cb, info_row, action_dd).align_y(Alignment::Center);
 
-        accounts = accounts.push(full_row);
+    accounts = accounts.push(full_row);
 
-        let mut servers: Vec<_> = self.servers.0.values().collect();
-        servers.sort_by_key(|a| &a.ident.ident);
-        for server in servers {
-            let server_status: Box<str> = match &server.crawling {
-                CrawlingStatus::Waiting => "Waiting".into(),
-                CrawlingStatus::Restoring => "Restoring".into(),
-                CrawlingStatus::CrawlingFailed(_) => "Error".into(),
-                CrawlingStatus::Crawling { que, .. } => {
-                    let lock = que.lock().unwrap();
-                    let remaining = lock.count_remaining();
-                    drop(lock);
-                    if remaining == 0 {
-                        "Finished".into()
-                    } else {
-                        remaining
-                            .to_formatted_string(&self.config.num_format)
-                            .into()
-                    }
+    let mut server_list: Vec<_> = servers.0.values().collect();
+    server_list.sort_by_key(|a| &a.ident.ident);
+    for server in server_list {
+        let server_status: Box<str> = match &server.crawling {
+            CrawlingStatus::Waiting => "Waiting".into(),
+            CrawlingStatus::Restoring => "Restoring".into(),
+            CrawlingStatus::CrawlingFailed(_) => "Error".into(),
+            CrawlingStatus::Crawling { que, .. } => {
+                let lock = que.lock().unwrap();
+                let remaining = lock.count_remaining();
+                drop(lock);
+                if remaining == 0 {
+                    "Finished".into()
+                } else {
+                    remaining.to_formatted_string(&config.num_format).into()
                 }
-            };
-
-            let mut accs: Vec<_> = server.accounts.values().collect();
-            accs.sort_by_key(|a| &a.name);
-            for acc in accs {
-                let info_row =
-                    overview_row(acc, server, &server_status, &self.config);
-                let selected = selected.contains(&acc.ident);
-
-                let ident = acc.ident;
-
-                let cb = checkbox(selected)
-                    .on_toggle(move |nv| {
-                        Message::Overview(
-                            OverviewMessage::SetOverviewSelected {
-                                ident: vec![ident],
-                                val: nv,
-                            },
-                        )
-                    })
-                    .size(13.0);
-
-                let this_action = Some(ActionSelection::Character(ident));
-                let is_acting = currrent_action == &this_action;
-
-                let action_button =
-                    button(bootstrap::three_dots_vertical().size(18.0))
-                        .on_press(if is_acting {
-                            Message::Overview(OverviewMessage::SetAction(None))
-                        } else {
-                            Message::Overview(OverviewMessage::SetAction(
-                                this_action,
-                            ))
-                        })
-                        .padding(4.0);
-
-                let action_dd = DropDown::new(
-                    action_button,
-                    self.overview_actions(),
-                    is_acting,
-                )
-                .width(Length::Fill)
-                .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
-                .alignment(iced_aw::drop_down::Alignment::BottomStart);
-
-                let full_row = row!(cb, info_row, action_dd)
-                    .spacing(5.0)
-                    .align_y(Alignment::Center);
-
-                accounts = accounts.push(full_row);
             }
+        };
+
+        let mut accs: Vec<_> = server.accounts.values().collect();
+        accs.sort_by_key(|a| &a.name);
+        for acc in accs {
+            let info_row = overview_row(acc, server, &server_status, config);
+            let selected = selected.contains(&acc.ident);
+
+            let ident = acc.ident;
+
+            let cb = checkbox(selected)
+                .on_toggle(move |nv| {
+                    Message::Overview(OverviewMessage::SetOverviewSelected {
+                        ident: vec![ident],
+                        val: nv,
+                    })
+                })
+                .size(13.0);
+
+            let this_action = Some(ActionSelection::Character(ident));
+            let is_acting = currrent_action == &this_action;
+
+            let action_button =
+                button(bootstrap::three_dots_vertical().size(18.0))
+                    .on_press(if is_acting {
+                        Message::Overview(OverviewMessage::SetAction(None))
+                    } else {
+                        Message::Overview(OverviewMessage::SetAction(
+                            this_action,
+                        ))
+                    })
+                    .padding(4.0);
+
+            let action_dd =
+                DropDown::new(action_button, overview_actions(), is_acting)
+                    .width(Length::Fill)
+                    .on_dismiss(Message::Overview(OverviewMessage::SetAction(
+                        None,
+                    )))
+                    .alignment(iced_aw::drop_down::Alignment::BottomStart);
+
+            let full_row = row!(cb, info_row, action_dd)
+                .spacing(5.0)
+                .align_y(Alignment::Center);
+
+            accounts = accounts.push(full_row);
         }
-
-        column!(top_bar, widget::scrollable(accounts))
-            .spacing(5)
-            .height(Length::Fill)
-            .width(Length::Fill)
-            .align_x(Alignment::Center)
-            .into()
     }
-    fn overview_actions(&self) -> Element<'_, Message> {
-        let mut all_actions = column!().spacing(4.0);
 
-        fn action(button: Button<Message>) -> Button<Message> {
-            button.width(100.0)
-        }
+    column!(top_bar, widget::scrollable(accounts))
+        .spacing(5)
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
+        .into()
+}
+fn overview_actions<'a>() -> Element<'a, Message> {
+    let mut all_actions = column!().spacing(4.0);
 
-        all_actions = all_actions.push(action(
-            button(row!(
-                text("Auto Battle"),
-                space::horizontal(),
-                bootstrap::check().size(18.0)
-            ))
-            .on_press(Message::Overview(
-                OverviewMessage::MultiAction {
-                    action: OverviewAction::AutoBattle(true),
-                },
-            )),
-        ));
-
-        all_actions = all_actions.push(action(
-            button(row!(
-                text("Auto Battle"),
-                space::horizontal(),
-                bootstrap::x().size(18.0)
-            ))
-            .on_press(Message::Overview(
-                OverviewMessage::MultiAction {
-                    action: OverviewAction::AutoBattle(false),
-                },
-            )),
-        ));
-
-        all_actions = all_actions.push(action(
-            button("Logout")
-                .on_press(Message::Overview(OverviewMessage::MultiAction {
-                    action: OverviewAction::Logout,
-                }))
-                .style(button::danger),
-        ));
-
-        all_actions.into()
+    fn action(button: Button<Message>) -> Button<Message> {
+        button.width(100.0)
     }
+
+    all_actions = all_actions.push(action(
+        button(row!(
+            text("Auto Battle"),
+            space::horizontal(),
+            bootstrap::check().size(18.0)
+        ))
+        .on_press(Message::Overview(OverviewMessage::MultiAction {
+            action: OverviewAction::AutoBattle(true),
+        })),
+    ));
+
+    all_actions = all_actions.push(action(
+        button(row!(
+            text("Auto Battle"),
+            space::horizontal(),
+            bootstrap::x().size(18.0)
+        ))
+        .on_press(Message::Overview(OverviewMessage::MultiAction {
+            action: OverviewAction::AutoBattle(false),
+        })),
+    ));
+
+    all_actions = all_actions.push(action(
+        button("Logout")
+            .on_press(Message::Overview(OverviewMessage::MultiAction {
+                action: OverviewAction::Logout,
+            }))
+            .style(button::danger),
+    ));
+
+    all_actions.into()
 }
 
 const ACC_STATUS_WIDTH: f32 = 80.0;
@@ -716,4 +715,8 @@ pub fn view_crawling<'a>(
     }
 
     left_col.into()
+}
+
+pub fn has_accounts(servers: &Servers) -> bool {
+    servers.0.iter().any(|a| !a.1.accounts.is_empty())
 }

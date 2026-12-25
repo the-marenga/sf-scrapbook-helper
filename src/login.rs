@@ -451,6 +451,7 @@ impl SSOValidator {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn login_regular(
     login_state: &mut LoginState,
     servers: &mut Servers,
