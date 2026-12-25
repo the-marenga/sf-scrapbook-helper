@@ -47,7 +47,7 @@ use sf_api::{
 use tokio::time::sleep;
 
 use crate::{
-    config::{AccountCreds, AvailableTheme},
+    config::AccountCreds,
     message::{
         CrawlingMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
     },

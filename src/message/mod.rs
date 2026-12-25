@@ -33,7 +33,9 @@ impl Helper {
             Message::Overview(msg) => self.handle_overview(msg),
             Message::Account(msg) => self.handle_account(msg),
             Message::Crawling(msg) => self.handle_crawling(msg),
-            Message::Settings(msg) => self.handle_settings(msg),
+            Message::Settings(msg) => {
+                settings::update(&mut self.config, &mut self.current_view, msg)
+            }
             Message::System(msg) => self.handle_system(msg),
         }
     }
