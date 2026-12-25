@@ -8,7 +8,10 @@ pub mod player;
 pub mod server;
 pub mod ui;
 
+mod update;
+
 use std::{collections::HashMap, time::Duration};
+
 
 use domain::config::{AccountConfig, Config};
 pub use domain::{
@@ -39,7 +42,6 @@ use log4rs::{
 use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
 pub use player::{LureTarget, PlayerAuth};
-use serde::Deserialize;
 use server::Servers;
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
@@ -323,10 +325,15 @@ impl App {
         };
 
         let fetch_update =
-            Task::perform(async { check_update().await }, |res| {
-                Message::System(SystemMessage::UpdateResult(
-                    res.unwrap_or_default(),
-                ))
+            Task::perform(async { update::check_update().await }, |res| {
+                let update = match res {
+                    Ok(update) => update,
+                    Err(err) => {
+                        debug!("Update check failed: {err:#}");
+                        false
+                    }
+                };
+                Message::System(SystemMessage::UpdateResult(update))
             });
         let fetch_class_images = Task::perform(fetch_class_images(), |icons| {
             Message::System(SystemMessage::ClassImagesLoaded(icons))
@@ -540,32 +547,4 @@ fn get_log_config() -> log4rs::Config {
         )
         .build(root.build(log::LevelFilter::Error))
         .unwrap()
-}
-
-async fn check_update() -> anyhow::Result<bool> {
-    sleep(Duration::from_millis(fastrand::u64(500..=5000))).await;
-    let client = reqwest::ClientBuilder::new()
-        .user_agent("sf-scrapbook-helper")
-        .build()?;
-    let url =
-        "https://api.github.com/repos/the-marenga/sf-scrapbook-helper/tags";
-    let resp = client.get(url).send().await?;
-
-    let text = resp.text().await?;
-
-    #[derive(Debug, Deserialize)]
-    struct GitTag {
-        name: String,
-    }
-
-    let tags: Vec<GitTag> = serde_json::from_str(&text)?;
-
-    let mut should_update = false;
-    if let Some(newest) = tags.first() {
-        let git_version =
-            semver::Version::parse(newest.name.trim_start_matches('v'))?;
-        let own_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        should_update = own_version < git_version;
-    }
-    Ok(should_update)
 }
