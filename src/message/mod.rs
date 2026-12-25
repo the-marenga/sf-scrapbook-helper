@@ -36,7 +36,9 @@ impl Helper {
             Message::Settings(msg) => {
                 settings::update(&mut self.config, &mut self.current_view, msg)
             }
-            Message::System(msg) => self.handle_system(msg),
+            Message::System(msg) => system::update(
+                &mut self.class_images, &mut self.should_update, msg,
+            ),
         }
     }
 }
