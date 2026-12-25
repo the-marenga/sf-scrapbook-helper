@@ -2,18 +2,14 @@ use std::collections::HashSet;
 
 use iced::Task;
 use log::error;
-use sf_api::{
-    gamestate::GameState,
-    session::{PWHash, Session},
-    sso::SSOProvider,
-};
+use sf_api::{session::PWHash, sso::SSOProvider};
 
 use crate::{
     View,
+    backend::{BackendHandle, ImportEntry, ImportID},
     backup::{get_newest_backup, restore_backup},
     config::{CharacterConfig, Config, SFAccCharacter, SFCharIdent},
     login::{LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus},
-    player::{ScrapbookInfo, UnderworldInfo},
     server::{ServerIdent, Servers},
     *,
 };
@@ -36,8 +32,8 @@ pub enum Message {
     },
     LoggininSuccess {
         ident: AccountIdent,
-        gs: Box<GameState>,
-        session: Box<Session>,
+        total_pages: usize,
+        auth: PlayerAuth,
         remember: bool,
     },
     LoggininFailure {
@@ -47,7 +43,7 @@ pub enum Message {
     SSOLoginSuccess {
         name: String,
         pass: PWHash,
-        chars: Vec<Session>,
+        entries: Vec<ImportEntry>,
         remember: bool,
         auto_login: bool,
     },
@@ -57,7 +53,7 @@ pub enum Message {
     },
     SSOSuccess {
         auth_name: String,
-        chars: Vec<Session>,
+        entries: Vec<ImportEntry>,
         provider: SSOProvider,
     },
     SSORetry,
@@ -69,11 +65,23 @@ pub enum Message {
         status: SSOStatus,
     },
     SSOImport {
-        ident: SFCharIdent,
+        id: ImportID,
     },
     SSOImportAuto {
         ident: SFCharIdent,
     },
+}
+
+fn char_config_for(
+    config: &Config,
+    name: &str,
+    server: &str,
+) -> CharacterConfig {
+    let server_id = ServerIdent::new(server).id;
+    config
+        .get_char_conf(name, server_id)
+        .cloned()
+        .unwrap_or_default()
 }
 
 pub fn update(
@@ -81,6 +89,7 @@ pub fn update(
     servers: &mut Servers,
     config: &mut Config,
     view: &mut View,
+    backend: &BackendHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -90,6 +99,7 @@ pub fn update(
         Message::LoginServerChange(a) => login_state.server = a,
         Message::LoginSFSubmit => {
             return crate::login::login_sf_acc(
+                backend,
                 login_state,
                 login_state.name.clone(),
                 PWHash::new(&login_state.password),
@@ -99,16 +109,20 @@ pub fn update(
         }
         Message::LoginRegularSubmit => {
             let pw_hash = PWHash::new(&login_state.password.clone());
+            let char_config =
+                char_config_for(config, &login_state.name, &login_state.server);
 
             return crate::login::login_regular(
                 login_state,
                 servers,
                 view,
+                backend,
                 login_state.name.to_string(),
                 login_state.server.to_string(),
                 pw_hash,
                 login_state.remember_me,
-                Default::default(),
+                false,
+                char_config,
             );
         }
         Message::LoginViewChanged(a) => {
@@ -123,24 +137,25 @@ pub fn update(
                 name,
                 pw_hash,
                 server,
+                config: char_config,
                 ..
             } => {
                 return crate::login::login_regular(
-                    login_state, servers, view, name, server, pw_hash, false,
-                    auto_login,
+                    login_state, servers, view, backend, name, server, pw_hash,
+                    false, auto_login, char_config,
                 );
             }
             AccountConfig::SF { name, pw_hash, .. } => {
                 return crate::login::login_sf_acc(
-                    login_state, name, pw_hash, false, auto_login,
+                    backend, login_state, name, pw_hash, false, auto_login,
                 );
             }
         },
         Message::LoggininSuccess {
-            gs,
-            session,
-            remember,
             ident,
+            total_pages,
+            auth,
+            remember,
         } => {
             info!("Successfully logged in {ident}",);
 
@@ -151,29 +166,14 @@ pub fn update(
                 return Task::none();
             };
 
-            if remember {
-                match &player.auth {
-                    PlayerAuth::Normal(hash) => {
-                        config.remember_regular_account(
-                            player.name.clone(),
-                            hash.clone(),
-                            server.ident.url.clone(),
-                        );
-                        config.save();
-                    }
-                    PlayerAuth::SSO => {}
-                }
+            if remember && let PlayerAuth::Normal(hash) = &auth {
+                config.remember_regular_account(
+                    player.name.clone(),
+                    hash.clone(),
+                    server.ident.url.clone(),
+                );
+                config.save();
             }
-
-            let total_players = gs.hall_of_fames.players_total;
-            let total_pages = (total_players as usize).div_ceil(PER_PAGE);
-
-            let char_conf = config.get_char_conf(&player.name, ident.server_id);
-
-            player.scrapbook_info = ScrapbookInfo::new(&gs, char_conf);
-            player.underworld_info = UnderworldInfo::new(&gs, char_conf);
-
-            player.status = AccountStatus::Idle(session, gs);
 
             let server_ident = server.ident.ident.clone();
             let server_id = server.ident.id;
@@ -198,10 +198,7 @@ pub fn update(
                     );
                 }
                 CrawlingStatus::Crawling { .. } => {
-                    let ident = player.ident;
-                    return super::account::update_best(
-                        servers, config, ident, false,
-                    );
+                    backend.refresh_ranking(ident);
                 }
                 _ => (),
             }
@@ -219,7 +216,7 @@ pub fn update(
         Message::SSOLoginSuccess {
             name,
             pass,
-            mut chars,
+            entries,
             remember,
             auto_login,
         } => {
@@ -232,14 +229,11 @@ pub fn update(
                 return Task::none();
             };
             if remember {
-                let new_characters = chars
+                let new_characters = entries
                     .iter()
-                    .map(|a| SFAccCharacter {
+                    .map(|entry| SFAccCharacter {
                         config: CharacterConfig::default(),
-                        ident: SFCharIdent {
-                            name: a.username().to_string(),
-                            server: a.server_url().as_str().to_string(),
-                        },
+                        ident: entry.ident.clone(),
                     })
                     .collect();
                 config.remember_sf_account(name.clone(), pass, new_characters);
@@ -248,12 +242,9 @@ pub fn update(
 
             if let Some(existing) = config.get_sso_accounts_mut(&name) {
                 let mut new: HashSet<(ServerIdent, String)> = HashSet::new();
-                for char in &chars {
-                    let name = char.username().trim().to_lowercase();
-                    new.insert((
-                        ServerIdent::new(char.server_url().as_str()),
-                        name,
-                    ));
+                for entry in &entries {
+                    let name = entry.name().trim().to_lowercase();
+                    new.insert((ServerIdent::new(entry.server()), name));
                 }
 
                 let mut modified = false;
@@ -287,7 +278,7 @@ pub fn update(
                 }
             }
 
-            login_state.import_que.append(&mut chars);
+            login_state.import_que.extend(entries);
 
             res.status = SSOLoginStatus::Success;
             if auto_login {
@@ -326,13 +317,13 @@ pub fn update(
         Message::SSOLoginFailure { name, error } => {
             login_state
                 .active_sso
-                    .retain(|a| !matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()));
+                .retain(|a| !matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()));
             login_state.login_typ = LoginType::SFAccount;
             login_state.error = Some(error)
         }
         Message::SSOSuccess {
             auth_name,
-            mut chars,
+            entries,
             provider,
         } => {
             let ident = match provider {
@@ -350,7 +341,7 @@ pub fn update(
             };
 
             login_state.active_sso.push(new_sso);
-            login_state.import_que.append(&mut chars);
+            login_state.import_que.extend(entries);
 
             if *view == View::Login
                 && login_state.login_typ == LoginType::Google
@@ -369,34 +360,49 @@ pub fn update(
             SSOProvider::Google => login_state.google_sso = status,
             SSOProvider::Steam => login_state.steam_sso = status,
         },
-        Message::SSOImport { ident } => {
-            let Some(account) = login_state.take_imported_session(&ident)
-            else {
+        Message::SSOImport { id } => {
+            let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
+            let Some(session) = backend.take_import_session(id) else {
+                return Task::none();
+            };
+            let char_config =
+                char_config_for(config, entry.name(), entry.server());
             return crate::login::login(
                 login_state,
                 servers,
                 view,
-                account,
+                backend,
+                session,
                 false,
                 PlayerAuth::SSO,
                 false,
+                char_config,
             );
         }
         Message::SSOImportAuto { ident } => {
-            let Some(account) = login_state.take_imported_session(&ident)
-            else {
+            let Some(id) = login_state.import_id_for(&ident) else {
                 return Task::none();
             };
+            let Some(entry) = login_state.take_import_entry(id) else {
+                return Task::none();
+            };
+            let Some(session) = backend.take_import_session(id) else {
+                return Task::none();
+            };
+            let char_config =
+                char_config_for(config, entry.name(), entry.server());
             return crate::login::login(
                 login_state,
                 servers,
                 view,
-                account,
+                backend,
+                session,
                 false,
                 PlayerAuth::SSO,
                 true,
+                char_config,
             );
         }
     }

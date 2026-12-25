@@ -1,0 +1,695 @@
+use std::{collections::HashSet, time::Duration};
+
+use chrono::{DateTime, Local};
+use log::{info, warn};
+use nohash_hasher::IntMap;
+use sf_api::{
+    command::Command,
+    gamestate::{
+        GameState,
+        underworld::Underworld,
+        unlockables::{EquipmentIdent, ScrapBook},
+    },
+    session::Session,
+};
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, UnboundedSender},
+    time::{Instant, MissedTickBehavior, interval_at, sleep},
+};
+
+use crate::{
+    AccountIdent, AttackTarget, CharacterInfo, ServerID,
+    config::CharacterConfig,
+    player::{
+        AccountInfo, AccountStatus, LureTarget, PlayerAuth, ScrapbookInfo,
+        UnderworldInfo,
+    },
+};
+
+const MAX_ATTACK_LOG: usize = 200;
+
+#[derive(Debug)]
+pub enum AccountCommand {
+    Attack(AttackTarget),
+    Lure(LureTarget),
+    SetMaxLevel(u16),
+    SetMaxUndergroundLevel(u16),
+    SetMaxAttributes(u32),
+    SetAutoBattle(bool),
+    SetAutoLure(bool),
+    SetBest {
+        scrapbook: Vec<AttackTarget>,
+        underworld: Vec<CharacterInfo>,
+    },
+    SetAutoPoll(bool),
+    SetCrawlActive(bool),
+    Logout,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ScrapbookCriteria {
+    pub items: HashSet<EquipmentIdent>,
+    pub max_level: u16,
+    pub max_attributes: u32,
+    pub blacklist: IntMap<u32, (String, usize)>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct AccountCriteria {
+    pub ident: AccountIdent,
+    pub server_id: ServerID,
+    pub server_url: String,
+    pub name: String,
+    pub scrapbook: Option<ScrapbookCriteria>,
+    pub underworld_max_level: Option<u16>,
+}
+
+#[derive(Debug)]
+pub(super) enum AccountEvent {
+    Snapshot(Box<AccountInfo>),
+    Criteria(AccountCriteria),
+    PreferenceChanged {
+        ident: AccountIdent,
+        auto_battle: Option<bool>,
+        auto_lure: Option<bool>,
+    },
+    SessionReleased {
+        session: Box<Session>,
+    },
+}
+
+pub struct AccountInit {
+    pub ident: AccountIdent,
+    pub server_id: ServerID,
+    pub server_url: String,
+    pub name: String,
+    pub auth: PlayerAuth,
+    pub session: Session,
+    pub gs: GameState,
+    pub config: CharacterConfig,
+    pub auto_poll: bool,
+    pub crawl_active: bool,
+}
+
+struct RuntimeScrapbook {
+    scrapbook: ScrapBook,
+    best: Vec<AttackTarget>,
+    max_level: u16,
+    max_attributes: u32,
+    blacklist: IntMap<u32, (String, usize)>,
+    attack_log: Vec<(DateTime<Local>, AttackTarget, bool)>,
+    auto_battle: bool,
+}
+
+impl RuntimeScrapbook {
+    fn new(gs: &GameState, config: &CharacterConfig) -> Option<Self> {
+        let max_attributes = {
+            let base = gs.character.attribute_basis.as_array();
+            let bonus = gs.character.attribute_additions.as_array();
+            let total = base.iter().chain(bonus).sum::<u32>();
+            let expected_battle_luck = 1.2f32;
+            (total as f32 * expected_battle_luck) as u32
+        };
+
+        Some(Self {
+            scrapbook: gs.character.scrapbook.as_ref()?.clone(),
+            best: Vec::new(),
+            max_level: gs.character.level,
+            max_attributes,
+            blacklist: IntMap::default(),
+            attack_log: Vec::new(),
+            auto_battle: config.auto_battle,
+        })
+    }
+
+    fn criteria(&self) -> ScrapbookCriteria {
+        ScrapbookCriteria {
+            items: self.scrapbook.items.clone(),
+            max_level: self.max_level,
+            max_attributes: self.max_attributes,
+            blacklist: self.blacklist.clone(),
+        }
+    }
+
+    fn snapshot(&self) -> ScrapbookInfo {
+        ScrapbookInfo {
+            items_count: self.scrapbook.items.len(),
+            best: self.best.clone(),
+            max_level: self.max_level,
+            max_attributes: self.max_attributes,
+            attack_log: self.attack_log.clone(),
+            auto_battle: self.auto_battle,
+        }
+    }
+}
+
+struct RuntimeUnderworld {
+    underworld: Underworld,
+    best: Vec<CharacterInfo>,
+    max_level: u16,
+    attack_log: Vec<(DateTime<Local>, String, bool)>,
+    auto_lure: bool,
+}
+
+impl RuntimeUnderworld {
+    fn new(gs: &GameState, config: &CharacterConfig) -> Option<Self> {
+        let underworld = gs.underworld.as_ref()?.clone();
+        let avg_lvl = underworld
+            .units
+            .as_array()
+            .iter()
+            .map(|a| a.level as u64)
+            .sum::<u64>() as f32
+            / 3.0;
+        Some(Self {
+            underworld,
+            best: Vec::new(),
+            max_level: avg_lvl as u16 + 20,
+            attack_log: Vec::new(),
+            auto_lure: config.auto_lure,
+        })
+    }
+
+    fn snapshot(&self) -> UnderworldInfo {
+        UnderworldInfo {
+            underworld: self.underworld.clone(),
+            best: self.best.clone(),
+            max_level: self.max_level,
+            attack_log: self.attack_log.clone(),
+            auto_lure: self.auto_lure,
+        }
+    }
+}
+
+struct AccountActor {
+    ident: AccountIdent,
+    server_id: ServerID,
+    server_url: String,
+    name: String,
+    auth: PlayerAuth,
+    session: Session,
+    gs: GameState,
+    status: AccountStatus,
+    scrapbook_info: Option<RuntimeScrapbook>,
+    underworld_info: Option<RuntimeUnderworld>,
+    auto_poll: bool,
+    crawl_active: bool,
+    events: UnboundedSender<AccountEvent>,
+}
+
+impl AccountActor {
+    fn new(init: AccountInit, events: UnboundedSender<AccountEvent>) -> Self {
+        let scrapbook_info = RuntimeScrapbook::new(&init.gs, &init.config);
+        let underworld_info = RuntimeUnderworld::new(&init.gs, &init.config);
+        Self {
+            ident: init.ident,
+            server_id: init.server_id,
+            server_url: init.server_url,
+            name: init.name,
+            auth: init.auth,
+            session: init.session,
+            gs: init.gs,
+            status: AccountStatus::Idle,
+            scrapbook_info,
+            underworld_info,
+            auto_poll: init.auto_poll,
+            crawl_active: init.crawl_active,
+            events,
+        }
+    }
+
+    fn snapshot(&self) -> AccountInfo {
+        let total_attributes = self
+            .gs
+            .character
+            .attribute_basis
+            .as_array()
+            .iter()
+            .sum::<u32>()
+            + self
+                .gs
+                .character
+                .attribute_additions
+                .as_array()
+                .iter()
+                .sum::<u32>();
+        AccountInfo {
+            name: self.name.clone(),
+            ident: self.ident,
+            status: self.status.clone(),
+            level: self.gs.character.level,
+            mushrooms: self.gs.character.mushrooms,
+            total_attributes,
+            total_players: self.gs.hall_of_fames.players_total,
+            next_free_fight: self.gs.arena.next_free_fight,
+            scrapbook_info: self
+                .scrapbook_info
+                .as_ref()
+                .map(RuntimeScrapbook::snapshot),
+            underworld_info: self
+                .underworld_info
+                .as_ref()
+                .map(RuntimeUnderworld::snapshot),
+        }
+    }
+
+    fn criteria(&self) -> AccountCriteria {
+        AccountCriteria {
+            ident: self.ident,
+            server_id: self.server_id,
+            server_url: self.server_url.clone(),
+            name: self.name.clone(),
+            scrapbook: self
+                .scrapbook_info
+                .as_ref()
+                .map(RuntimeScrapbook::criteria),
+            underworld_max_level: self
+                .underworld_info
+                .as_ref()
+                .map(|u| u.max_level),
+        }
+    }
+
+    fn emit_snapshot(&self) {
+        let _ = self
+            .events
+            .send(AccountEvent::Snapshot(Box::new(self.snapshot())));
+    }
+
+    fn emit_criteria(&self) {
+        let _ = self.events.send(AccountEvent::Criteria(self.criteria()));
+    }
+
+    fn is_idle(&self) -> bool {
+        matches!(self.status, AccountStatus::Idle)
+    }
+
+    async fn relog(&mut self, reason: &str) {
+        self.status = AccountStatus::LoggingInAgain;
+        self.emit_snapshot();
+        warn!("Logging in {} again ({reason})", self.ident);
+
+        let mut attempt: u64 = 0;
+        loop {
+            match self.session.login().await {
+                Ok(resp) => match GameState::new(resp) {
+                    Ok(new_gs) => {
+                        if attempt > 0 {
+                            sleep(Duration::from_secs(attempt)).await;
+                        }
+                        self.gs = new_gs;
+                        self.status =
+                            AccountStatus::Busy("Waiting".to_string());
+                        self.emit_snapshot();
+                        // The game does not like sending requests immediately
+                        // after relogging.
+                        sleep(Duration::from_secs(10)).await;
+                        self.status = AccountStatus::Idle;
+                        self.emit_snapshot();
+                        return;
+                    }
+                    Err(_) => {
+                        sleep(Duration::from_secs(5)).await;
+                        attempt += 1;
+                    }
+                },
+                Err(_) => {
+                    sleep(Duration::from_secs(5)).await;
+                    attempt += 1;
+                }
+            }
+        }
+    }
+
+    async fn attack(&mut self, target: AttackTarget, auto: bool) {
+        if !self.is_idle() || !self.crawl_active {
+            return;
+        }
+        let next = self.gs.arena.next_free_fight.unwrap_or_default();
+        if next > Local::now() + Duration::from_millis(200)
+            && (auto || self.gs.character.mushrooms == 0)
+        {
+            return;
+        }
+
+        self.status = AccountStatus::Busy(
+            if auto { "A Fighting" } else { "Fighting" }.to_string(),
+        );
+        self.emit_snapshot();
+
+        let cmd = Command::Fight {
+            name: target.info.name.clone(),
+            use_mushroom: false,
+        };
+        let resp = match self.session.send_command(&cmd).await {
+            Ok(resp) => resp,
+            Err(_) => {
+                self.relog("fight request failed").await;
+                return;
+            }
+        };
+        if let Err(e) = self.gs.update(resp) {
+            self.status = AccountStatus::FatalError(e.to_string());
+            self.emit_snapshot();
+            return;
+        }
+
+        let won = self
+            .gs
+            .last_fight
+            .as_ref()
+            .map(|last| last.has_player_won)
+            .unwrap_or(false);
+        let target_name = target.info.name.clone();
+        let target_uid = target.info.uid;
+        let mut criteria_changed = false;
+        if let Some(si) = &mut self.scrapbook_info {
+            if won {
+                for item in &target.info.equipment {
+                    si.scrapbook.items.insert(*item);
+                }
+                criteria_changed = true;
+            }
+            if !won {
+                si.blacklist.entry(target_uid).or_insert((target_name, 0)).1 +=
+                    1;
+                criteria_changed = true;
+            }
+            si.attack_log.push((Local::now(), target, won));
+            trim_log(&mut si.attack_log);
+        }
+
+        self.status = AccountStatus::Idle;
+        self.emit_snapshot();
+        if criteria_changed {
+            self.emit_criteria();
+        }
+    }
+
+    async fn lure(&mut self, target: LureTarget) {
+        if !self.is_idle() || !self.crawl_active {
+            return;
+        }
+        let Some(ui) = &self.underworld_info else {
+            return;
+        };
+        if ui.underworld.lured_today >= 5 {
+            return;
+        }
+
+        self.status = AccountStatus::Busy("Luring".to_string());
+        self.emit_snapshot();
+
+        let cmd = Command::UnderworldAttack {
+            player_id: target.uid,
+        };
+        let resp = match self.session.send_command(&cmd).await {
+            Ok(resp) => resp,
+            Err(_) => {
+                self.relog("lure request failed").await;
+                return;
+            }
+        };
+        if let Err(e) = self.gs.update(resp) {
+            self.status = AccountStatus::FatalError(e.to_string());
+            self.emit_snapshot();
+            return;
+        }
+
+        let (won, underworld) = (
+            self.gs
+                .last_fight
+                .as_ref()
+                .map(|last| last.has_player_won)
+                .unwrap_or(false),
+            self.gs.underworld.clone(),
+        );
+        if let Some(ui) = &mut self.underworld_info {
+            ui.attack_log.push((Local::now(), target.name, won));
+            trim_log(&mut ui.attack_log);
+            if let Some(underworld) = underworld {
+                ui.underworld = underworld;
+            }
+        }
+
+        self.status = AccountStatus::Idle;
+        self.emit_snapshot();
+    }
+
+    async fn poll(&mut self) {
+        if !self.is_idle() || !self.auto_poll {
+            return;
+        }
+        self.status = AccountStatus::Busy("Auto Poll".to_string());
+        self.emit_snapshot();
+        let resp = match self.session.send_command(&Command::Update).await {
+            Ok(resp) => resp,
+            Err(_) => {
+                self.relog("poll request failed").await;
+                return;
+            }
+        };
+        if self.gs.update(resp).is_err() {
+            self.relog("poll state update failed").await;
+            return;
+        }
+        let underworld = self.gs.underworld.clone();
+        if let (Some(ui), Some(underworld)) =
+            (&mut self.underworld_info, underworld)
+        {
+            ui.underworld = underworld;
+        }
+        self.status = AccountStatus::Idle;
+        self.emit_snapshot();
+    }
+
+    async fn try_auto_battle(&mut self) {
+        if !self.is_idle() || !self.crawl_active {
+            return;
+        }
+        let Some(si) = &self.scrapbook_info else {
+            return;
+        };
+        if !si.auto_battle {
+            return;
+        }
+        let next = self.gs.arena.next_free_fight.unwrap_or_default();
+        if next > Local::now() + Duration::from_millis(200) {
+            return;
+        }
+        let Some(target) = ready_fresh_target(&si.best, |a| a.is_old()) else {
+            return;
+        };
+        self.attack(target, true).await;
+    }
+
+    async fn try_auto_lure(&mut self) {
+        if !self.is_idle() || !self.crawl_active {
+            return;
+        }
+        let lured_today = self.gs.underworld.as_ref().map(|a| a.lured_today);
+        if !matches!(lured_today, Some(0..=4)) {
+            return;
+        }
+        let Some(ui) = &self.underworld_info else {
+            return;
+        };
+        if !ui.auto_lure {
+            return;
+        }
+        let Some(target) = ready_fresh_target(&ui.best, |a| a.is_old()) else {
+            return;
+        };
+        info!("Auto Underworld attack {}", self.ident);
+        self.lure(LureTarget {
+            uid: target.uid,
+            name: target.name,
+        })
+        .await;
+    }
+}
+
+/// Auto-battle/lure only starts when at least 90% of the current target
+/// list has been refreshed recently, then picks the first fresh target.
+fn ready_fresh_target<T: Clone>(
+    best: &[T],
+    is_old: impl Fn(&T) -> bool,
+) -> Option<T> {
+    let total_len = best.len();
+    let new_len = best.iter().filter(|a| !is_old(a)).count();
+    if total_len == 0 || (new_len as f32 / total_len as f32) < 0.9 {
+        return None;
+    }
+    best.iter().find(|a| !is_old(a)).cloned()
+}
+
+fn trim_log<T>(log: &mut Vec<T>) {
+    if log.len() > MAX_ATTACK_LOG {
+        let excess = log.len() - MAX_ATTACK_LOG;
+        log.drain(..excess);
+    }
+}
+
+pub(super) async fn run_account(
+    init: AccountInit,
+    mut commands: UnboundedReceiver<AccountCommand>,
+    events: UnboundedSender<AccountEvent>,
+) {
+    let mut actor = AccountActor::new(init, events);
+    actor.emit_snapshot();
+    actor.emit_criteria();
+
+    let mut auto_battle_tick = interval_at(
+        Instant::now() + Duration::from_secs(2),
+        Duration::from_secs(2),
+    );
+    auto_battle_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut auto_lure_tick = interval_at(
+        Instant::now() + Duration::from_secs(5),
+        Duration::from_secs(5),
+    );
+    auto_lure_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let poll_period = fastrand::u64(5000..=10000);
+    let mut poll_tick = interval_at(
+        Instant::now() + Duration::from_millis(poll_period),
+        Duration::from_millis(poll_period),
+    );
+    poll_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                let Some(command) = command else {
+                    break;
+                };
+                match command {
+                    AccountCommand::Attack(target) => {
+                        actor.attack(target, false).await;
+                    }
+                    AccountCommand::Lure(target) => {
+                        actor.lure(target).await;
+                    }
+                    AccountCommand::SetMaxLevel(level) => {
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.max_level = level;
+                            actor.emit_snapshot();
+                            actor.emit_criteria();
+                        }
+                    }
+                    AccountCommand::SetMaxUndergroundLevel(level) => {
+                        if let Some(ui) = &mut actor.underworld_info {
+                            ui.max_level = level;
+                            actor.emit_snapshot();
+                            actor.emit_criteria();
+                        }
+                    }
+                    AccountCommand::SetMaxAttributes(max) => {
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.max_attributes = max;
+                            actor.emit_snapshot();
+                            actor.emit_criteria();
+                        }
+                    }
+                    AccountCommand::SetAutoBattle(state) => {
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.auto_battle = state;
+                            actor.emit_snapshot();
+                            let _ = actor.events.send(
+                                AccountEvent::PreferenceChanged {
+                                    ident: actor.ident,
+                                    auto_battle: Some(state),
+                                    auto_lure: None,
+                                },
+                            );
+                        }
+                    }
+                    AccountCommand::SetAutoLure(state) => {
+                        if let Some(ui) = &mut actor.underworld_info {
+                            ui.auto_lure = state;
+                            actor.emit_snapshot();
+                            let _ = actor.events.send(
+                                AccountEvent::PreferenceChanged {
+                                    ident: actor.ident,
+                                    auto_battle: None,
+                                    auto_lure: Some(state),
+                                },
+                            );
+                        }
+                    }
+                    AccountCommand::SetBest {
+                        scrapbook,
+                        underworld,
+                    } => {
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.best = scrapbook;
+                        }
+                        if let Some(ui) = &mut actor.underworld_info {
+                            ui.best = underworld;
+                        }
+                        actor.emit_snapshot();
+                    }
+                    AccountCommand::SetAutoPoll(enabled) => {
+                        actor.auto_poll = enabled;
+                    }
+                    AccountCommand::SetCrawlActive(active) => {
+                        actor.crawl_active = active;
+                    }
+                    AccountCommand::Logout => {
+                        if matches!(actor.auth, PlayerAuth::SSO) {
+                            let _ = actor.events.send(
+                                AccountEvent::SessionReleased {
+                                    session: Box::new(actor.session),
+                                },
+                            );
+                        }
+                        break;
+                    }
+                }
+            }
+            _ = auto_battle_tick.tick() => {
+                actor.try_auto_battle().await;
+            }
+            _ = auto_lure_tick.tick() => {
+                actor.try_auto_lure().await;
+            }
+            _ = poll_tick.tick() => {
+                actor.poll().await;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ready_fresh_target_requires_ninety_percent_fresh() {
+        assert!(ready_fresh_target::<bool>(&[], |_| true).is_none());
+
+        // 8/9 = 88.9% is below the threshold.
+        let mut items = vec![false; 8];
+        items.push(true);
+        assert!(ready_fresh_target(&items, |old| *old).is_none());
+
+        // 9/10 = 90% is enough; the first fresh item is selected.
+        let items = vec![
+            true, false, false, false, false, false, false, false, false, false,
+        ];
+        assert_eq!(ready_fresh_target(&items, |old| *old), Some(false));
+
+        // All old.
+        let items = vec![true; 5];
+        assert!(ready_fresh_target(&items, |old| *old).is_none());
+    }
+
+    #[test]
+    fn attack_log_is_bounded() {
+        let mut log: Vec<u32> = (0..MAX_ATTACK_LOG as u32).collect();
+        log.push(9999);
+        trim_log(&mut log);
+        assert_eq!(log.len(), MAX_ATTACK_LOG);
+        assert_eq!(log.last(), Some(&9999));
+        assert_eq!(log[0], 1);
+    }
+}

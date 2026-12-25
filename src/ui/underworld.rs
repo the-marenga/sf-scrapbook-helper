@@ -10,7 +10,7 @@ use crate::{
     ClassImages,
     config::Config,
     message::{AccountMessage, Message},
-    player::{AccountInfo, AccountStatus},
+    player::{AccountInfo, AccountStatus, LureTarget},
     server::ServerInfo,
 };
 
@@ -20,17 +20,16 @@ pub fn view_underworld<'a>(
     config: &'a Config,
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
-    let _gs = match &player.status {
+    match &player.status {
         AccountStatus::LoggingIn => return text("Loggin in").size(20).into(),
-        AccountStatus::Idle(_, gs) => gs,
-        AccountStatus::Busy(gs, _) => gs,
+        AccountStatus::Idle | AccountStatus::Busy(_) => {}
         AccountStatus::FatalError(err) => {
             return text(format!("Error: {err}")).size(20).into();
         }
         AccountStatus::LoggingInAgain => {
             return text("Logging in player again".to_string()).size(20).into();
         }
-    };
+    }
 
     let Some(info) = &player.underworld_info else {
         return text("Underworld not unlocked yet".to_string())
@@ -196,10 +195,4 @@ pub fn view_underworld<'a>(
     .height(Length::Fill)
     .align_y(Alignment::Start)
     .into()
-}
-
-#[derive(Debug, Clone)]
-pub struct LureTarget {
-    pub uid: u32,
-    pub name: String,
 }
