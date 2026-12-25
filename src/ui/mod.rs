@@ -260,11 +260,55 @@ fn app_bar<'a>(
 }
 
 fn settings_button() -> Element<'static, Message> {
-    button(lucide::settings().size(18.0))
-        .padding(4)
-        .style(button::secondary)
+    button(lucide::settings().size(16.0))
+        .padding([4, 8])
+        .style(style::toolbar_button_style)
         .on_press(Message::Settings(SettingsMessage::ViewSettings))
         .into()
+}
+
+fn back_button(
+    label: &'static str,
+    message: Message,
+) -> Element<'static, Message> {
+    button(row!(lucide::arrow_left().size(16.0), text(label)).spacing(4))
+        .padding([4, 8])
+        .style(style::toolbar_button_style)
+        .on_press(message)
+        .into()
+}
+
+fn subview_header<'a>(
+    title: impl Into<String>,
+    back_message: Message,
+) -> Element<'a, Message> {
+    column![
+        container(
+            row!(
+                back_button("Accounts", back_message),
+                text(title.into()).size(20),
+                space::horizontal(),
+                settings_button(),
+            )
+            .spacing(15)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([10, 16])
+        .width(Length::Fill),
+        rule::horizontal(1).style(style::separator_style),
+    ]
+    .into()
+}
+
+fn subview_back_header(back_message: Message) -> Element<'static, Message> {
+    column![
+        container(back_button("Accounts", back_message))
+            .padding([10, 16])
+            .width(Length::Fill),
+        rule::horizontal(1).style(style::separator_style),
+    ]
+    .into()
 }
 
 pub fn view<'a>(
@@ -334,26 +378,16 @@ pub fn view<'a>(
 fn view_add_account<'a>(
     login_state: &'a LoginState,
 ) -> Element<'a, Message> {
-    let header = row!(
-        button(row!(
-            lucide::arrow_left().size(16.0),
-            text("Accounts")
-        ))
-        .padding(4)
-        .style(button::secondary)
-        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
-        text("Add Account").size(20),
-        space::horizontal(),
-        settings_button(),
+    column!(
+        subview_header(
+            "Add Account",
+            Message::Overview(OverviewMessage::ViewOverview),
+        ),
+        login_state.view()
     )
-    .spacing(15)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .padding(15);
-    column!(header, login_state.view())
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .into()
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .into()
 }
 
 fn view_saved_config<'a>(
@@ -362,27 +396,14 @@ fn view_saved_config<'a>(
     server_url: &'a str,
     name: &'a str,
 ) -> Element<'a, Message> {
-    let header = row!(
-        button(row!(
-            lucide::arrow_left().size(16.0),
-            text("Accounts")
-        ))
-        .padding(4)
-        .style(button::secondary)
-        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
-        text(format!(
+    let header = subview_header(
+        format!(
             "Config · {} ({})",
             titlecase::titlecase(name),
             get_server_code(server_url)
-        ))
-        .size(20),
-        space::horizontal(),
-        settings_button(),
-    )
-    .spacing(15)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .padding(15);
+        ),
+        Message::Overview(OverviewMessage::ViewOverview),
+    );
     let body = container(view_options(config, server_id, name))
         .align_y(Alignment::Center);
     column!(header, body)
@@ -409,35 +430,38 @@ fn view_account<'a>(
                 player: player.ident,
                 page: this_page,
             }))
-            .padding(4)
+            .padding([4, 8])
             .style(if this_page == page {
-                button::primary
+                style::toolbar_active_button_style as fn(&Theme, button::Status) -> button::Style
             } else {
-                button::secondary
+                style::toolbar_button_style
             })
             .into()
     };
 
-    let top = row!(
-        button(row!(
-            lucide::arrow_left().size(16.0),
-            text("Accounts")
-        ))
-        .padding(4)
-        .style(button::secondary)
-        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
-        text(titlecase::titlecase(&player.name).to_string()).size(20),
-        text(get_server_code(&server.ident.url)).size(16),
-        selection(AccountPage::Scrapbook),
-        selection(AccountPage::Underworld),
-        selection(AccountPage::Config),
-        space::horizontal(),
-        settings_button(),
-    )
-    .spacing(15)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .padding(15);
+    let header = column![
+        container(
+            row!(
+                back_button(
+                    "Accounts",
+                    Message::Overview(OverviewMessage::ViewOverview)
+                ),
+                text(titlecase::titlecase(&player.name).to_string()).size(20),
+                text(get_server_code(&server.ident.url)).size(16),
+                selection(AccountPage::Scrapbook),
+                selection(AccountPage::Underworld),
+                selection(AccountPage::Config),
+                space::horizontal(),
+                settings_button(),
+            )
+            .spacing(15)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([10, 16])
+        .width(Length::Fill),
+        rule::horizontal(1).style(style::separator_style),
+    ];
 
     let middle = match page {
         AccountPage::Scrapbook => {
@@ -451,7 +475,7 @@ fn view_account<'a>(
 
     let col_container = container(middle).align_y(Alignment::Center);
 
-    column!(top, col_container)
+    column!(header, col_container)
         .spacing(5)
         .height(Length::Fill)
         .align_x(Alignment::Center)
@@ -640,40 +664,49 @@ fn view_account_settings<'a>(
     login_state: &'a LoginState,
     overview: &'a OverviewState,
 ) -> Element<'a, Message> {
-    let header = row!(
-        button(row!(
-            lucide::arrow_left().size(16.0),
-            text("Accounts")
-        ))
-        .padding(4)
-        .style(button::secondary)
-        .on_press(Message::Overview(
-            OverviewMessage::CloseAccountSettings,
-        )),
-        text("Account Settings").size(20),
-        space::horizontal(),
-        settings_button(),
-    )
-    .spacing(15)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .padding(15);
+    let header = subview_back_header(Message::Overview(
+        OverviewMessage::CloseAccountSettings,
+    ));
 
     let Some(draft) = overview.settings_draft else {
-        let body = column![
-            text("No accounts selected").size(18),
-            button("Back to Overview")
-                .on_press(Message::Overview(
-                    OverviewMessage::CloseAccountSettings,
-                )),
-        ]
-        .spacing(10)
-        .align_x(Alignment::Center)
-        .padding(40);
+        let body = container(
+            column![
+                container(text("Account Settings").size(14))
+                    .padding([10, 14])
+                    .style(style::table_header_style)
+                    .width(Length::Fill),
+                rule::horizontal(1).style(style::separator_style),
+                container(
+                    column![
+                        lucide::users().size(30.0),
+                        text("No accounts selected").size(18),
+                        muted_text(
+                            "Select accounts in the overview to change their settings."
+                        )
+                        .size(12),
+                        button(text("Back to Overview").size(12))
+                            .padding([5, 10])
+                            .style(style::toolbar_accent_button_style)
+                            .on_press(Message::Overview(
+                                OverviewMessage::CloseAccountSettings,
+                            )),
+                    ]
+                    .spacing(10)
+                    .align_x(Alignment::Center)
+                    .padding(24),
+                )
+                .width(Length::Fill),
+            ]
+            .width(Length::Fill),
+        )
+        .style(style::card_style)
+        .width(Length::Fixed(420.0));
         return column![
             header,
             container(body)
+                .width(Length::Fill)
                 .height(Length::Fill)
+                .align_x(Horizontal::Center)
                 .align_y(Alignment::Center)
         ]
         .height(Length::Fill)
@@ -691,75 +724,120 @@ fn view_account_settings<'a>(
         .filter_map(|row| row_config(row, config))
         .collect();
     let skipped = selected_rows.len().saturating_sub(configs.len());
+    let selected_names = selected_rows
+        .iter()
+        .map(|row| titlecase::titlecase(&row.name).to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
 
-    let mut settings_rows = column!().spacing(14).width(Length::Fill);
-    for setting in [
+    let mut summary_row = row!(
+        text("Account Settings").size(14),
+        space::horizontal()
+    )
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    let summary = format!(
+        "{} selected account{}",
+        selected_rows.len(),
+        if selected_rows.len() == 1 { "" } else { "s" }
+    );
+    summary_row = summary_row.push(tip(
+        muted_text(summary).size(12),
+        selected_names,
+    ));
+    if skipped > 0 {
+        let skipped_hint = format!(
+            "{skipped} selected {} no saved config and will be skipped.",
+            if skipped == 1 { "account has" } else { "accounts have" }
+        );
+        summary_row = summary_row.push(tip(
+            row!(
+                lucide::triangle_alert().size(12.0).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().warning.base.color
+                        ),
+                    }
+                ),
+                text(format!("{skipped} skipped")).size(11),
+            )
+            .spacing(4)
+            .align_y(Alignment::Center),
+            skipped_hint,
+        ));
+    }
+    let summary_header = container(summary_row)
+        .padding([10, 14])
+        .style(style::table_header_style)
+        .width(Length::Fill);
+
+    let mut card_body = column!().width(Length::Fill);
+    card_body = card_body.push(summary_header);
+    card_body = card_body.push(rule::horizontal(1).style(style::separator_style));
+    for (index, setting) in [
         BulkSetting::AutoLogin,
         BulkSetting::AutoBattle,
         BulkSetting::AutoLure,
-    ] {
-        settings_rows = settings_rows.push(bulk_setting_row(
-            setting,
-            &configs,
-            draft.get(setting),
-        ));
-    }
-
-    let mut footer = row!()
-        .spacing(6)
-        .align_y(Alignment::Center)
-        .width(Length::Fill);
-    if skipped > 0 {
-        footer = footer.push(
-            muted_text(format!(
-                "{skipped} selected {} skipped (no saved config)",
-                if skipped == 1 { "account" } else { "accounts" }
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if index > 0 {
+            card_body = card_body
+                .push(rule::horizontal(1).style(style::separator_style));
+        }
+        card_body = card_body.push(
+            container(bulk_setting_row(
+                setting,
+                &configs,
+                draft.get(setting),
             ))
-            .size(11),
+            .padding([10, 14])
+            .width(Length::Fill),
         );
     }
-    footer = footer.push(space::horizontal());
-    footer = footer.push(
-        button(text("Cancel").size(12))
-            .padding([4, 8])
-            .style(button::secondary)
-            .on_press(Message::Overview(
-                OverviewMessage::CloseAccountSettings,
-            )),
-    );
+    card_body = card_body.push(rule::horizontal(1).style(style::separator_style));
+
+    let cancel = button(text("Cancel").size(12))
+        .padding([4, 10])
+        .style(style::toolbar_button_style)
+        .on_press(Message::Overview(
+            OverviewMessage::CloseAccountSettings,
+        ));
     let mut apply = button(text("Apply").size(12))
-        .padding([4, 8])
+        .padding([4, 10])
         .style(button::primary);
     if draft.is_dirty() {
         apply = apply.on_press(Message::Overview(
             OverviewMessage::ApplyAccountSettings,
         ));
     }
-    footer = footer.push(apply);
+    let footer = container(
+        row!(space::horizontal(), cancel, apply)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
+    card_body = card_body.push(footer);
 
-    let summary = format!(
-        "{} selected account{}",
-        selected_rows.len(),
-        if selected_rows.len() == 1 { "" } else { "s" }
-    );
-    let settings_column = column![
-        muted_text(summary).size(12),
-        settings_rows,
-        rule::horizontal(1).style(style::separator_style),
-        footer,
-    ]
-    .spacing(16)
-    .width(Length::Fixed(520.0));
+    let card = container(card_body)
+        .style(style::card_style)
+        .width(Length::Fixed(560.0));
 
     column![
         header,
-        container(settings_column)
+        container(card)
+            .width(Length::Fill)
             .height(Length::Fill)
-            .align_y(Alignment::Start)
             .align_x(Horizontal::Center)
+            .align_y(Alignment::Start)
             .padding([20, 16])
     ]
     .height(Length::Fill)
+    .width(Length::Fill)
     .align_x(Alignment::Center)
     .into()
 }
@@ -769,21 +847,35 @@ fn bulk_setting_row<'a>(
     configs: &[&CharacterConfig],
     current: TriChange,
 ) -> Element<'a, Message> {
-    let label = match setting {
-        BulkSetting::AutoLogin => "Automatically login on startup",
-        BulkSetting::AutoBattle => "Enable auto-battle on login",
-        BulkSetting::AutoLure => "Enable auto-lure on login",
+    let (label, hint) = match setting {
+        BulkSetting::AutoLogin => (
+            "Auto-login",
+            "Logs in automatically when the helper starts.",
+        ),
+        BulkSetting::AutoBattle => (
+            "Auto-battle",
+            "Changes online accounts now; saved for the next login.",
+        ),
+        BulkSetting::AutoLure => (
+            "Auto-lure",
+            "Changes online accounts now; saved for the next login.",
+        ),
     };
     let summary = setting_summary(configs.iter().copied(), setting);
-    let mixed = matches!(summary, Some(SettingSummary::Mixed { .. }));
+    let mixed_counts = match summary {
+        Some(SettingSummary::Mixed { enabled, disabled }) => {
+            Some((enabled, disabled))
+        }
+        _ => None,
+    };
     let allow_on = !matches!(summary, Some(SettingSummary::AllEnabled(_)))
         || current == TriChange::Disable;
     let allow_off = !matches!(summary, Some(SettingSummary::AllDisabled(_)))
         || current == TriChange::Enable;
 
     let mut right = row!().spacing(6).align_y(Alignment::Center);
-    if mixed {
-        right = right.push(
+    if let Some((enabled, disabled)) = mixed_counts {
+        right = right.push(tip(
             container(
                 row!(
                     lucide::triangle_alert().size(11.0).style(
@@ -800,7 +892,11 @@ fn bulk_setting_row<'a>(
             )
             .padding([1, 6])
             .style(style::neutral_badge_style),
-        );
+            format!(
+                "{enabled} enabled, {disabled} disabled across {} accounts",
+                enabled + disabled
+            ),
+        ));
     }
     right = right.push(tri_choice(
         "On",
@@ -822,7 +918,7 @@ fn bulk_setting_row<'a>(
     ));
 
     row!(
-        text(label).size(13),
+        tip(text(label).size(13), hint),
         space::horizontal(),
         right,
     )
@@ -848,10 +944,12 @@ fn tri_choice<'a>(
     let button = button(text(label).size(12))
         .padding([4, 12])
         .style(style);
-    if enabled || selected {
+    if selected {
+        tip(button.on_press(message), "Click again to leave unchanged")
+    } else if enabled {
         button.on_press(message).into()
     } else {
-        button.into()
+        tip(button, "Current value for all selected accounts")
     }
 }
 
@@ -1444,34 +1542,30 @@ fn table_row<'a>(
 }
 
 fn view_overview_empty_hint() -> Element<'static, Message> {
-    let header = row!(
-        button(row!(
-            lucide::arrow_left().size(16.0),
-            text("Accounts")
-        ))
-        .padding(4)
-        .style(button::secondary)
-        .on_press(Message::Overview(OverviewMessage::ViewOverview)),
-        text("Account").size(20),
-        space::horizontal(),
-        settings_button(),
-    )
-    .spacing(15)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .padding(15);
+    let header = subview_header(
+        "Account",
+        Message::Overview(OverviewMessage::ViewOverview),
+    );
     let body = column![
         text("This account is no longer available").size(18),
-        button("Back to Overview")
+        button(text("Back to Overview").size(12))
+            .padding([5, 10])
+            .style(style::toolbar_accent_button_style)
             .on_press(Message::Overview(OverviewMessage::ViewOverview)),
     ]
     .spacing(15)
     .align_x(Alignment::Center)
     .padding(40);
-    column!(header, container(body).align_y(Alignment::Center))
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .into()
+    column![
+        header,
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Center)
+    ]
+    .height(Length::Fill)
+    .align_x(Alignment::Center)
+    .into()
 }
 
 const CHECK_WIDTH: f32 = 24.0;
