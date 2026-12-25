@@ -17,7 +17,7 @@ use crate::overview::{ActionSelection, OverviewAction, OverviewState};
 use crate::{
     AccountIdent, AccountPage, ClassImages, View,
     config::{AvailableTheme, Config},
-    crawler::CrawlingOrder,
+    domain::crawl_queue::CrawlingOrder,
     get_server_code,
     login::LoginState,
     message::{
@@ -328,8 +328,8 @@ fn view_overview<'a>(
             CrawlingStatus::Waiting => "Waiting".into(),
             CrawlingStatus::Restoring => "Restoring".into(),
             CrawlingStatus::CrawlingFailed(_) => "Error".into(),
-            CrawlingStatus::Crawling { que, .. } => {
-                let lock = que;
+            CrawlingStatus::Crawling { job, .. } => {
+                let lock = &job.que;
                 let remaining = lock.count_remaining();
                 if remaining == 0 {
                     "Finished".into()
@@ -587,15 +587,10 @@ pub fn view_crawling<'a>(
     let sid = server.ident.id;
 
     match &server.crawling {
-        CrawlingStatus::Crawling {
-            threads,
-            que,
-            player_info,
-            ..
-        } => {
-            let lock = que;
+        CrawlingStatus::Crawling { threads, job, .. } => {
+            let lock = &job.que;
             let remaining = lock.count_remaining();
-            let crawled = player_info.len();
+            let crawled = job.hof.player_info.len();
             let total = remaining + crawled;
 
             let progress_text = text(format!(

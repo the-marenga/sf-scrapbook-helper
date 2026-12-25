@@ -1,6 +1,5 @@
-mod backup;
-pub mod config;
 pub mod crawler;
+pub mod domain;
 pub mod fs_util;
 pub mod login;
 pub mod message;
@@ -9,16 +8,25 @@ pub mod player;
 pub mod server;
 pub mod ui;
 
+pub use domain::backup;
+pub use domain::config;
+pub use domain::crawl_queue::{
+    CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder, FailureOutcome,
+    PagePlayer, WorkerQue,
+};
+pub use domain::hof::{CharacterInfo, HofIndex};
+pub use domain::ids::{AccountID, AccountIdent, QueID, ServerID};
+pub use domain::ranking::{AttackTarget, calc_per_player_count, find_best};
+
 use std::{
-    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    collections::HashMap,
     hash::{Hash, Hasher},
-    sync::{Arc, atomic::AtomicU64},
+    sync::Arc,
     time::Duration,
 };
 
-use chrono::{NaiveDate, Utc};
-use config::{AccountConfig, Config};
-use crawler::{CrawlAction, CrawlerState, CrawlingOrder, WorkerQue};
+use crawler::CrawlerState;
+use domain::config::{AccountConfig, Config};
 use iced::{
     Alignment, Element, Length, Subscription, Task, Theme,
     futures::{Stream, stream},
@@ -34,14 +42,10 @@ use log4rs::{
     encode::pattern::PatternEncoder,
 };
 use login::{LoginState, LoginType, PlayerAuth, SSOStatus};
-use nohash_hasher::{IntMap, IntSet};
-use player::{AccountInfo, AccountStatus, ScrapbookInfo};
-use serde::{Deserialize, Serialize};
+use player::{AccountInfo, AccountStatus};
+use serde::Deserialize;
 use server::{CrawlingStatus, ServerInfo, Servers};
-use sf_api::{
-    gamestate::{character::Class, unlockables::EquipmentIdent},
-    sso::SSOProvider,
-};
+use sf_api::{gamestate::character::Class, sso::SSOProvider};
 use tokio::time::sleep;
 
 use crate::{
@@ -355,46 +359,6 @@ fn get_server_code(server: &str) -> String {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
-pub struct CharacterInfo {
-    equipment: Vec<EquipmentIdent>,
-    name: String,
-    uid: u32,
-    level: u16,
-    #[serde(skip)]
-    stats: Option<u32>,
-    #[serde(skip)]
-    fetch_date: Option<NaiveDate>,
-    #[serde(skip)]
-    class: Option<Class>,
-}
-
-impl CharacterInfo {
-    pub fn is_old(&self) -> bool {
-        self.fetch_date.unwrap_or_default() < Utc::now().date_naive()
-    }
-}
-
-impl PartialOrd for CharacterInfo {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CharacterInfo {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        match self.level.cmp(&other.level) {
-            core::cmp::Ordering::Equal => {}
-            ord => return ord.reverse(),
-        }
-        match self.name.cmp(&other.name) {
-            core::cmp::Ordering::Equal => {}
-            ord => return ord,
-        }
-        self.uid.cmp(&other.uid)
-    }
-}
-
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
@@ -595,105 +559,6 @@ impl App {
     }
 }
 
-pub fn calc_per_player_count(
-    player_info: &HashMap<
-        u32,
-        CharacterInfo,
-        std::hash::BuildHasherDefault<nohash_hasher::NoHashHasher<u32>>,
-    >,
-    equipment: &HashMap<
-        EquipmentIdent,
-        HashSet<u32, ahash::RandomState>,
-        ahash::RandomState,
-    >,
-    scrapbook: &HashSet<EquipmentIdent>,
-    si: &ScrapbookInfo,
-    blacklist_th: usize,
-) -> IntMap<u32, usize> {
-    let mut per_player_counts = IntMap::default();
-    per_player_counts.reserve(player_info.len());
-
-    for (eq, players) in equipment.iter() {
-        if scrapbook.contains(eq) || eq.model_id >= 100 {
-            continue;
-        }
-        for player in players.iter() {
-            *per_player_counts.entry(*player).or_insert(0) += 1;
-        }
-    }
-
-    per_player_counts.retain(|a, _| {
-        let Some(info) = player_info.get(a) else {
-            return false;
-        };
-
-        if info.level > si.max_level {
-            return false;
-        }
-
-        if info.stats.unwrap_or_default() > si.max_attributes {
-            return false;
-        }
-
-        if let Some((_, lost)) = si.blacklist.get(&info.uid)
-            && *lost >= blacklist_th.max(1)
-        {
-            return false;
-        }
-        true
-    });
-    per_player_counts
-}
-
-macro_rules! impl_unique_id {
-    ($type:ty) => {
-        impl $type {
-            fn new() -> Self {
-                static COUNTER: AtomicU64 = AtomicU64::new(0);
-                Self(COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
-            }
-        }
-    };
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
-pub struct ServerID(u64);
-
-impl std::fmt::Display for ServerID {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_fmt(format_args!("server-{}", self.0))
-    }
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
-pub struct QueID(u64);
-impl_unique_id!(QueID);
-
-#[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
-pub struct AccountID(u64);
-impl_unique_id!(AccountID);
-
-impl std::fmt::Display for AccountID {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_fmt(format_args!("character-{}", self.0))
-    }
-}
-
-#[derive(Debug, Hash, PartialEq, Eq, Copy, Clone)]
-pub struct AccountIdent {
-    server_id: ServerID,
-    account: AccountID,
-}
-
-impl std::fmt::Display for AccountIdent {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_fmt(format_args!(
-            "character-{}@{}",
-            self.account.0, self.server_id.0
-        ))
-    }
-}
-
 impl ServerInfo {
     pub fn set_threads(
         &mut self,
@@ -742,56 +607,6 @@ impl ServerInfo {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
-pub struct AttackTarget {
-    missing: usize,
-    info: CharacterInfo,
-}
-impl AttackTarget {
-    fn is_old(&self) -> bool {
-        self.info.is_old()
-    }
-}
-
-fn find_best(
-    per_player_counts: &IntMap<u32, usize>,
-    player_info: &IntMap<u32, CharacterInfo>,
-    max_out: usize,
-    invalid: &HashSet<&str>,
-) -> Vec<AttackTarget> {
-    // Prune the counts to make computation faster
-    let mut max = 1;
-    let mut counts = [(); 10].map(|_| vec![]);
-    for (player, count) in per_player_counts.iter().map(|a| (*a.0, *a.1)) {
-        if max_out == 1 && count < max || count == 0 {
-            continue;
-        }
-        max = max.max(count);
-        counts[(count - 1).clamp(0, 9)].push(player);
-    }
-
-    let mut best_players = Vec::new();
-    for (count, players) in counts.iter().enumerate().rev() {
-        best_players.extend(
-            players
-                .iter()
-                .flat_map(|a| player_info.get(a))
-                .filter(|a| !invalid.contains(&a.name.as_str()))
-                .map(|a| AttackTarget {
-                    missing: count + 1,
-                    info: a.to_owned(),
-                }),
-        );
-        if best_players.len() >= max_out {
-            break;
-        }
-    }
-    best_players.sort_by(|a, b| b.cmp(a));
-    best_players.truncate(max_out);
-
-    best_players
-}
-
 fn top_bar(
     center: Element<Message>,
     back: Option<Message>,
@@ -826,67 +641,6 @@ fn top_bar(
     .align_y(Alignment::Center)
     .padding(15)
     .into()
-}
-
-pub fn handle_new_char_info(
-    char: CharacterInfo,
-    equipment: &mut HashMap<
-        EquipmentIdent,
-        HashSet<u32, ahash::RandomState>,
-        ahash::RandomState,
-    >,
-    player_info: &mut IntMap<u32, CharacterInfo>,
-    naked: &mut BTreeMap<u16, IntSet<u32>>,
-) {
-    let player_entry = player_info.entry(char.uid);
-
-    const EQ_CUTOFF: usize = 4;
-
-    match player_entry {
-        Entry::Occupied(mut old) => {
-            // We have already seen this player. We have to remove the old info
-            // and add the updated info
-            let old_info = old.get();
-            for eq in &old_info.equipment {
-                if let Some(x) = equipment.get_mut(eq) {
-                    x.remove(&old_info.uid);
-                }
-            }
-            for eq in char.equipment.clone() {
-                equipment
-                    .entry(eq)
-                    .and_modify(|a| {
-                        a.insert(char.uid);
-                    })
-                    .or_insert_with(|| HashSet::from_iter([char.uid]));
-            }
-
-            if old_info.equipment.len() < EQ_CUTOFF {
-                naked.entry(old_info.level).and_modify(|a| {
-                    a.remove(&old_info.uid);
-                });
-            }
-
-            if char.equipment.len() < EQ_CUTOFF && char.level >= 100 {
-                naked.entry(char.level).or_default().insert(char.uid);
-            }
-            old.insert(char);
-        }
-        Entry::Vacant(v) => {
-            for eq in char.equipment.clone() {
-                equipment
-                    .entry(eq)
-                    .and_modify(|a| {
-                        a.insert(char.uid);
-                    })
-                    .or_insert_with(|| HashSet::from_iter([char.uid]));
-            }
-            if char.equipment.len() < EQ_CUTOFF && char.level >= 100 {
-                naked.entry(char.level).or_default().insert(char.uid);
-            }
-            v.insert(char);
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -973,155 +727,4 @@ async fn check_update() -> Result<bool, Box<dyn std::error::Error + Send + Sync>
         should_update = own_version < git_version;
     }
     Ok(should_update)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sf_api::gamestate::items::EquipmentSlot;
-
-    fn test_char(
-        uid: u32,
-        name: &str,
-        level: u16,
-        equipment_count: usize,
-    ) -> CharacterInfo {
-        CharacterInfo {
-            equipment: (0..equipment_count)
-                .map(|i| EquipmentIdent {
-                    class: None,
-                    typ: EquipmentSlot::Hat,
-                    model_id: i as u16,
-                    color: 0,
-                })
-                .collect(),
-            name: name.to_string(),
-            uid,
-            level,
-            stats: None,
-            fetch_date: None,
-            class: None,
-        }
-    }
-
-    type EquipmentIndex = HashMap<
-        EquipmentIdent,
-        HashSet<u32, ahash::RandomState>,
-        ahash::RandomState,
-    >;
-
-    #[test]
-    fn naked_index_requires_min_level_both_on_insert_and_update() {
-        let mut equipment: EquipmentIndex = Default::default();
-        let mut player_info = IntMap::default();
-        let mut naked = BTreeMap::new();
-
-        // New under-equipped characters below level 100 are not indexed.
-        let low_new = test_char(1, "low-new", 99, 0);
-        handle_new_char_info(
-            low_new, &mut equipment, &mut player_info, &mut naked,
-        );
-        assert!(!naked.values().any(|set| set.contains(&1)));
-
-        // The same happens when an existing player is updated to a low level.
-        let low_updated = test_char(1, "low-new", 98, 0);
-        handle_new_char_info(
-            low_updated, &mut equipment, &mut player_info, &mut naked,
-        );
-        assert!(!naked.values().any(|set| set.contains(&1)));
-
-        // Level 100+ characters are indexed on both insert and update.
-        let high_new = test_char(2, "high-new", 100, 0);
-        handle_new_char_info(
-            high_new, &mut equipment, &mut player_info, &mut naked,
-        );
-        assert!(naked.get(&100).is_some_and(|set| set.contains(&2)));
-
-        let low_before = test_char(3, "grows-up", 50, 0);
-        handle_new_char_info(
-            low_before, &mut equipment, &mut player_info, &mut naked,
-        );
-        assert!(!naked.values().any(|set| set.contains(&3)));
-        let high_updated = test_char(3, "grows-up", 101, 0);
-        handle_new_char_info(
-            high_updated, &mut equipment, &mut player_info, &mut naked,
-        );
-        assert!(naked.get(&101).is_some_and(|set| set.contains(&3)));
-    }
-
-    #[test]
-    fn naked_index_moves_and_removes_players_when_equipment_changes() {
-        let mut equipment: EquipmentIndex = Default::default();
-        let mut player_info = IntMap::default();
-        let mut naked = BTreeMap::new();
-
-        handle_new_char_info(
-            test_char(1, "p1", 120, 0),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        assert!(naked.get(&120).is_some_and(|set| set.contains(&1)));
-
-        // Level change while still under-equipped moves the player's bucket.
-        handle_new_char_info(
-            test_char(1, "p1", 121, 0),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        assert!(!naked.get(&120).is_some_and(|set| set.contains(&1)));
-        assert!(naked.get(&121).is_some_and(|set| set.contains(&1)));
-
-        // Equipping enough items removes them from the naked index.
-        handle_new_char_info(
-            test_char(1, "p1", 121, 4),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        assert!(!naked.get(&121).is_some_and(|set| set.contains(&1)));
-
-        // ...and unequipping brings them back under their new level.
-        handle_new_char_info(
-            test_char(1, "p1", 122, 0),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        assert!(naked.get(&122).is_some_and(|set| set.contains(&1)));
-        assert!(equipment.values().all(|players| !players.contains(&1)));
-    }
-
-    #[test]
-    fn equipment_index_replaces_old_items_on_update() {
-        let mut equipment: EquipmentIndex = Default::default();
-        let mut player_info = IntMap::default();
-        let mut naked = BTreeMap::new();
-
-        handle_new_char_info(
-            test_char(1, "p1", 150, 4),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        assert_eq!(equipment.len(), 4);
-        assert!(player_info.contains_key(&1));
-
-        handle_new_char_info(
-            test_char(1, "p1", 150, 2),
-            &mut equipment,
-            &mut player_info,
-            &mut naked,
-        );
-        // Old four items must no longer point at the player; new two do.
-        assert!(
-            equipment
-                .values()
-                .all(|players| !players.contains(&1) || players.len() == 1)
-        );
-        let indexed: usize =
-            equipment.values().filter(|p| p.contains(&1)).count();
-        assert_eq!(indexed, 2);
-    }
 }

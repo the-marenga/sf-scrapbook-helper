@@ -26,17 +26,15 @@ pub(super) fn update_best(
     };
 
     let CrawlingStatus::Crawling {
-        que,
+        job,
         threads,
         crawler,
-        player_info,
-        equipment,
-        naked,
         ..
     } = &mut server.crawling
     else {
         return Task::none();
     };
+    let CrawlJobState { que, hof, .. } = job;
 
     let Some(account) = server.accounts.get_mut(&ident.account) else {
         return Task::none();
@@ -57,11 +55,12 @@ pub(super) fn update_best(
 
     if let Some(si) = &mut account.scrapbook_info {
         let per_player_counts = calc_per_player_count(
-            player_info, equipment, &si.scrapbook.items, si,
-            config.blacklist_threshold,
+            hof, &si.scrapbook.items, si.max_level, si.max_attributes,
+            &si.blacklist, config.blacklist_threshold,
         );
-        let mut best_players =
-            find_best(&per_player_counts, player_info, result_limit, &invalid);
+        let mut best_players = find_best(
+            &per_player_counts, &hof.player_info, result_limit, &invalid,
+        );
 
         best_players.sort_by(|a, b| {
             b.missing
@@ -87,12 +86,12 @@ pub(super) fn update_best(
 
     if let Some(ui) = &mut account.underworld_info {
         ui.best.clear();
-        'a: for (_, players) in naked.range(..=ui.max_level).rev() {
+        'a: for (_, players) in hof.naked.range(..=ui.max_level).rev() {
             for player in players.iter() {
                 if ui.best.len() >= result_limit {
                     break 'a;
                 }
-                let Some(info) = player_info.get(player) else {
+                let Some(info) = hof.player_info.get(player) else {
                     continue;
                 };
                 if info.is_old()
@@ -126,7 +125,7 @@ pub(super) fn update_best(
 
     account.last_updated = Local::now();
 
-    if (has_old || player_info.is_empty()) && *threads == 0 {
+    if (has_old || hof.player_info.is_empty()) && *threads == 0 {
         return server.set_threads(1, &config.base_name);
     }
     Task::none()
@@ -243,12 +242,11 @@ pub fn update(
                 page: AccountPage::Scrapbook,
             };
 
-            let CrawlingStatus::Crawling { last_update, .. } = &server.crawling
-            else {
+            let CrawlingStatus::Crawling { job, .. } = &server.crawling else {
                 return Task::none();
             };
 
-            if account.last_updated < *last_update {
+            if account.last_updated < job.last_update {
                 let ident = account.ident;
                 return update_best(servers, config, ident, false);
             }
@@ -751,15 +749,11 @@ pub fn update(
                 return Task::none();
             };
 
-            let CrawlingStatus::Crawling {
-                player_info,
-                equipment,
-                que,
-                ..
-            } = &server.crawling
-            else {
+            let CrawlingStatus::Crawling { job, .. } = &server.crawling else {
                 return Task::none();
             };
+            let que = &job.que;
+            let hof = &job.hof;
 
             let Some(si) = &account.scrapbook_info else {
                 return Task::none();
@@ -769,8 +763,8 @@ pub fn update(
             let mut scrapbook = si.scrapbook.items.clone();
 
             let mut per_player_counts = calc_per_player_count(
-                player_info, equipment, &scrapbook, si,
-                config.blacklist_threshold,
+                hof, &scrapbook, si.max_level, si.max_attributes,
+                &si.blacklist, config.blacklist_threshold,
             );
 
             let mut target_list = Vec::new();
@@ -788,7 +782,7 @@ pub fn update(
                     if scrapbook.contains(eq) {
                         continue;
                     }
-                    let Some(players) = equipment.get(eq) else {
+                    let Some(players) = hof.equipment.get(eq) else {
                         continue;
                     };
                     // We decrease the new equipment count of all players,
@@ -802,8 +796,9 @@ pub fn update(
 
                 scrapbook.extend(info.equipment);
                 target_list.push(info.name);
-                let best_players =
-                    find_best(&per_player_counts, player_info, 1, &invalid);
+                let best_players = find_best(
+                    &per_player_counts, &hof.player_info, 1, &invalid,
+                );
                 best = best_players.into_iter().next();
             }
             return iced::clipboard::write(target_list.join("/"));

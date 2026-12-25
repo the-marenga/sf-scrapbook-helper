@@ -1,29 +1,28 @@
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::BTreeMap,
     error::Error,
     path::{Path, PathBuf},
 };
 
 use async_compression::tokio::write::ZlibEncoder;
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use log::{debug, warn};
-use nohash_hasher::{IntMap, IntSet};
 use serde::{Deserialize, Serialize};
-use sf_api::gamestate::unlockables::EquipmentIdent;
 use tokio::{
     io::{AsyncWriteExt, BufReader},
     task::yield_now,
 };
 
-use crate::{
-    CharacterInfo, CrawlingOrder, CrawlingStatus, QueID, WorkerQue,
-    handle_new_char_info,
+use crate::domain::{
+    crawl_queue::{CrawlJobState, CrawlingOrder, WorkerQue},
+    hof::{CharacterInfo, HofIndex},
+    ids::QueID,
 };
 
 pub async fn restore_backup(
     backup: Option<Box<ZHofBackup>>,
     total_pages: usize,
-) -> RestoreData {
+) -> CrawlJobState {
     if backup.is_none() {
         debug!("Reset crawling progress");
     } else {
@@ -48,99 +47,52 @@ pub async fn restore_backup(
         }),
     };
 
-    let que_id = QueID::new();
-    let mut todo_pages = new_info.todo_pages;
-    let invalid_pages = new_info.invalid_pages;
-    let todo_accounts = new_info.todo_accounts;
-    let invalid_accounts = new_info.invalid_accounts;
-    let order = new_info.order;
+    let ZHofBackup {
+        mut todo_pages,
+        invalid_pages,
+        todo_accounts,
+        invalid_accounts,
+        order,
+        characters,
+        lvl_skipped_accounts,
+        guild_skipped_accounts,
+        only_in_guild,
+        min_level,
+        max_level,
+        ..
+    } = *new_info;
 
+    let que_id = QueID::new();
     order.apply_order(&mut todo_pages);
 
-    let mut equipment = Default::default();
-    let mut player_info = Default::default();
-    let mut naked = Default::default();
-
-    for (idx, char) in new_info.characters.into_iter().enumerate() {
+    let mut hof = HofIndex::default();
+    for (idx, character) in characters.into_iter().enumerate() {
         if idx % 10_001 == 10_000 {
             // This loop can take a few seconds, so we make sure this does
             // not block the ui by yielding after a bit
             yield_now().await;
         }
-        handle_new_char_info(
-            char, &mut equipment, &mut player_info, &mut naked,
-        );
+        hof.insert(character);
     }
 
-    RestoreData {
+    let que = WorkerQue {
         que_id,
-        player_info,
-        equipment,
         todo_pages,
         invalid_pages,
         todo_accounts,
         invalid_accounts,
         order,
-        naked,
-        lvl_skipped_accounts: new_info.lvl_skipped_accounts,
-        guild_skipped_accounts: new_info.guild_skipped_accounts,
-        only_in_guild: new_info.only_in_guild,
-        min_level: new_info.min_level,
-        max_level: new_info.max_level,
-    }
-}
+        in_flight_pages: vec![],
+        in_flight_accounts: Default::default(),
+        lvl_skipped_accounts,
+        guild_skipped_accounts,
+        only_in_guild,
+        min_level,
+        max_level,
+        self_init: false,
+    };
 
-#[derive(Debug, Clone)]
-pub struct RestoreData {
-    pub que_id: QueID,
-    pub player_info: IntMap<u32, CharacterInfo>,
-    pub naked: BTreeMap<u16, IntSet<u32>>,
-    pub equipment: HashMap<
-        EquipmentIdent,
-        HashSet<u32, ahash::RandomState>,
-        ahash::RandomState,
-    >,
-    pub todo_pages: Vec<usize>,
-    pub invalid_pages: Vec<usize>,
-    pub todo_accounts: Vec<String>,
-    pub invalid_accounts: Vec<String>,
-    pub order: CrawlingOrder,
-    pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    pub only_in_guild: bool,
-    pub min_level: u32,
-    pub max_level: u32,
-}
-
-impl RestoreData {
-    pub fn into_status(self) -> CrawlingStatus {
-        CrawlingStatus::Crawling {
-            que_id: self.que_id,
-            threads: 0,
-            que: WorkerQue {
-                que_id: self.que_id,
-                todo_pages: self.todo_pages,
-                invalid_pages: self.invalid_pages,
-                todo_accounts: self.todo_accounts,
-                invalid_accounts: self.invalid_accounts,
-                order: self.order,
-                in_flight_pages: vec![],
-                in_flight_accounts: Default::default(),
-                max_level: self.max_level,
-                min_level: self.min_level,
-                lvl_skipped_accounts: self.lvl_skipped_accounts,
-                guild_skipped_accounts: self.guild_skipped_accounts,
-                only_in_guild: self.only_in_guild,
-                self_init: false,
-            },
-            player_info: self.player_info,
-            equipment: self.equipment,
-            naked: self.naked,
-            last_update: Local::now(),
-            crawler: None,
-            recent_failures: vec![],
-        }
-    }
+    CrawlJobState::new(que, hof)
 }
 
 pub async fn get_newest_backup(
@@ -213,6 +165,33 @@ fn backup_path(ident: &str) -> PathBuf {
 }
 
 impl ZHofBackup {
+    /// Snapshot the current crawl job for saving. In-flight work is folded
+    /// back into the todo lists.
+    pub fn from_job(job: &CrawlJobState) -> Self {
+        let mut backup = ZHofBackup {
+            todo_pages: job.que.todo_pages.to_owned(),
+            invalid_pages: job.que.invalid_pages.to_owned(),
+            todo_accounts: job.que.todo_accounts.to_owned(),
+            invalid_accounts: job.que.invalid_accounts.to_owned(),
+            order: job.que.order,
+            export_time: Some(Utc::now()),
+            characters: job.hof.player_info.values().cloned().collect(),
+            lvl_skipped_accounts: job.que.lvl_skipped_accounts.clone(),
+            guild_skipped_accounts: job.que.guild_skipped_accounts.clone(),
+            only_in_guild: job.que.only_in_guild,
+            min_level: job.que.min_level,
+            max_level: job.que.max_level,
+        };
+
+        for acc in &job.que.in_flight_accounts {
+            backup.todo_accounts.push(acc.to_string());
+        }
+        for page in &job.que.in_flight_pages {
+            backup.todo_pages.push(*page);
+        }
+        backup
+    }
+
     pub async fn write(
         &self,
         ident: &str,
@@ -387,5 +366,128 @@ mod tests {
             .filter(|n| n.to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "leftovers: {leftovers:?}");
+    }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    fn sample_character() -> CharacterInfo {
+        CharacterInfo {
+            equipment: vec![],
+            name: "Alice".to_string(),
+            uid: 7,
+            level: 150,
+            stats: Some(123),
+            fetch_date: None,
+            class: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_builds_crawl_job_state_and_index() {
+        let mut backup = ZHofBackup {
+            todo_pages: vec![3, 1, 2],
+            invalid_pages: vec![9],
+            todo_accounts: vec!["Bob".to_string()],
+            invalid_accounts: vec!["1234".to_string()],
+            order: CrawlingOrder::BottomUp,
+            export_time: None,
+            characters: vec![sample_character()],
+            lvl_skipped_accounts: BTreeMap::from([(
+                5,
+                vec!["Low".to_string()],
+            )]),
+            guild_skipped_accounts: BTreeMap::from([]),
+            only_in_guild: true,
+            min_level: 10,
+            max_level: 200,
+        };
+        backup.order = CrawlingOrder::BottomUp;
+
+        let job = restore_backup(Some(Box::new(backup)), 0).await;
+
+        assert_eq!(job.que.todo_pages, vec![1, 2, 3]);
+        assert_eq!(job.que.invalid_pages, vec![9]);
+        assert_eq!(job.que.todo_accounts, vec!["Bob".to_string()]);
+        assert_eq!(job.que.invalid_accounts, vec!["1234".to_string()]);
+        assert_eq!(job.que.order, CrawlingOrder::BottomUp);
+        assert!(job.que.only_in_guild);
+        assert_eq!(job.que.min_level, 10);
+        assert_eq!(job.que.max_level, 200);
+        assert!(job.que.in_flight_pages.is_empty());
+        assert!(job.que.in_flight_accounts.is_empty());
+        assert!(!job.que.self_init);
+        assert!(job.hof.player_info.contains_key(&7));
+        assert!(job.hof.naked.get(&150).is_some_and(|s| s.contains(&7)));
+        assert!(job.recent_failures.is_empty());
+
+        // Missing backup creates a fresh page queue for the server.
+        let fresh = restore_backup(None, 4).await;
+        assert_eq!(fresh.que.todo_pages.len(), 4);
+        assert_eq!(fresh.que.max_level, 9999);
+        assert_eq!(fresh.que.min_level, 0);
+        assert!(!fresh.que.only_in_guild);
+        assert!(fresh.hof.player_info.is_empty());
+    }
+
+    #[tokio::test]
+    async fn from_job_folds_in_flight_work_into_backup() {
+        let que = WorkerQue {
+            que_id: QueID::new(),
+            todo_pages: vec![1],
+            todo_accounts: vec!["Todo".to_string()],
+            invalid_pages: vec![8],
+            invalid_accounts: vec!["123".to_string()],
+            in_flight_pages: vec![2, 3],
+            in_flight_accounts: ["Flight".to_string()].into_iter().collect(),
+            order: CrawlingOrder::TopDown,
+            lvl_skipped_accounts: BTreeMap::from([(
+                5,
+                vec!["Low".to_string()],
+            )]),
+            guild_skipped_accounts: BTreeMap::from([]),
+            only_in_guild: true,
+            min_level: 10,
+            max_level: 200,
+            self_init: false,
+        };
+        let mut hof = HofIndex::default();
+        hof.insert(sample_character());
+        let job = CrawlJobState::new(que, hof);
+
+        let backup = ZHofBackup::from_job(&job);
+
+        assert_eq!(backup.todo_pages, vec![1, 2, 3]);
+        assert_eq!(
+            backup.todo_accounts,
+            vec!["Todo".to_string(), "Flight".to_string()]
+        );
+        assert_eq!(backup.invalid_pages, vec![8]);
+        assert_eq!(backup.invalid_accounts, vec!["123".to_string()]);
+        assert_eq!(backup.order, CrawlingOrder::TopDown);
+        assert!(backup.only_in_guild);
+        assert_eq!(backup.min_level, 10);
+        assert_eq!(backup.max_level, 200);
+        assert_eq!(backup.characters.len(), 1);
+        assert_eq!(backup.characters[0].uid, 7);
+        assert!(backup.export_time.is_some());
+    }
+
+    #[test]
+    fn legacy_backup_json_missing_new_fields_uses_defaults() {
+        let legacy = r#"{"export_time":null,"characters":[]}"#;
+        let backup: ZHofBackup = serde_json::from_str(legacy).unwrap();
+        assert!(backup.todo_pages.is_empty());
+        assert!(backup.invalid_pages.is_empty());
+        assert!(backup.todo_accounts.is_empty());
+        assert!(backup.invalid_accounts.is_empty());
+        assert_eq!(backup.order, CrawlingOrder::Random);
+        assert!(!backup.only_in_guild);
+        assert_eq!(backup.min_level, 0);
+        assert_eq!(backup.max_level, 9999);
+        assert!(backup.lvl_skipped_accounts.is_empty());
+        assert!(backup.guild_skipped_accounts.is_empty());
     }
 }

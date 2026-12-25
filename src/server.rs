@@ -1,17 +1,13 @@
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    hash::Hasher,
-};
+use std::{collections::HashMap, hash::Hasher};
 
-use chrono::{DateTime, Local};
-use nohash_hasher::{IntMap, IntSet};
-use sf_api::{
-    gamestate::unlockables::EquipmentIdent, session::ServerConnection,
-};
+use sf_api::session::ServerConnection;
 
 use crate::{
-    AccountID, AccountIdent, CharacterInfo, QueID, ServerID,
-    crawler::{CrawlAction, CrawlerHandle, WorkerQue},
+    crawler::CrawlerHandle,
+    domain::{
+        crawl_queue::CrawlJobState,
+        ids::{AccountID, AccountIdent, ServerID},
+    },
     player::AccountInfo,
 };
 
@@ -22,20 +18,20 @@ pub enum CrawlingStatus {
     Restoring,
     CrawlingFailed(String),
     Crawling {
-        que_id: QueID,
         threads: usize,
-        que: WorkerQue,
-        player_info: IntMap<u32, CharacterInfo>,
-        equipment: HashMap<
-            EquipmentIdent,
-            HashSet<u32, ahash::RandomState>,
-            ahash::RandomState,
-        >,
-        naked: BTreeMap<u16, IntSet<u32>>,
-        last_update: DateTime<Local>,
         crawler: Option<CrawlerHandle>,
-        recent_failures: Vec<CrawlAction>,
+        job: CrawlJobState,
     },
+}
+
+impl CrawlingStatus {
+    pub fn from_restore(job: CrawlJobState) -> Self {
+        CrawlingStatus::Crawling {
+            threads: 0,
+            crawler: None,
+            job,
+        }
+    }
 }
 
 pub struct ServerInfo {
