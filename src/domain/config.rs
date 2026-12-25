@@ -108,42 +108,24 @@ impl Config {
         name: &str,
         og_server: ServerID,
     ) -> Option<&CharacterConfig> {
-        let mut res = None;
-
-        let lower_name = name.to_lowercase();
-        for acc in &self.accounts {
-            match acc {
-                AccountConfig::Regular {
-                    name,
-                    server,
-                    config,
-                    ..
-                } => {
-                    if ServerIdent::new(server).id != og_server {
-                        continue;
-                    }
-                    if name.to_lowercase().trim() != lower_name.trim() {
-                        continue;
-                    }
-                    res = Some(config);
-                    break;
-                }
-                AccountConfig::SF { characters, .. } => {
-                    for c in characters {
-                        if ServerIdent::new(&c.ident.server).id != og_server {
-                            continue;
-                        }
-                        if c.ident.name.to_lowercase().trim()
-                            != lower_name.trim()
-                        {
-                            continue;
-                        }
-                        res = Some(&c.config);
-                    }
-                }
+        let lower_name = name.trim().to_lowercase();
+        self.accounts.iter().find_map(|acc| match acc {
+            AccountConfig::Regular {
+                name,
+                server,
+                config,
+                ..
+            } => (ServerIdent::new(server).id == og_server
+                && name.trim().to_lowercase() == lower_name)
+                .then_some(config),
+            AccountConfig::SF { characters, .. } => {
+                characters.iter().find_map(|c| {
+                    (ServerIdent::new(&c.ident.server).id == og_server
+                        && c.ident.name.trim().to_lowercase() == lower_name)
+                        .then_some(&c.config)
+                })
             }
-        }
-        res
+        })
     }
 
     pub fn get_char_conf_mut(
@@ -151,42 +133,24 @@ impl Config {
         name: &str,
         og_server: ServerID,
     ) -> Option<&mut CharacterConfig> {
-        let mut res = None;
-
-        let lower_name = name.to_lowercase();
-        for acc in &mut self.accounts {
-            match acc {
-                AccountConfig::Regular {
-                    name,
-                    server,
-                    config,
-                    ..
-                } => {
-                    if ServerIdent::new(server).id != og_server {
-                        continue;
-                    }
-                    if name.to_lowercase().trim() != lower_name.trim() {
-                        continue;
-                    }
-                    res = Some(config);
-                    break;
-                }
-                AccountConfig::SF { characters, .. } => {
-                    for c in characters {
-                        if ServerIdent::new(&c.ident.server).id != og_server {
-                            continue;
-                        }
-                        if c.ident.name.to_lowercase().trim()
-                            != lower_name.trim()
-                        {
-                            continue;
-                        }
-                        res = Some(&mut c.config);
-                    }
-                }
+        let lower_name = name.trim().to_lowercase();
+        self.accounts.iter_mut().find_map(|acc| match acc {
+            AccountConfig::Regular {
+                name,
+                server,
+                config,
+                ..
+            } => (ServerIdent::new(server).id == og_server
+                && name.trim().to_lowercase() == lower_name)
+                .then_some(config),
+            AccountConfig::SF { characters, .. } => {
+                characters.iter_mut().find_map(|c| {
+                    (ServerIdent::new(&c.ident.server).id == og_server
+                        && c.ident.name.trim().to_lowercase() == lower_name)
+                        .then_some(&mut c.config)
+                })
             }
-        }
-        res
+        })
     }
 
     pub fn write(&self) -> Result<(), Box<dyn std::error::Error>> {
@@ -465,31 +429,7 @@ pub enum AvailableTheme {
 #[allow(clippy::to_string_trait_impl)]
 impl ToString for AvailableTheme {
     fn to_string(&self) -> String {
-        use AvailableTheme::*;
-        match self {
-            Light => Theme::Light,
-            Dark => Theme::Dark,
-            Dracula => Theme::Dracula,
-            Nord => Theme::Nord,
-            SolarizedLight => Theme::SolarizedLight,
-            SolarizedDark => Theme::SolarizedDark,
-            GruvboxLight => Theme::GruvboxLight,
-            GruvboxDark => Theme::GruvboxDark,
-            CatppuccinLatte => Theme::CatppuccinLatte,
-            CatppuccinFrappe => Theme::CatppuccinFrappe,
-            CatppuccinMacchiato => Theme::CatppuccinMacchiato,
-            CatppuccinMocha => Theme::CatppuccinMocha,
-            TokyoNight => Theme::TokyoNight,
-            TokyoNightStorm => Theme::TokyoNightStorm,
-            TokyoNightLight => Theme::TokyoNightLight,
-            KanagawaWave => Theme::KanagawaWave,
-            KanagawaDragon => Theme::KanagawaDragon,
-            KanagawaLotus => Theme::KanagawaLotus,
-            Moonfly => Theme::Moonfly,
-            Nightfly => Theme::Nightfly,
-            Oxocarbon => Theme::Oxocarbon,
-        }
-        .to_string()
+        self.theme().to_string()
     }
 }
 

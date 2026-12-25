@@ -1,6 +1,6 @@
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Arc, RwLock},
 };
 
@@ -74,59 +74,28 @@ impl HofIndex {
     /// Insert or update a character in the player, equipment, and naked
     /// indexes.
     pub fn insert(&mut self, character: CharacterInfo) {
-        let player_entry = self.player_info.entry(character.uid);
-
-        match player_entry {
-            Entry::Occupied(mut old) => {
-                // We have already seen this player. We have to remove the old
-                // info and add the updated info.
-                let old_info = old.get();
-                for eq in &old_info.equipment {
-                    if let Some(players) = self.equipment.get_mut(eq) {
-                        players.remove(&old_info.uid);
-                    }
+        if let Some(old_info) = self.player_info.remove(&character.uid) {
+            for eq in &old_info.equipment {
+                if let Some(players) = self.equipment.get_mut(eq) {
+                    players.remove(&old_info.uid);
                 }
-                for eq in character.equipment.clone() {
-                    self.equipment
-                        .entry(eq)
-                        .and_modify(|players| {
-                            players.insert(character.uid);
-                        })
-                        .or_insert_with(|| HashSet::from_iter([character.uid]));
-                }
-
-                if old_info.equipment.len() < EQ_CUTOFF {
-                    self.naked.entry(old_info.level).and_modify(|players| {
-                        players.remove(&old_info.uid);
-                    });
-                }
-
-                if is_naked(&character) {
-                    self.naked
-                        .entry(character.level)
-                        .or_default()
-                        .insert(character.uid);
-                }
-                old.insert(character);
             }
-            Entry::Vacant(vacant) => {
-                for eq in character.equipment.clone() {
-                    self.equipment
-                        .entry(eq)
-                        .and_modify(|players| {
-                            players.insert(character.uid);
-                        })
-                        .or_insert_with(|| HashSet::from_iter([character.uid]));
-                }
-                if is_naked(&character) {
-                    self.naked
-                        .entry(character.level)
-                        .or_default()
-                        .insert(character.uid);
-                }
-                vacant.insert(character);
+            if old_info.equipment.len() < EQ_CUTOFF
+                && let Some(players) = self.naked.get_mut(&old_info.level)
+            {
+                players.remove(&old_info.uid);
             }
         }
+        for eq in character.equipment.clone() {
+            self.equipment.entry(eq).or_default().insert(character.uid);
+        }
+        if is_naked(&character) {
+            self.naked
+                .entry(character.level)
+                .or_default()
+                .insert(character.uid);
+        }
+        self.player_info.insert(character.uid, character);
     }
 
     pub fn is_empty(&self) -> bool {

@@ -65,20 +65,6 @@ pub(super) struct AccountCriteria {
     pub underworld_max_level: Option<u16>,
 }
 
-#[derive(Debug)]
-pub(super) enum AccountEvent {
-    Snapshot(Box<AccountInfo>),
-    Criteria(AccountCriteria),
-    PreferenceChanged {
-        ident: AccountIdent,
-        auto_battle: Option<bool>,
-        auto_lure: Option<bool>,
-    },
-    SessionReleased {
-        session: Box<Session>,
-    },
-}
-
 pub struct AccountInit {
     pub ident: AccountIdent,
     pub server_id: ServerID,
@@ -272,19 +258,13 @@ impl AccountActor {
     }
 
     fn emit_snapshot(&self) {
-        let _ =
-            self.events
-                .send(RuntimeInput::Account(AccountEvent::Snapshot(Box::new(
-                    self.snapshot(),
-                ))));
+        let _ = self
+            .events
+            .send(RuntimeInput::Snapshot(Box::new(self.snapshot())));
     }
 
     fn emit_criteria(&self) {
-        let _ =
-            self.events
-                .send(RuntimeInput::Account(AccountEvent::Criteria(
-                    self.criteria(),
-                )));
+        let _ = self.events.send(RuntimeInput::Criteria(self.criteria()));
     }
 
     fn is_idle(&self) -> bool {
@@ -601,26 +581,24 @@ pub(super) async fn run_account(
                         if let Some(si) = &mut actor.scrapbook_info {
                             si.auto_battle = state;
                             actor.emit_snapshot();
-                            let _ = actor.events.send(RuntimeInput::Account(
-                                AccountEvent::PreferenceChanged {
+                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
                                     ident: actor.ident,
                                     auto_battle: Some(state),
                                     auto_lure: None,
                                 },
-                            ));
+                            );
                         }
                     }
                     AccountCommand::SetAutoLure(state) => {
                         if let Some(ui) = &mut actor.underworld_info {
                             ui.auto_lure = state;
                             actor.emit_snapshot();
-                            let _ = actor.events.send(RuntimeInput::Account(
-                                AccountEvent::PreferenceChanged {
+                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
                                     ident: actor.ident,
                                     auto_battle: None,
                                     auto_lure: Some(state),
                                 },
-                            ));
+                            );
                         }
                     }
                     AccountCommand::SetBest {
@@ -643,11 +621,10 @@ pub(super) async fn run_account(
                     }
                     AccountCommand::Logout => {
                         if matches!(actor.auth, PlayerAuth::SSO) {
-                            let _ = actor.events.send(RuntimeInput::Account(
-                                AccountEvent::SessionReleased {
+                            let _ = actor.events.send(RuntimeInput::SessionReleased {
                                     session: Box::new(actor.session),
                                 },
-                            ));
+                            );
                         }
                         break;
                     }

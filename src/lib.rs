@@ -137,45 +137,28 @@ impl std::fmt::Debug for ClassIconData {
 
 const CLASS_ICON_BASE: &str = "https://files.marenga.dev/sfgame/assets/icons/";
 
-const ALL_CLASSES: [Class; 13] = [
-    Class::Warrior,
-    Class::Mage,
-    Class::Scout,
-    Class::Assassin,
-    Class::BattleMage,
-    Class::Berserker,
-    Class::DemonHunter,
-    Class::Druid,
-    Class::Bard,
-    Class::Necromancer,
-    Class::Paladin,
-    Class::PlagueDoctor,
-    Class::BloodWeaver,
+const CLASS_ICONS: [(Class, &str); 13] = [
+    (Class::Warrior, "1_warrior_icon.png"),
+    (Class::Mage, "2_mage_icon.png"),
+    (Class::Scout, "3_scout_icon.png"),
+    (Class::Assassin, "4_assassin_icon.png"),
+    (Class::BattleMage, "5_battlemage_icon.png"),
+    (Class::Berserker, "6_berserker_icon.png"),
+    (Class::DemonHunter, "7_demonhunter_icon.png"),
+    (Class::Druid, "8_druid_icon.png"),
+    (Class::Bard, "9_bard_icon.png"),
+    (Class::Necromancer, "10_necromancer_icon.png"),
+    (Class::Paladin, "11_paladin_icon.png"),
+    (Class::PlagueDoctor, "12_plaguedoctor_icon.png"),
+    (Class::BloodWeaver, "13_bloodweaver_icon.png"),
 ];
-
-fn class_icon_file(class: Class) -> &'static str {
-    match class {
-        Class::Warrior => "1_warrior_icon.png",
-        Class::Mage => "2_mage_icon.png",
-        Class::Scout => "3_scout_icon.png",
-        Class::Assassin => "4_assassin_icon.png",
-        Class::BattleMage => "5_battlemage_icon.png",
-        Class::Berserker => "6_berserker_icon.png",
-        Class::DemonHunter => "7_demonhunter_icon.png",
-        Class::Druid => "8_druid_icon.png",
-        Class::Bard => "9_bard_icon.png",
-        Class::Necromancer => "10_necromancer_icon.png",
-        Class::Paladin => "11_paladin_icon.png",
-        Class::PlagueDoctor => "12_plaguedoctor_icon.png",
-        Class::BloodWeaver => "13_bloodweaver_icon.png",
-    }
-}
 
 async fn fetch_class_icon(
     client: &reqwest::Client,
     class: Class,
+    file: &str,
 ) -> Option<ClassIconData> {
-    let url = format!("{CLASS_ICON_BASE}{}", class_icon_file(class));
+    let url = format!("{CLASS_ICON_BASE}{file}");
     let resp = match client.get(&url).send().await {
         Ok(resp) => resp,
         Err(e) => {
@@ -228,9 +211,9 @@ async fn fetch_class_images() -> Vec<ClassIconData> {
         }
     };
 
-    let tasks = ALL_CLASSES.into_iter().map(|class| {
+    let tasks = CLASS_ICONS.into_iter().map(|(class, file)| {
         let client = client.clone();
-        async move { fetch_class_icon(&client, class).await }
+        async move { fetch_class_icon(&client, class, file).await }
     });
     iced::futures::future::join_all(tasks)
         .await

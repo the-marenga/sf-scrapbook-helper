@@ -14,9 +14,7 @@ use tokio::{
 };
 
 use super::{
-    account::{
-        AccountCommand, AccountCriteria, AccountEvent, AccountInit, run_account,
-    },
+    account::{AccountCommand, AccountCriteria, AccountInit, run_account},
     auth,
     crawler::{self, CrawlCommand, CrawlEvent},
 };
@@ -29,7 +27,7 @@ use crate::{
         ranking::{calc_per_player_count, find_best},
     },
     message::{AccountMessage, CrawlingMessage, LoginMessage},
-    player::PlayerAuth,
+    player::{AccountInfo, PlayerAuth},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -161,7 +159,16 @@ pub enum Command {
 }
 
 pub(super) enum RuntimeInput {
-    Account(AccountEvent),
+    Snapshot(Box<AccountInfo>),
+    Criteria(AccountCriteria),
+    PreferenceChanged {
+        ident: AccountIdent,
+        auto_battle: Option<bool>,
+        auto_lure: Option<bool>,
+    },
+    SessionReleased {
+        session: Box<Session>,
+    },
     Crawl(CrawlEvent),
     Ui(Message),
 }
@@ -174,6 +181,14 @@ pub struct RuntimeHandle {
 impl RuntimeHandle {
     pub fn send(&self, command: Command) {
         let _ = self.commands.send(command);
+    }
+
+    pub fn account(&self, ident: AccountIdent, command: AccountCommand) {
+        self.send(Command::Account { ident, command });
+    }
+
+    pub fn crawl(&self, server: ServerID, command: CrawlCommand) {
+        self.send(Command::Crawl { server, command });
     }
 }
 
@@ -729,53 +744,51 @@ impl Runtime {
         messages: &mut Vec<Message>,
     ) {
         match input {
-            RuntimeInput::Account(event) => match event {
-                AccountEvent::Snapshot(snapshot) => {
-                    let snapshot = *snapshot;
-                    if self.accounts.contains_key(&snapshot.ident) {
-                        messages.push(Message::Account(
-                            AccountMessage::Snapshot(Box::new(snapshot)),
-                        ));
+            RuntimeInput::Snapshot(snapshot) => {
+                let snapshot = *snapshot;
+                if self.accounts.contains_key(&snapshot.ident) {
+                    messages.push(Message::Account(AccountMessage::Snapshot(
+                        Box::new(snapshot),
+                    )));
+                }
+            }
+            RuntimeInput::Criteria(criteria) => {
+                let ident = criteria.ident;
+                let server = criteria.server_id;
+                if self.accounts.contains_key(&ident) {
+                    self.criteria.insert(ident, criteria);
+                    if self.crawlers.contains_key(&server) {
+                        self.send_account(
+                            ident,
+                            AccountCommand::SetCrawlActive(true),
+                        );
+                    }
+                    if let Some(msg) = self.rank_account(ident, false) {
+                        messages.push(msg);
                     }
                 }
-                AccountEvent::Criteria(criteria) => {
-                    let ident = criteria.ident;
-                    let server = criteria.server_id;
-                    if self.accounts.contains_key(&ident) {
-                        self.criteria.insert(ident, criteria);
-                        if self.crawlers.contains_key(&server) {
-                            self.send_account(
-                                ident,
-                                AccountCommand::SetCrawlActive(true),
-                            );
-                        }
-                        if let Some(msg) = self.rank_account(ident, false) {
-                            messages.push(msg);
-                        }
-                    }
-                }
-                AccountEvent::PreferenceChanged {
-                    ident,
-                    auto_battle,
-                    auto_lure,
-                } => {
-                    if self.accounts.contains_key(&ident) {
-                        messages.push(Message::Account(
-                            AccountMessage::PreferenceChanged {
-                                ident,
-                                auto_battle,
-                                auto_lure,
-                            },
-                        ));
-                    }
-                }
-                AccountEvent::SessionReleased { session, .. } => {
-                    let entry = self.import_store.push(*session);
-                    messages.push(Message::Login(
-                        LoginMessage::ImportEntryAdded(entry),
+            }
+            RuntimeInput::PreferenceChanged {
+                ident,
+                auto_battle,
+                auto_lure,
+            } => {
+                if self.accounts.contains_key(&ident) {
+                    messages.push(Message::Account(
+                        AccountMessage::PreferenceChanged {
+                            ident,
+                            auto_battle,
+                            auto_lure,
+                        },
                     ));
                 }
-            },
+            }
+            RuntimeInput::SessionReleased { session } => {
+                let entry = self.import_store.push(*session);
+                messages.push(Message::Login(LoginMessage::ImportEntryAdded(
+                    entry,
+                )));
+            }
             RuntimeInput::Crawl(event) => match event {
                 CrawlEvent::HofBatch {
                     server,
