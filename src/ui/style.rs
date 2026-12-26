@@ -268,6 +268,41 @@ pub fn toolbar_accent_button_style(
     }
 }
 
+pub fn table_action_button_style(
+    theme: &Theme,
+    status: button::Status,
+) -> button::Style {
+    let palette = theme.extended_palette();
+    let (background, border_color, text_color) = match status {
+        button::Status::Active => (
+            Some(Background::Color(palette.background.weak.color)),
+            palette.background.strong.color,
+            palette.background.base.text.scale_alpha(0.85),
+        ),
+        button::Status::Hovered | button::Status::Pressed => (
+            Some(Background::Color(palette.primary.weak.color)),
+            palette.primary.base.color.scale_alpha(0.6),
+            palette.primary.weak.text,
+        ),
+        button::Status::Disabled => (
+            None,
+            palette.background.strong.color.scale_alpha(0.5),
+            palette.background.base.text.scale_alpha(0.3),
+        ),
+    };
+    button::Style {
+        background,
+        text_color,
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 5.0.into(),
+        },
+        shadow: Shadow::default(),
+        ..Default::default()
+    }
+}
+
 pub fn toolbar_active_button_style(
     theme: &Theme,
     _status: button::Status,

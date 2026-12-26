@@ -270,7 +270,6 @@ pub enum View {
 pub enum AccountPage {
     Scrapbook,
     Underworld,
-    Config,
 }
 
 fn get_server_code(server: &str) -> String {

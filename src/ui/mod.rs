@@ -3,14 +3,14 @@ use iced::{
     Alignment, Element, Font, Length, Padding, Theme,
     alignment::Horizontal,
     widget::{
-        self, button, checkbox, column, combo_box, container, mouse_area,
+        self, Image, button, checkbox, column, combo_box, container, mouse_area,
         pick_list, progress_bar, row, rule, space, text, text_input, tooltip,
     },
 };
 use iced_aw::number_input;
 use iced_fonts::lucide;
 use num_format::ToFormattedString;
-use options::view_options;
+use options::{account_config_modal_content, view_options};
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::{
@@ -32,6 +32,7 @@ use crate::{
         SortSpec, TriChange, build_rows, row_config, setting_summary,
         visible_rows,
     },
+    player::{AccountInfo, AccountStatus},
     server::{CrawlingStatus, ServerIdent, ServerInfo, Servers},
 };
 
@@ -330,6 +331,34 @@ pub fn view<'a>(
             true,
             Some(Message::Settings(SettingsMessage::CloseSettings)),
         )
+    } else if overview.account_config_open
+        && let View::Account { ident, .. } = current_view
+        && let Some((server, player)) = servers.get_ident(ident)
+    {
+        modal::modal(
+            view,
+            account_config_modal_content(
+                config,
+                server.ident.id,
+                &player.name,
+            ),
+            true,
+            Some(Message::Account(AccountMessage::SetAccountConfig {
+                open: false,
+            })),
+        )
+    } else if overview.crawler_settings_open
+        && let View::Account { ident, .. } = current_view
+        && let Some(server) = servers.get(&ident.server_id)
+    {
+        modal::modal(
+            view,
+            crawler_modal_content(server, config),
+            true,
+            Some(Message::Account(AccountMessage::SetCrawlerSettings {
+                open: false,
+            })),
+        )
     } else if matches!(current_view, View::Overview) {
         if login_state.add_account_open {
             let add_overlay =
@@ -408,11 +437,443 @@ fn view_saved_config<'a>(
         Message::Overview(OverviewMessage::ViewOverview),
     );
     let body = container(view_options(config, server_id, name))
-        .align_y(Alignment::Center);
-    column!(header, body)
-        .spacing(10)
+        .padding([12, 16])
+        .width(Length::Fill)
         .height(Length::Fill)
-        .align_x(Alignment::Center)
+        .align_y(Alignment::Start);
+    column!(header, body).height(Length::Fill).into()
+}
+
+fn account_status_indicator(player: &AccountInfo) -> Option<Element<'static, Message>> {
+    let muted = |content: &'static str| {
+        text(content).size(12).style(|theme: &Theme| text::Style {
+            color: Some(style::muted_color(theme)),
+        })
+    };
+    match &player.status {
+        AccountStatus::Idle => None,
+        AccountStatus::LoggingIn => Some(
+            row!(
+                lucide::loader().size(14.0),
+                muted("Logging in"),
+            )
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        AccountStatus::LoggingInAgain => Some(
+            row!(
+                lucide::loader().size(14.0),
+                muted("Logging in again"),
+            )
+            .spacing(5)
+            .align_y(Alignment::Center)
+            .into(),
+        ),
+        AccountStatus::Busy(label) => Some(tip(
+            row!(
+                lucide::loader_circle().size(14.0),
+                muted("Busy"),
+            )
+            .spacing(5)
+            .align_y(Alignment::Center),
+            label.clone(),
+        )),
+        AccountStatus::FatalError(error) => Some(tip(
+            row!(
+                lucide::triangle_alert().size(14.0).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().danger.base.color
+                        ),
+                    }
+                ),
+                text("Error").size(12).style(|theme: &Theme| text::Style {
+                    color: Some(theme.extended_palette().danger.base.color),
+                }),
+            )
+            .spacing(5)
+            .align_y(Alignment::Center),
+            error.clone(),
+        )),
+    }
+}
+
+fn crawler_panel<'a>(
+    server: &'a ServerInfo,
+    config: &'a Config,
+) -> Element<'a, Message> {
+    let status: Element<'a, Message> = match &server.crawling {
+        CrawlingStatus::Waiting => row!(
+            lucide::hourglass()
+                .size(13.0)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(style::muted_color(theme)),
+                }),
+            muted_text("Crawler waiting").size(12),
+        )
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+        CrawlingStatus::Restoring => row!(
+            lucide::refresh_cw()
+                .size(13.0)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(style::muted_color(theme)),
+                }),
+            muted_text("Loading server data...").size(12),
+        )
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .into(),
+        CrawlingStatus::CrawlingFailed(error) => tip(
+            row!(
+                lucide::triangle_alert().size(13.0).style(
+                    |theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().danger.base.color
+                        ),
+                    }
+                ),
+                text("Crawling failed").size(12).style(|theme: &Theme| {
+                    text::Style {
+                        color: Some(
+                            theme.extended_palette().danger.base.color,
+                        ),
+                    }
+                }),
+            )
+            .spacing(6)
+            .align_y(Alignment::Center),
+            error.clone(),
+        ),
+        CrawlingStatus::Crawling { view } => {
+            let remaining = view.remaining;
+            let crawled = view.crawled;
+            let total = crawled + remaining;
+            if remaining == 0 {
+                row!(
+                    lucide::circle_check().size(13.0).style(
+                        |theme: &Theme| text::Style {
+                            color: Some(
+                                theme.extended_palette().success.base.color
+                            ),
+                        }
+                    ),
+                    muted_text(format!(
+                        "HoF complete · {}",
+                        crawled.to_formatted_string(&config.num_format)
+                    ))
+                    .size(12),
+                )
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into()
+            } else {
+                row!(
+                    lucide::loader_circle().size(13.0).style(
+                        |theme: &Theme| text::Style {
+                            color: Some(
+                                theme.extended_palette().primary.base.color
+                            ),
+                        }
+                    ),
+                    text(format!(
+                        "Fetched {}/{}",
+                        crawled.to_formatted_string(&config.num_format),
+                        total.to_formatted_string(&config.num_format)
+                    ))
+                    .size(12),
+                )
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .into()
+            }
+        }
+    };
+
+    let gear = tip(
+        icon_button(
+            lucide::settings().size(14.0),
+            Message::Account(AccountMessage::SetCrawlerSettings {
+                open: true,
+            }),
+        ),
+        "Crawler settings",
+    );
+
+    let mut panel = column!(
+        row!(status, space::horizontal(), gear)
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .spacing(5)
+    .width(Length::Fill);
+
+    if let CrawlingStatus::Crawling { view } = &server.crawling
+        && view.remaining > 0
+    {
+        let total = view.crawled + view.remaining;
+        if total > 0 {
+            panel = panel.push(
+                container(
+                    progress_bar(0.0..=total as f32, view.crawled as f32)
+                        .girth(Length::Fixed(8.0)),
+                )
+                .width(Length::Fill),
+            );
+        }
+    }
+
+    panel.into()
+}
+
+fn crawler_modal_content<'a>(
+    server: &'a ServerInfo,
+    config: &'a Config,
+) -> Element<'a, Message> {
+    let sid = server.ident.id;
+    let header = container(
+        row!(
+            text("Crawler Settings").size(14),
+            space::horizontal(),
+            muted_text(get_server_code(&server.ident.url)).size(12),
+        )
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .padding([10, 14])
+    .style(style::table_header_style)
+    .width(Length::Fill);
+
+    let setting_row = |label: &'static str,
+                       hint: &'static str,
+                       control: Element<'a, Message>|
+     -> Element<'a, Message> {
+        row!(
+            text(label).size(12),
+            help_icon(hint),
+            space::horizontal(),
+            container(control)
+                .width(Length::Fixed(190.0))
+                .align_x(Horizontal::Right),
+        )
+        .spacing(6)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
+    };
+
+    let mut body_col = column!().spacing(12).width(Length::Fill);
+    let mut footer_actions: Vec<Element<'a, Message>> = Vec::new();
+
+    match &server.crawling {
+        CrawlingStatus::Crawling { view } => {
+            let remaining = view.remaining;
+            let crawled = view.crawled;
+            let total = crawled + remaining;
+            let percent = if total > 0 {
+                ((crawled as f32 / total as f32) * 100.0).round() as u32
+            } else {
+                0
+            };
+            let mut progress_block = column!(
+                row!(
+                    muted_text("Crawler progress").size(12),
+                    space::horizontal(),
+                    text(format!(
+                        "{} / {} · {percent}%",
+                        crawled.to_formatted_string(&config.num_format),
+                        total.to_formatted_string(&config.num_format),
+                    ))
+                    .size(12),
+                )
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            )
+            .spacing(6)
+            .width(Length::Fill);
+            if total > 0 {
+                progress_block = progress_block.push(
+                    container(
+                        progress_bar(0.0..=total as f32, crawled as f32)
+                            .girth(Length::Fixed(8.0)),
+                    )
+                    .width(Length::Fill),
+                );
+            }
+            body_col = body_col.push(progress_block);
+            body_col = body_col
+                .push(rule::horizontal(1).style(style::separator_style));
+
+            let order_picker = pick_list(
+                [
+                    CrawlingOrder::Random,
+                    CrawlingOrder::TopDown,
+                    CrawlingOrder::BottomUp,
+                ],
+                Some(view.order),
+                move |new| {
+                    Message::Crawling(CrawlingMessage::OrderChange {
+                        server: sid,
+                        new,
+                    })
+                },
+            );
+            body_col = body_col.push(setting_row(
+                "Crawl order",
+                "Order used to fetch Hall of Fame pages during a crawl.",
+                order_picker.width(Length::Fill).into(),
+            ));
+
+            let old_max = view.max_level;
+            let old_min = view.min_level;
+            let min_input =
+                number_input(&view.min_level, 0..=9999u32, move |nv| {
+                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
+                        server: sid,
+                        min: nv,
+                        max: old_max,
+                    })
+                });
+            body_col = body_col.push(setting_row(
+                "Min level",
+                "Only include players at or above this level.",
+                min_input.into(),
+            ));
+
+            let max_input =
+                number_input(&view.max_level, 0..=9999u32, move |nv| {
+                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
+                        server: sid,
+                        min: old_min,
+                        max: nv,
+                    })
+                });
+            body_col = body_col.push(setting_row(
+                "Max level",
+                "Only include players at or below this level.",
+                max_input.into(),
+            ));
+
+            body_col = body_col.push(
+                row!(
+                    checkbox(view.only_in_guild)
+                        .label("Only players in a guild")
+                        .on_toggle(move |only_in_guild| {
+                            Message::Crawling(
+                                CrawlingMessage::CrawlerSetOnlyInGuild {
+                                    server: sid,
+                                    only_in_guild,
+                                },
+                            )
+                        }),
+                    help_icon(
+                        "Only include players who are currently in a guild."
+                    ),
+                )
+                .spacing(4)
+                .align_y(Alignment::Center),
+            );
+
+            footer_actions.push(tip(
+                button(text("Clear HoF").size(12))
+                    .padding([4, 10])
+                    .style(style::toolbar_danger_button_style)
+                    .on_press(Message::Crawling(CrawlingMessage::ClearHof(
+                        sid,
+                    ))),
+                "Discard local crawl progress and start over from the server's player list.",
+            ));
+            footer_actions.push(tip(
+                button(text("Save HoF").size(12))
+                    .padding([4, 10])
+                    .style(style::toolbar_button_style)
+                    .on_press(Message::Crawling(CrawlingMessage::SaveHoF(
+                        sid,
+                    ))),
+                "Save the current crawl progress to a local HoF backup.",
+            ));
+        }
+        CrawlingStatus::Waiting => {
+            body_col = body_col.push(
+                muted_text("Crawler is waiting for player data.").size(12),
+            );
+        }
+        CrawlingStatus::Restoring => {
+            body_col = body_col.push(
+                row!(
+                    lucide::refresh_cw().size(13.0),
+                    muted_text("Loading server data...").size(12),
+                )
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        CrawlingStatus::CrawlingFailed(error) => {
+            body_col = body_col.push(
+                column!(
+                    row!(
+                        lucide::triangle_alert().size(13.0).style(
+                            |theme: &Theme| text::Style {
+                                color: Some(
+                                    theme
+                                        .extended_palette()
+                                        .danger
+                                        .base
+                                        .color
+                                ),
+                            }
+                        ),
+                        text("Crawling failed").size(12),
+                    )
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                    muted_text(error.clone()).size(11),
+                )
+                .spacing(4),
+            );
+        }
+    }
+
+    let done = button(text("Done").size(12))
+        .padding([4, 10])
+        .style(button::primary)
+        .on_press(Message::Account(AccountMessage::SetCrawlerSettings {
+            open: false,
+        }));
+    let mut footer_row = row!().spacing(8).align_y(Alignment::Center);
+    for action in footer_actions {
+        footer_row = footer_row.push(action);
+    }
+    footer_row = footer_row.push(space::horizontal()).push(done);
+    let footer = container(footer_row.width(Length::Fill))
+        .padding([10, 14])
+        .width(Length::Fill);
+
+    let card = container(
+        column![
+            header,
+            rule::horizontal(1).style(style::separator_style),
+            container(body_col).padding([12, 14]).width(Length::Fill),
+            rule::horizontal(1).style(style::separator_style),
+            footer,
+        ]
+        .width(Length::Fill),
+    )
+    .style(style::modal_card_style)
+    .width(Length::Fixed(460.0));
+
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
+        .padding(20)
+        .style(style::modal_scrim_style)
         .into()
 }
 
@@ -428,7 +889,7 @@ fn view_account<'a>(
     };
 
     let selection = |this_page: AccountPage| -> Element<Message> {
-        button(text(format!("{this_page:?}")))
+        button(text(format!("{this_page:?}")).size(12))
             .on_press(Message::Account(AccountMessage::ViewSubPage {
                 player: player.ident,
                 page: this_page,
@@ -442,29 +903,43 @@ fn view_account<'a>(
             .into()
     };
 
-    let header = column![
-        container(
+    let mut header_row = row!(
+        back_button(
+            "Accounts",
+            Message::Overview(OverviewMessage::ViewOverview)
+        ),
+        text(titlecase::titlecase(&player.name).to_string()).size(18),
+        muted_text(get_server_code(&server.ident.url)).size(13),
+    )
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    if let Some(status) = account_status_indicator(player) {
+        header_row = header_row.push(status);
+    }
+    header_row = header_row
+        .push(space::horizontal())
+        .push(
             row!(
-                back_button(
-                    "Accounts",
-                    Message::Overview(OverviewMessage::ViewOverview)
-                ),
-                text(titlecase::titlecase(&player.name).to_string()).size(20),
-                text(get_server_code(&server.ident.url)).size(16),
                 selection(AccountPage::Scrapbook),
                 selection(AccountPage::Underworld),
-                selection(AccountPage::Config),
-                space::horizontal(),
-                settings_button(),
             )
-            .spacing(15)
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
+            .spacing(6)
+            .align_y(Alignment::Center),
         )
-        .padding([10, 16])
-        .width(Length::Fill),
-        rule::horizontal(1).style(style::separator_style),
-    ];
+        .push(tip(
+            icon_button(
+                lucide::sliders_vertical().size(15.0),
+                Message::Account(AccountMessage::SetAccountConfig {
+                    open: true,
+                }),
+            ),
+            "Account configuration",
+        ));
+
+    let header = container(header_row)
+        .padding([8, 16])
+        .width(Length::Fill);
 
     let middle = match page {
         AccountPage::Scrapbook => {
@@ -473,16 +948,19 @@ fn view_account<'a>(
         AccountPage::Underworld => {
             view_underworld(server, player, config, class_images)
         }
-        AccountPage::Config => view_options(config, server.ident.id, &player.name),
     };
 
-    let col_container = container(middle).align_y(Alignment::Center);
-
-    column!(header, col_container)
-        .spacing(5)
-        .height(Length::Fill)
-        .align_x(Alignment::Center)
-        .into()
+    column![
+        header,
+        rule::horizontal(1).style(style::separator_style),
+        container(middle)
+            .padding([12, 16])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(Alignment::Start),
+    ]
+    .height(Length::Fill)
+    .into()
 }
 
 fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
@@ -1690,6 +2168,112 @@ fn tip<'a>(
     .into()
 }
 
+fn table_action_button<'a>(
+    icon: impl Into<Element<'a, Message>>,
+    message: Message,
+) -> Element<'a, Message> {
+    button(icon)
+        .padding([4, 7])
+        .style(style::table_action_button_style)
+        .on_press(message)
+        .into()
+}
+
+fn class_name(class: sf_api::gamestate::character::Class) -> &'static str {
+    use sf_api::gamestate::character::Class;
+    match class {
+        Class::Warrior => "Warrior",
+        Class::Mage => "Mage",
+        Class::Scout => "Scout",
+        Class::Assassin => "Assassin",
+        Class::BattleMage => "Battle Mage",
+        Class::Berserker => "Berserker",
+        Class::DemonHunter => "Demon Hunter",
+        Class::Druid => "Druid",
+        Class::Bard => "Bard",
+        Class::Necromancer => "Necromancer",
+        Class::Paladin => "Paladin",
+        Class::PlagueDoctor => "Plague Doctor",
+        Class::BloodWeaver => "Blood Weaver",
+    }
+}
+
+fn class_cell<'a>(
+    class: Option<sf_api::gamestate::character::Class>,
+    images: &'a ClassImages,
+    width: f32,
+) -> Element<'a, Message> {
+    let content: Element<'a, Message> = match class
+        .and_then(|class| images.get_handle(class))
+    {
+        Some(handle) => Image::new(handle)
+            .width(Length::Fixed(22.0))
+            .height(Length::Fixed(22.0))
+            .content_fit(iced::ContentFit::ScaleDown)
+            .into(),
+        None => lucide::users()
+            .size(14.0)
+            .style(|theme: &Theme| text::Style {
+                color: Some(style::muted_color(theme)),
+            })
+            .into(),
+    };
+    let hint = class
+        .map(|class| format!("Class: {}", class_name(class)))
+        .unwrap_or_else(|| "Class unavailable".to_string());
+    container(tip(content, hint))
+        .width(Length::Fixed(width))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
+fn account_page_message(
+    message: impl Into<String>,
+    error: bool,
+) -> Element<'static, Message> {
+    let message = message.into();
+    let content: Element<'static, Message> = if error {
+        row!(
+            lucide::triangle_alert().size(16.0).style(|theme: &Theme| {
+                text::Style {
+                    color: Some(theme.extended_palette().danger.base.color),
+                }
+            }),
+            text(message)
+                .size(13)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(theme.extended_palette().danger.base.color),
+                }),
+        )
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        muted_text(message).size(13).into()
+    };
+    container(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+fn stat_row<'a>(
+    label: &'static str,
+    value: impl Into<String>,
+) -> Element<'a, Message> {
+    row!(
+        muted_text(label).size(12),
+        space::horizontal(),
+        text(value.into()).size(12),
+    )
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill)
+    .into()
+}
+
 fn help_icon(hint: &'static str) -> Element<'static, Message> {
     tip(
         container(
@@ -1708,6 +2292,15 @@ fn muted_text<'a>(content: impl Into<String>) -> text::Text<'a> {
     text(content.into()).style(|theme| text::Style {
         color: Some(style::muted_color(theme)),
     })
+}
+
+fn table_header_label(label: &'static str) -> Element<'static, Message> {
+    text(label)
+        .size(12)
+        .style(|theme: &Theme| text::Style {
+            color: Some(style::muted_color(theme)),
+        })
+        .into()
 }
 
 fn header_label(label: &'static str) -> Element<'static, Message> {
@@ -2320,115 +2913,4 @@ fn remaining_minutes(time: DateTime<Local>) -> String {
     let secs = (time - now).num_seconds() % 60;
     let mins = (time - now).num_seconds() / 60;
     format!("{mins}:{secs:02}")
-}
-
-pub fn view_crawling<'a>(
-    server: &'a ServerInfo,
-    config: &'a Config,
-) -> Element<'a, Message> {
-    let mut left_col = column!().align_x(Alignment::Center).spacing(10);
-
-    let sid = server.ident.id;
-
-    match &server.crawling {
-        CrawlingStatus::Crawling { view } => {
-            let remaining = view.remaining;
-            let crawled = view.crawled;
-            let total = remaining + crawled;
-
-            let progress_text = text(format!(
-                "Fetched {}/{}",
-                crawled.to_formatted_string(&config.num_format),
-                total.to_formatted_string(&config.num_format)
-            ));
-            left_col = left_col.push(progress_text);
-
-            let progress = progress_bar(0.0..=total as f32, crawled as f32)
-                .girth(Length::Fixed(10.0));
-            left_col = left_col.push(progress);
-
-            let order_picker = pick_list(
-                [
-                    CrawlingOrder::Random,
-                    CrawlingOrder::TopDown,
-                    CrawlingOrder::BottomUp,
-                ],
-                Some(view.order),
-                |nv| {
-                    Message::Crawling(CrawlingMessage::OrderChange {
-                        server: server.ident.id,
-                        new: nv,
-                    })
-                },
-            );
-            left_col = left_col.push(
-                row!(
-                    text("Crawling Order:").width(Length::FillPortion(1)),
-                    order_picker.width(Length::FillPortion(1))
-                )
-                .align_y(Alignment::Center),
-            );
-
-            let old_max = view.max_level;
-            let old_min = view.min_level;
-
-            let set_min_lvl =
-                number_input(&view.min_level, 0..=9999u32, move |nv| {
-                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
-                        server: sid,
-                        min: nv,
-                        max: old_max,
-                    })
-                });
-            let min_lvl =
-                row!(text("Min Lvl: "), space::horizontal(), set_min_lvl)
-                    .align_y(Alignment::Center);
-            left_col = left_col.push(min_lvl);
-
-            let set_max_lvl =
-                number_input(&view.max_level, 0..=9999u32, move |nv| {
-                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
-                        server: sid,
-                        min: old_min,
-                        max: nv,
-                    })
-                });
-            let max_lvl =
-                row!(text("Max Lvl: "), space::horizontal(), set_max_lvl)
-                    .align_y(Alignment::Center);
-            left_col = left_col.push(max_lvl);
-
-            let only_in_guild = checkbox(view.only_in_guild)
-                .label("Only in Guild")
-                .on_toggle(move |nv| {
-                    Message::Crawling(CrawlingMessage::CrawlerSetOnlyInGuild {
-                        server: sid,
-                        only_in_guild: nv,
-                    })
-                });
-            left_col = left_col.push(only_in_guild);
-
-            let clear = button("Clear HoF")
-                .on_press(Message::Crawling(CrawlingMessage::ClearHof(sid)));
-            let save = button("Save HoF")
-                .on_press(Message::Crawling(CrawlingMessage::SaveHoF(sid)));
-            left_col = left_col.push(
-                column!(row!(clear, save).spacing(10))
-                    .align_x(Alignment::Center),
-            );
-        }
-        CrawlingStatus::Waiting => {
-            left_col = left_col.push(text("Waiting for Player..."));
-        }
-        CrawlingStatus::Restoring => {
-            left_col = left_col.push(text("Loading Server Data..."));
-        }
-        CrawlingStatus::CrawlingFailed(reason) => {
-            // TODO: Maybe display this?
-            _ = reason;
-            left_col = left_col.push(text("Crawling Failed"));
-        }
-    }
-
-    left_col.into()
 }

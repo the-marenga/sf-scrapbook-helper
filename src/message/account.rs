@@ -5,6 +5,7 @@ use crate::{
     AccountIdent, AccountPage, AttackTarget, LureTarget, View,
     backend::{Command, RuntimeHandle, account::AccountCommand},
     config::Config,
+    overview::OverviewState,
     player::AccountInfo,
     server::Servers,
 };
@@ -17,6 +18,12 @@ pub enum Message {
     },
     ShowPlayer {
         ident: AccountIdent,
+    },
+    SetCrawlerSettings {
+        open: bool,
+    },
+    SetAccountConfig {
+        open: bool,
     },
     PlayerSetMaxUndergroundLvl {
         ident: AccountIdent,
@@ -65,6 +72,7 @@ pub fn update(
     servers: &mut Servers,
     view: &mut View,
     config: &mut Config,
+    overview: &mut OverviewState,
     rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
@@ -79,11 +87,19 @@ pub fn update(
             if servers.get_ident(&ident).is_none() {
                 return Task::none();
             }
+            overview.crawler_settings_open = false;
+            overview.account_config_open = false;
             *view = View::Account {
                 ident,
                 page: AccountPage::Scrapbook,
             };
             rt.send(Command::RefreshRanking(ident));
+        }
+        Message::SetCrawlerSettings { open } => {
+            overview.crawler_settings_open = open;
+        }
+        Message::SetAccountConfig { open } => {
+            overview.account_config_open = open;
         }
         Message::PlayerSetMaxUndergroundLvl { ident, lvl } => {
             rt.send(Command::Account {

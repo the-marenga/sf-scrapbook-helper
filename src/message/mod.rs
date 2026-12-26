@@ -38,7 +38,7 @@ impl App {
             ),
             Message::Account(msg) => account::update(
                 &mut self.servers, &mut self.current_view, &mut self.config,
-                &self.runtime, msg,
+                &mut self.overview, &self.runtime, msg,
             ),
             Message::Crawling(msg) => crawling::update(
                 &mut self.servers, &self.config, &self.runtime, msg,

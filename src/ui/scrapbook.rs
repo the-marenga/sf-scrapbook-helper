@@ -1,15 +1,20 @@
-use std::fmt::Write;
-
-use chrono::Local;
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Theme,
     alignment::Horizontal,
-    widget::{Image, button, checkbox, column, row, scrollable, space, text},
+    widget::{
+        button, checkbox, column, container, row, rule, scrollable, space,
+        text,
+    },
 };
 use iced_aw::number_input;
+use iced_fonts::lucide;
 use num_format::ToFormattedString;
 
-use super::{remaining_minutes, view_crawling};
+use super::{
+    account_page_message, class_cell, help_icon, muted_text,
+    remaining_minutes, stat_row, style, table_action_button,
+    table_header_label, tip,
+};
 use crate::{
     ClassImages,
     config::Config,
@@ -18,6 +23,16 @@ use crate::{
     server::ServerInfo,
 };
 
+fn centered_cell<'a>(
+    width: f32,
+    content: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    container(content)
+        .width(Length::Fixed(width))
+        .align_x(Horizontal::Center)
+        .into()
+}
+
 pub fn view_scrapbook<'a>(
     server: &'a ServerInfo,
     player: &'a AccountInfo,
@@ -25,65 +40,77 @@ pub fn view_scrapbook<'a>(
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
     match &player.status {
-        AccountStatus::LoggingIn => return text("Logging in").size(20).into(),
+        AccountStatus::LoggingIn => {
+            return account_page_message("Logging in...", false);
+        }
         AccountStatus::Idle | AccountStatus::Busy(_) => {}
         AccountStatus::FatalError(err) => {
-            return text(format!("Error: {err}")).size(20).into();
+            return account_page_message(format!("Error: {err}"), true);
         }
         AccountStatus::LoggingInAgain => {
-            return text("Logging in again".to_string()).size(20).into();
+            return account_page_message("Logging in again...", false);
         }
     }
 
     let Some(si) = &player.scrapbook_info else {
-        return text("Player does not have a scrapbook").size(20).into();
+        return account_page_message(
+            "This account does not have a scrapbook.",
+            false,
+        );
     };
 
-    let mut left_col = column!().align_x(Alignment::Center).spacing(10);
-
-    left_col = left_col.push(row!(
-        text("Mushrooms:").width(Length::FillPortion(1)),
-        text(player.mushrooms)
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Right)
-    ));
-
-    left_col = left_col.push(row!(
-        text("Items Found:").width(Length::FillPortion(1)),
-        text(si.items_count.to_formatted_string(&config.num_format))
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Right)
-    ));
-
-    left_col = left_col.push(row!(
-        text("Total Attributes:").width(Length::FillPortion(1)),
-        text(
-            player
-                .total_attributes
-                .to_formatted_string(&config.num_format)
-        )
-        .width(Length::FillPortion(1))
-        .align_x(Horizontal::Right)
-    ));
-
-    left_col = left_col.push(row!(
-        text("Level:").width(Length::FillPortion(1)),
-        text(player.level)
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Right)
-    ));
-
     let aid = player.ident;
+    let mut sidebar = column!().spacing(10).width(Length::Fill);
+
+    sidebar = sidebar.push(super::crawler_panel(server, config));
+    sidebar = sidebar
+        .push(rule::horizontal(1).style(style::separator_style));
+
+    sidebar = sidebar.push(stat_row(
+        "Mushrooms",
+        player.mushrooms.to_string(),
+    ));
+    sidebar = sidebar.push(stat_row(
+        "Items found",
+        si.items_count.to_formatted_string(&config.num_format),
+    ));
+    sidebar = sidebar.push(stat_row(
+        "Total attributes",
+        player
+            .total_attributes
+            .to_formatted_string(&config.num_format),
+    ));
+    sidebar = sidebar.push(stat_row("Level", player.level.to_string()));
+    let next_fight = match player.next_free_fight {
+        Some(time) if time >= chrono::Local::now() => {
+            remaining_minutes(time)
+        }
+        _ => "Ready".to_string(),
+    };
+    sidebar = sidebar.push(stat_row("Next free fight", next_fight));
+
+    sidebar = sidebar
+        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(muted_text("Target filters").size(11));
+
     let max_lvl = number_input(&si.max_level, 0..=9999, move |nv| {
         Message::Account(AccountMessage::PlayerSetMaxLvl {
             ident: aid,
             max: nv,
         })
     });
-
-    let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
-        .align_y(Alignment::Center);
-    left_col = left_col.push(max_lvl);
+    sidebar = sidebar.push(
+        row!(
+            text("Max level").size(12),
+            help_icon(
+                "Only include targets whose level is at most this value."
+            ),
+            space::horizontal(),
+            max_lvl,
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    );
 
     let max_attributes =
         number_input(&si.max_attributes, 0..=9_999_999, move |nv| {
@@ -92,145 +119,215 @@ pub fn view_scrapbook<'a>(
                 max: nv,
             })
         });
-
-    let max_attributes =
-        row!(text("Max Attributes:"), space::horizontal(), max_attributes)
-            .align_y(Alignment::Center);
-    left_col = left_col.push(max_attributes);
-
-    match &player.next_free_fight {
-        Some(x) if *x >= Local::now() => {
-            let t = text("Next free fight:");
-            let r = row!(
-                t.width(Length::FillPortion(1)),
-                text(remaining_minutes(*x))
-                    .width(Length::FillPortion(1))
-                    .align_x(Horizontal::Right)
-            );
-            left_col = left_col.push(r);
-        }
-        _ => left_col = left_col.push("Free fight possible"),
-    };
-
-    left_col = left_col.push(
-        checkbox(si.auto_battle)
-            .label("Auto Battle")
-            .on_toggle(|a| {
-                Message::Account(AccountMessage::AutoBattle {
-                    ident: player.ident,
-                    state: a,
-                })
-            })
-            .size(20),
+    sidebar = sidebar.push(
+        row!(
+            text("Max attributes").size(12),
+            help_icon(
+                "Only include targets whose total attributes are at most this value."
+            ),
+            space::horizontal(),
+            max_attributes,
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
     );
 
-    left_col = left_col.push(button("Copy Optimal Battle Order").on_press(
-        Message::Account(AccountMessage::CopyBattleOrder {
-            ident: player.ident,
-        }),
+    sidebar = sidebar
+        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(
+        row!(
+            checkbox(si.auto_battle)
+                .label("Auto-battle")
+                .on_toggle(|state| {
+                    Message::Account(AccountMessage::AutoBattle {
+                        ident: player.ident,
+                        state,
+                    })
+                }),
+            help_icon(
+                "Automatically attacks a fresh target from the list when your arena fight is ready."
+            ),
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    );
+    sidebar = sidebar.push(tip(
+        button(text("Copy optimal battle order").size(12))
+            .padding([5, 10])
+            .style(style::toolbar_button_style)
+            .on_press(Message::Account(AccountMessage::CopyBattleOrder {
+                ident: player.ident,
+            })),
+        "Copy the ranked list of scrapbook targets to the clipboard.",
     ));
 
     if !si.attack_log.is_empty() {
-        let mut log = column!().padding(5).spacing(5);
-
+        sidebar = sidebar
+            .push(rule::horizontal(1).style(style::separator_style));
+        sidebar = sidebar.push(muted_text("Recent attacks").size(11));
+        let mut log = column!().spacing(3).width(Length::Fill);
         for (time, target, won) in si.attack_log.iter().rev() {
-            let time = text(format!("{}", time.time().format("%H:%M")));
-            let mut info = target.info.name.to_string();
-            if *won {
-                _ = info.write_fmt(format_args!(" (+{})", target.missing));
-            }
-            let target = text(info);
-            let row = button(row!(target, space::horizontal(), time)).style(
-                match won {
-                    true => button::success,
-                    false => button::danger,
-                },
+            let (icon, tone) = if *won {
+                (
+                    lucide::check().size(12.0).style(|theme: &Theme| {
+                        text::Style {
+                            color: Some(
+                                theme.extended_palette().success.base.color,
+                            ),
+                        }
+                    }),
+                    format!(" (+{})", target.missing),
+                )
+            } else {
+                (
+                    lucide::x().size(12.0).style(|theme: &Theme| {
+                        text::Style {
+                            color: Some(
+                                theme.extended_palette().danger.base.color,
+                            ),
+                        }
+                    }),
+                    String::new(),
+                )
+            };
+            log = log.push(
+                row!(
+                    icon,
+                    text(format!("{}{tone}", target.info.name)).size(12),
+                    space::horizontal(),
+                    muted_text(time.time().format("%H:%M").to_string())
+                        .size(11),
+                )
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             );
-            log = log.push(row.padding(5));
         }
-
-        left_col = left_col.push(scrollable(log).height(Length::Fixed(200.0)));
+        sidebar =
+            sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
     }
-    left_col = left_col.push(space::vertical());
 
-    left_col = left_col.push(view_crawling(server, config));
+    let sidebar = container(sidebar)
+        .width(Length::Fixed(230.0))
+        .height(Length::Fill)
+        .align_y(Alignment::Start);
 
-    let mut name_bar = column!();
-    name_bar = name_bar.push(row!(
-        text("")
-            .width(Length::FillPortion(5))
-            .align_x(Horizontal::Center),
-        text("Missing")
-            .width(Length::FillPortion(5))
-            .align_x(Horizontal::Center),
-        text("Level")
-            .width(Length::FillPortion(5))
-            .align_x(Horizontal::Center),
-        text("Attributes")
-            .width(Length::FillPortion(5))
-            .align_x(Horizontal::Center),
-        text("Name")
-            .width(Length::FillPortion(15))
-            .align_x(Horizontal::Left),
-    ));
-    let name_bar = scrollable(name_bar);
-
-    let mut target_list = column!().spacing(10);
-    for v in &si.best {
-        let mut target_ident = row!()
-            .align_y(Alignment::Start)
-            .spacing(5)
-            .width(Length::FillPortion(15));
-
-        if let Some(class) = v.info.class
-            && let Some(handle) = images.get_handle(class)
-        {
-            let img = Image::new(handle)
-                .width(Length::FillPortion(1))
-                .content_fit(iced::ContentFit::ScaleDown);
-            target_ident = target_ident.push(img);
-        }
-        target_ident = target_ident.push(
-            text(&v.info.name)
-                .width(Length::FillPortion(15))
-                .align_x(Horizontal::Left),
-        );
-
-        target_list = target_list.push(row!(
-            column!(button("Attack").on_press(Message::Account(
-                AccountMessage::PlayerAttack {
-                    ident: player.ident,
-                    target: v.to_owned()
-                }
-            )))
-            .align_x(Alignment::Center)
-            .width(Length::FillPortion(5)),
-            text(v.missing)
-                .width(Length::FillPortion(5))
-                .align_x(Horizontal::Center),
-            text(v.info.level)
-                .width(Length::FillPortion(5))
-                .align_x(Horizontal::Center),
-            text(
-                v.info
-                    .stats
-                    .map(|a| a.to_formatted_string(&config.num_format))
-                    .unwrap_or("???".to_string())
+    let table: Element<'a, Message> = if si.best.is_empty() {
+        container(muted_text("No target data yet.").size(12))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Alignment::Center)
+            .style(style::card_style)
+            .into()
+    } else {
+        let header = container(
+            row!(
+                centered_cell(44.0, table_header_label("")),
+                centered_cell(
+                    44.0,
+                    tip(table_header_label("Class"), "Character class"),
+                ),
+                centered_cell(
+                    58.0,
+                    tip(
+                        table_header_label("Missing"),
+                        "Scrapbook items this target is missing",
+                    ),
+                ),
+                centered_cell(
+                    52.0,
+                    tip(table_header_label("Level"), "Character level"),
+                ),
+                centered_cell(
+                    84.0,
+                    tip(
+                        table_header_label("Attributes"),
+                        "Total attributes of the target",
+                    ),
+                ),
+                container(tip(
+                    table_header_label("Name"),
+                    "Character name",
+                ))
+                .width(Length::Fill),
             )
-            .width(Length::FillPortion(5))
-            .align_x(Horizontal::Center),
-            target_ident,
-        ));
-    }
-    let target_list = scrollable(target_list);
-    let right_col = column!(name_bar, target_list).spacing(10);
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([8, 10])
+        .style(style::table_header_style)
+        .width(Length::Fill);
 
-    row!(
-        left_col.width(Length::Fixed(200.0)),
-        right_col.width(Length::Fill)
-    )
-    .padding(15)
-    .height(Length::Fill)
-    .align_y(Alignment::Start)
-    .into()
+        let mut body = column!().width(Length::Fill);
+        for (index, target) in si.best.iter().enumerate() {
+            if index > 0 {
+                body = body
+                    .push(rule::horizontal(1).style(style::separator_style));
+            }
+            let attack = tip(
+                table_action_button(
+                    lucide::sword().size(14.0),
+                    Message::Account(AccountMessage::PlayerAttack {
+                        ident: player.ident,
+                        target: target.to_owned(),
+                    }),
+                ),
+                "Attack",
+            );
+            let attributes = target
+                .info
+                .stats
+                .map(|value| value.to_formatted_string(&config.num_format))
+                .unwrap_or_else(|| "???".to_string());
+            body = body.push(
+                container(
+                    row!(
+                        centered_cell(44.0, attack),
+                        class_cell(target.info.class, images, 44.0),
+                        centered_cell(
+                            58.0,
+                            text(target.missing.to_string()).size(12),
+                        ),
+                        centered_cell(
+                            52.0,
+                            text(target.info.level.to_string()).size(12),
+                        ),
+                        centered_cell(84.0, text(attributes).size(12)),
+                        container(text(&target.info.name).size(12))
+                            .width(Length::Fill),
+                    )
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(style::row_style(index % 2 == 1, false, false)),
+            );
+        }
+
+        container(
+            column![
+                header,
+                rule::horizontal(1).style(style::separator_style),
+                scrollable(body)
+                    .height(Length::Fill)
+                    .width(Length::Fill),
+            ]
+            .height(Length::Fill)
+            .width(Length::Fill),
+        )
+        .style(style::card_style)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    };
+
+    row!(sidebar, table)
+        .spacing(16)
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
 }
