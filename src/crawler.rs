@@ -64,7 +64,7 @@ impl Crawler {
             CrawlAction::Wait => {
                 drop(session);
                 sleep(Duration::from_secs(1)).await;
-                Message::CrawlerIdle(self.server_id)
+                Message::CrawlerIdle
             }
             CrawlAction::Page(page, _) => {
                 let cmd = Command::HallOfFamePage { page: *page };
@@ -200,7 +200,7 @@ impl Crawler {
                 que.todo_pages = (0..pages).collect();
                 let order = que.order;
                 order.apply_order(&mut que.todo_pages);
-                Message::CrawlerIdle(self.server_id)
+                Message::CrawlerIdle
             }
         }
     }
