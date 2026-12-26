@@ -25,39 +25,39 @@ pub fn view_options<'a>(
     let mut all = column!().spacing(20).width(Length::Fixed(300.0));
 
     all = all.push(
-        checkbox("Automatically login on startup", config.login).on_toggle(
-            |nv| Message::ConfigSetAutoLogin {
+        checkbox(config.login)
+            .label("Automatically login on startup")
+            .on_toggle(|nv| Message::ConfigSetAutoLogin {
                 name: player.name.clone(),
                 server: og_server.ident.id,
                 nv,
-            },
-        ),
+            }),
     );
 
     all = all.push(
-        checkbox("Enable auto-battle on login", config.auto_battle).on_toggle(
-            |nv| Message::ConfigSetAutoBattle {
+        checkbox(config.auto_battle)
+            .label("Enable auto-battle on login")
+            .on_toggle(|nv| Message::ConfigSetAutoBattle {
                 name: player.name.clone(),
                 server: og_server.ident.id,
                 nv,
-            },
-        ),
+            }),
     );
 
     all = all.push(
-        checkbox("Enable auto-lure on login", config.auto_lure).on_toggle(
-            |nv| Message::ConfigSetAutoLure {
+        checkbox(config.auto_lure)
+            .label("Enable auto-lure on login")
+            .on_toggle(|nv| Message::ConfigSetAutoLure {
                 name: player.name.clone(),
                 server: og_server.ident.id,
                 nv,
-            },
-        ),
+            }),
     );
 
     column!(all)
         .padding(20)
         .height(Length::Fill)
         .width(Length::Fill)
-        .align_items(Alignment::Center)
+        .align_x(Alignment::Center)
         .into()
 }

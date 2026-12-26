@@ -3,7 +3,7 @@ use std::{fmt::Write, sync::Arc, time::Duration};
 use chrono::Local;
 use config::{CharacterConfig, SFAccCharacter, SFCharIdent};
 use crawler::CrawlerError;
-use iced::Command;
+use iced::Task;
 use log::{error, trace, warn};
 use sf_api::{
     gamestate::GameState,
@@ -253,7 +253,7 @@ pub enum Message {
 }
 
 impl Helper {
-    pub fn handle_msg(&mut self, message: Message) -> Command<Message> {
+    pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::UIActive => {}
             Message::PageCrawled => {
@@ -263,7 +263,7 @@ impl Helper {
                 log::error!("Crawler died on {server} - {error}");
 
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 server.crawling = CrawlingStatus::CrawlingFailed(error)
             }
@@ -273,7 +273,7 @@ impl Helper {
                 character,
             } => {
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 trace!("{} crawled {}", server.ident.ident, character.name);
@@ -289,7 +289,7 @@ impl Helper {
                     ..
                 } = &mut server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let crawler_finished = {
@@ -308,7 +308,7 @@ impl Helper {
                 if *crawl_que_id != que_id {
                     // This was crawled for an outdated que version (we cleared
                     // the que)
-                    return Command::none();
+                    return Task::none();
                 }
 
                 // We were able to make this request, so something must work
@@ -325,7 +325,7 @@ impl Helper {
                     for acc in todo {
                         commands.push(self.update_best(acc, false));
                     }
-                    return Command::batch(commands);
+                    return Task::batch(commands);
                 }
 
                 if let View::Account { ident, .. } = self.current_view
@@ -338,13 +338,13 @@ impl Helper {
             }
             Message::CrawlerIdle(server_id) => {
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let CrawlingStatus::Crawling {
                     player_info, que, ..
                 } = &mut server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let lock = que.lock().unwrap();
                 if server.headless_progress.is_none()
@@ -352,13 +352,13 @@ impl Helper {
                     || !lock.todo_accounts.is_empty()
                     || player_info.is_empty()
                 {
-                    return Command::none();
+                    return Task::none();
                 }
                 let backup = lock.create_backup(player_info);
                 let ident = server.ident.ident.to_string();
                 let id = server.ident.id;
 
-                return Command::perform(
+                return Task::perform(
                     async move { backup.write(&ident).await },
                     move |res| Message::BackupRes {
                         server: id,
@@ -376,7 +376,7 @@ impl Helper {
                 error,
             } => {
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let CrawlingStatus::Crawling {
                     que_id,
@@ -386,7 +386,7 @@ impl Helper {
                     ..
                 } = &mut server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut lock = que.lock().unwrap();
@@ -394,24 +394,24 @@ impl Helper {
                     CrawlAction::Wait | CrawlAction::InitTodo => {}
                     CrawlAction::Page(a, b) => {
                         if *b != *que_id {
-                            return Command::none();
+                            return Task::none();
                         }
                         lock.in_flight_pages.retain(|x| x != a);
                         if error == CrawlerError::RateLimit {
                             lock.todo_pages.push(*a);
-                            return Command::none();
+                            return Task::none();
                         } else {
                             lock.invalid_pages.push(*a);
                         }
                     }
                     CrawlAction::Character(a, b) => {
                         if *b != *que_id {
-                            return Command::none();
+                            return Task::none();
                         }
                         lock.in_flight_accounts.remove(a);
                         if error == CrawlerError::RateLimit {
                             lock.todo_accounts.push(a.clone());
-                            return Command::none();
+                            return Task::none();
                         } else {
                             lock.invalid_accounts.push(a.clone());
                         }
@@ -420,7 +420,7 @@ impl Helper {
 
                 match error {
                     CrawlerError::NotFound => {
-                        return Command::none();
+                        return Task::none();
                     }
                     CrawlerError::Generic(err) => warn!(
                         "Crawler was unable to complete: '{action}' on {} -> \
@@ -433,7 +433,7 @@ impl Helper {
                 recent_failures.push(action);
 
                 if recent_failures.len() != 10 {
-                    return Command::none();
+                    return Task::none();
                 }
                 debug!("Restarting crawler on {}", server.ident.ident);
 
@@ -443,12 +443,12 @@ impl Helper {
                 // again.
 
                 let Some(state) = crawling_session.clone() else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let id = server.ident.ident.clone();
 
-                return Command::perform(
+                return Task::perform(
                     async move {
                         let mut session_lock = state.session.write().await;
                         loop {
@@ -519,11 +519,11 @@ impl Helper {
 
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 if remember {
@@ -571,7 +571,7 @@ impl Helper {
                 match &server.crawling {
                     CrawlingStatus::Waiting => {
                         server.crawling = CrawlingStatus::Restoring;
-                        return Command::perform(
+                        return Task::perform(
                             async move {
                                 let backup =
                                     get_newest_backup(server_ident, afn).await;
@@ -595,7 +595,7 @@ impl Helper {
             Message::LoggininFailure { error, ident } => {
                 error!("Error loggin in {ident}: {error}");
                 let Some((_, player)) = self.servers.get_ident(&ident) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 *player.status.lock().unwrap() =
                     AccountStatus::FatalError(error)
@@ -603,11 +603,11 @@ impl Helper {
             Message::ShowPlayer { ident } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 self.current_view = View::Account {
@@ -618,7 +618,7 @@ impl Helper {
                 let CrawlingStatus::Crawling { last_update, .. } =
                     &server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 if account.last_updated < *last_update {
@@ -631,7 +631,7 @@ impl Helper {
                 status,
             } => {
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut commands = vec![];
@@ -672,12 +672,12 @@ impl Helper {
                         drop(que);
                     }
                     CrawlingStatus::CrawlingFailed(_) => {
-                        return Command::none();
+                        return Task::none();
                     }
                 }
 
                 let CrawlingStatus::Crawling { .. } = &server.crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let todo: Vec<_> =
@@ -685,12 +685,12 @@ impl Helper {
                 for acc in todo {
                     commands.push(self.update_best(acc, false));
                 }
-                return Command::batch(commands);
+                return Task::batch(commands);
             }
             Message::RemoveAccount { ident } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if let Some(old) = server.accounts.remove(&ident.account)
                     && matches!(old.auth, PlayerAuth::SSO)
@@ -725,14 +725,14 @@ impl Helper {
             } => {
                 let new_count = new_count.clamp(0, self.config.max_threads);
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 return server.set_threads(new_count, &self.config.base_name);
             }
             Message::ClearHof(server_id) => {
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(tp) = server.accounts.iter().find_map(|(_, b)| {
@@ -746,14 +746,14 @@ impl Helper {
                         }
                     }
                 }) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let tp = (tp as usize).div_ceil(PER_PAGE);
 
                 let id = server.ident.id;
 
-                return Command::perform(
+                return Task::perform(
                     async move { Box::new(restore_backup(None, tp).await) },
                     move |res| Message::ResetCrawling {
                         server: id,
@@ -782,7 +782,7 @@ impl Helper {
             },
             Message::OrderChange { server, new } => {
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
                     let mut que = que.lock().unwrap();
@@ -795,15 +795,15 @@ impl Helper {
 
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let CrawlingStatus::Crawling { .. } = &server.crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut status = account.status.lock().unwrap();
@@ -847,7 +847,7 @@ impl Helper {
                 drop(status);
 
                 let tn = target.info.name.clone();
-                let fight = Command::perform(
+                let fight = Task::perform(
                     async move {
                         let cmd = sf_api::command::Command::Fight {
                             name: tn,
@@ -871,7 +871,7 @@ impl Helper {
                     },
                 );
 
-                return Command::batch([refetch, fight]);
+                return Task::batch([refetch, fight]);
             }
             Message::PlayerCommandFailed {
                 ident,
@@ -880,18 +880,18 @@ impl Helper {
             } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut lock = player.status.lock().unwrap();
                 *lock = AccountStatus::LoggingInAgain;
                 drop(lock);
                 warn!("Logging in {ident} again");
-                return Command::perform(
+                return Task::perform(
                     async move {
                         let Ok(resp) = session.login().await else {
                             sleep(Duration::from_secs(5)).await;
@@ -924,36 +924,36 @@ impl Helper {
             } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let v = account.status.clone();
                 let mut lock = v.lock().unwrap();
 
                 let AccountStatus::Busy(s, _) = &mut *lock else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 if let Err(e) = s.update(*resp) {
                     // it would *probably* be ok to just ignore this in most
                     // cases, but whatever
                     *lock = AccountStatus::FatalError(e.to_string());
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(last) = &s.last_fight else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let nt = against.info.name.clone();
                 let ut = against.info.uid;
 
                 let Some(si) = &mut account.scrapbook_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 if last.has_player_won {
@@ -968,7 +968,7 @@ impl Helper {
                     last.has_player_won,
                 ));
 
-                let mut res = Command::none();
+                let mut res = Task::none();
 
                 if !last.has_player_won {
                     si.blacklist.entry(ut).or_insert((nt, 0)).1 += 1;
@@ -984,36 +984,36 @@ impl Helper {
             Message::AutoBattle { ident, state } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(si) = &mut player.scrapbook_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 si.auto_battle = state;
             }
             Message::CrawlerStartup { server, state } => {
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let CrawlingStatus::Crawling {
                     crawling_session, ..
                 } = &mut server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 *crawling_session = Some(state);
             }
             Message::CrawlerRevived { server_id } => {
                 info!("Crawler revived");
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let CrawlingStatus::Crawling {
                     que,
@@ -1021,7 +1021,7 @@ impl Helper {
                     ..
                 } = &mut server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut que = que.lock().unwrap();
@@ -1080,7 +1080,7 @@ impl Helper {
                     .find(|a| a.ident == ident)
                 else {
                     // Already logged in
-                    return Command::none();
+                    return Task::none();
                 };
                 if remember {
                     self.config.accounts.retain(|a| match &a {
@@ -1172,12 +1172,11 @@ impl Helper {
                                 continue;
                             }
                             let ident = ident.clone();
-                            commands
-                                .push(Command::perform(async {}, move |_| {
-                                    Message::SSOImportAuto { ident }
-                                }))
+                            commands.push(Task::perform(async {}, move |_| {
+                                Message::SSOImportAuto { ident }
+                            }))
                         }
-                        return Command::batch(commands);
+                        return Task::batch(commands);
                     }
                 }
 
@@ -1227,7 +1226,7 @@ impl Helper {
                 if self.login_state.active_sso.iter().any(|a| a.ident == ident)
                 {
                     // Already logged in
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let new_sso = SSOLogin {
@@ -1257,34 +1256,34 @@ impl Helper {
             Message::PlayerAttack { ident, target } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let CrawlingStatus::Crawling { .. } = &server.crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut status = account.status.lock().unwrap();
                 let AccountStatus::Idle(_, gs) = &*status else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let next = gs.arena.next_free_fight.unwrap_or_default();
                 if next > Local::now() + Duration::from_millis(200)
                     && gs.character.mushrooms == 0
                 {
-                    return Command::none();
+                    return Task::none();
                 }
 
                 let Some(mut session) = status.take_session("Fighting") else {
-                    return Command::none();
+                    return Task::none();
                 };
                 drop(status);
                 let ident = account.ident;
                 let tn = target.info.name.clone();
-                return Command::perform(
+                return Task::perform(
                     async move {
                         let cmd = sf_api::command::Command::Fight {
                             name: tn,
@@ -1311,14 +1310,14 @@ impl Helper {
             Message::PlayerSetMaxLvl { ident, max } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(si) = &mut account.scrapbook_info else {
-                    return Command::none();
+                    return Task::none();
                 };
                 si.max_level = max;
                 return self.update_best(ident, false);
@@ -1326,28 +1325,28 @@ impl Helper {
             Message::PlayerSetMaxAttributes { ident, max } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(si) = &mut account.scrapbook_info else {
-                    return Command::none();
+                    return Task::none();
                 };
                 si.max_attributes = max;
                 return self.update_best(ident, false);
             }
             Message::SaveHoF(server_id) => {
                 let Some(server) = self.servers.get(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let CrawlingStatus::Crawling {
                     que, player_info, ..
                 } = &server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let lock = que.lock().unwrap();
@@ -1356,7 +1355,7 @@ impl Helper {
                 let id = server.ident.id;
                 let ident = server.ident.ident.to_string();
 
-                return Command::perform(
+                return Task::perform(
                     async move { backup.write(&ident).await },
                     move |res| Message::BackupRes {
                         server: id,
@@ -1370,24 +1369,22 @@ impl Helper {
             } => {
                 // TODO: Display error?
                 let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(pb) = server.headless_progress.clone() else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if let Some(err) = error {
                     pb.println(err)
                 }
                 self.servers.0.remove(&server_id);
                 pb.finish_and_clear();
-                return Command::perform(async {}, |_| {
-                    Message::NextCLICrawling
-                });
+                return Task::perform(async {}, |_| Message::NextCLICrawling);
             }
             Message::CopyBattleOrder { ident } => {
                 let Some((server, account)) = self.servers.get_ident(&ident)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let CrawlingStatus::Crawling {
@@ -1397,11 +1394,11 @@ impl Helper {
                     ..
                 } = &server.crawling
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(si) = &account.scrapbook_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut best = si.best.first().cloned();
@@ -1454,11 +1451,11 @@ impl Helper {
                 info!("Relogin success");
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut lock = player.status.lock().unwrap();
@@ -1466,7 +1463,7 @@ impl Helper {
                 drop(lock);
                 // For some reason the game does not like sending requests
                 // immediately
-                return Command::perform(
+                return Task::perform(
                     async {
                         sleep(Duration::from_secs(10)).await;
                     },
@@ -1484,31 +1481,31 @@ impl Helper {
             Message::PlayerLure { ident, target } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(ud) = &account.underworld_info else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if ud.underworld.lured_today >= 5 {
-                    return Command::none();
+                    return Task::none();
                 }
 
                 let CrawlingStatus::Crawling { .. } = &server.crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut status = account.status.lock().unwrap();
                 let Some(mut session) = status.take_session("Luring") else {
-                    return Command::none();
+                    return Task::none();
                 };
                 drop(status);
                 let ident = account.ident;
                 let tid = target.uid;
-                return Command::perform(
+                return Task::perform(
                     async move {
                         let cmd = sf_api::command::Command::UnderworldAttack {
                             player_id: tid,
@@ -1539,33 +1536,33 @@ impl Helper {
             } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let v = account.status.clone();
                 let mut lock = v.lock().unwrap();
 
                 let AccountStatus::Busy(s, _) = &mut *lock else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 if let Err(e) = s.update(*resp) {
                     // it would *probably* be ok to just ignore this in most
                     // cases, but whatever
                     *lock = AccountStatus::FatalError(e.to_string());
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(last) = &s.last_fight else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(si) = &mut account.underworld_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 si.attack_log.push((
@@ -1585,11 +1582,11 @@ impl Helper {
             Message::PlayerPolled { ident } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let mut lock = account.status.lock().unwrap();
                 let gs = match &mut *lock {
@@ -1597,7 +1594,7 @@ impl Helper {
                         gs
                     }
                     _ => {
-                        return Command::none();
+                        return Task::none();
                     }
                 };
 
@@ -1612,14 +1609,14 @@ impl Helper {
             Message::PlayerSetMaxUndergroundLvl { ident, lvl } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(si) = &mut account.underworld_info else {
-                    return Command::none();
+                    return Task::none();
                 };
                 si.max_level = lvl;
                 return self.update_best(ident, false);
@@ -1637,7 +1634,7 @@ impl Helper {
             }
             Message::CrawlerSetMinMax { server, min, max } => {
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
                     let mut que = que.lock().unwrap();
@@ -1674,7 +1671,7 @@ impl Helper {
                 only_in_guild,
             } => {
                 let Some(server) = self.servers.get_mut(&server) else {
-                    return Command::none();
+                    return Task::none();
                 };
                 if let CrawlingStatus::Crawling { que, .. } = &server.crawling {
                     let mut que = que.lock().unwrap();
@@ -1690,7 +1687,7 @@ impl Helper {
             }
             Message::NextCLICrawling => {
                 let Some(cli) = &mut self.cli_crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let pb = cli.mbp.add(ProgressBar::new_spinner());
 
@@ -1702,7 +1699,7 @@ impl Helper {
                         std::process::exit(0);
                     }
                     pb.finish_and_clear();
-                    return Command::none();
+                    return Task::none();
                 };
                 let threads = cli.threads;
                 return match self.force_init_crawling(&url, threads, pb.clone())
@@ -1713,7 +1710,7 @@ impl Helper {
                             "Could not init crawling on: {url}"
                         ));
                         pb.finish_and_clear();
-                        return Command::perform(async {}, |_| {
+                        return Task::perform(async {}, |_| {
                             Message::NextCLICrawling
                         });
                     }
@@ -1724,7 +1721,7 @@ impl Helper {
                 concurrency,
             } => {
                 let Some(cli) = &mut self.cli_crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(servers) = servers else {
                     _ = cli.mbp.println("Could not fetch server list");
@@ -1733,21 +1730,21 @@ impl Helper {
                 cli.todo_servers = servers;
                 let mut res = vec![];
                 for _ in 0..concurrency {
-                    res.push(Command::perform(async {}, |_| {
+                    res.push(Task::perform(async {}, |_| {
                         Message::NextCLICrawling
                     }))
                 }
-                return Command::batch(res);
+                return Task::batch(res);
             }
             Message::FontLoaded(_) => {}
             Message::PlayerRelogDelay { ident, session } => {
                 let Some(server) = self.servers.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut lock = account.status.lock().unwrap();
@@ -1764,7 +1761,7 @@ impl Helper {
                     server == i_server && name == i_name
                 });
                 let Some(pos) = pos else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let account = self.login_state.import_que.remove(pos);
                 return self.login(account, false, PlayerAuth::SSO, true);
@@ -1773,7 +1770,7 @@ impl Helper {
                 let View::Overview { selected, action } =
                     &mut self.current_view
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 *action = None;
                 if val {
@@ -1789,7 +1786,7 @@ impl Helper {
             Message::ConfigSetAutoLogin { name, server, nv } => {
                 let Some(config) = self.config.get_char_conf_mut(&name, server)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 config.login = nv;
                 _ = self.config.write();
@@ -1797,7 +1794,7 @@ impl Helper {
             Message::ConfigSetAutoBattle { name, server, nv } => {
                 let Some(config) = self.config.get_char_conf_mut(&name, server)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 config.auto_battle = nv;
                 _ = self.config.write();
@@ -1812,15 +1809,15 @@ impl Helper {
 
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(account) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let CrawlingStatus::Crawling { .. } = &server.crawling else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut status = account.status.lock().unwrap();
@@ -1863,7 +1860,7 @@ impl Helper {
                 };
                 drop(status);
                 info!("Auto Underworld attack {ident}");
-                let fight = Command::perform(
+                let fight = Task::perform(
                     async move {
                         let cmd = sf_api::command::Command::UnderworldAttack {
                             player_id: target.uid,
@@ -1889,12 +1886,12 @@ impl Helper {
                     },
                 );
 
-                return Command::batch([refetch, fight]);
+                return Task::batch([refetch, fight]);
             }
             Message::ConfigSetAutoLure { name, server, nv } => {
                 let Some(config) = self.config.get_char_conf_mut(&name, server)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 config.auto_lure = nv;
                 _ = self.config.write();
@@ -1902,15 +1899,15 @@ impl Helper {
             Message::AutoLure { ident, state } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(si) = &mut player.underworld_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 si.auto_lure = state;
@@ -1918,15 +1915,15 @@ impl Helper {
             Message::CopyBestLures { ident } => {
                 let Some(server) = self.servers.0.get_mut(&ident.server_id)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let Some(player) = server.accounts.get_mut(&ident.account)
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let Some(si) = &mut player.underworld_info else {
-                    return Command::none();
+                    return Task::none();
                 };
 
                 let mut res = format!(
@@ -1951,7 +1948,7 @@ impl Helper {
             Message::SetAction(a) => {
                 let View::Overview { action, .. } = &mut self.current_view
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 *action = a;
             }
@@ -1961,14 +1958,14 @@ impl Helper {
                     selected,
                 } = &mut self.current_view
                 else {
-                    return Command::none();
+                    return Task::none();
                 };
                 let targets = match ac {
                     Some(ActionSelection::Multi) => {
                         selected.iter().copied().collect()
                     }
                     Some(ActionSelection::Character(c)) => vec![*c],
-                    None => return Command::none(),
+                    None => return Task::none(),
                 };
 
                 *ac = None;
@@ -1984,11 +1981,11 @@ impl Helper {
                             state: nv,
                         },
                     })
-                    .map(|a| Command::perform(async {}, move |_| a));
+                    .map(|a| Task::perform(async {}, move |_| a));
 
-                return Command::batch(messages);
+                return Task::batch(messages);
             }
         }
-        Command::none()
+        Task::none()
     }
 }

@@ -4,11 +4,7 @@ use chrono::Local;
 use iced::{
     Alignment, Element, Length,
     alignment::Horizontal,
-    theme,
-    widget::{
-        Image, button, checkbox, column, horizontal_space, row, scrollable,
-        text, vertical_space,
-    },
+    widget::{Image, button, checkbox, column, row, scrollable, space, text},
 };
 use iced_aw::number_input;
 use num_format::ToFormattedString;
@@ -46,13 +42,13 @@ pub fn view_scrapbook<'a>(
         return text("Player does not have a scrapbook").size(20).into();
     };
 
-    let mut left_col = column!().align_items(Alignment::Center).spacing(10);
+    let mut left_col = column!().align_x(Alignment::Center).spacing(10);
 
     left_col = left_col.push(row!(
         text("Mushrooms:").width(Length::FillPortion(1)),
         text(gs.character.mushrooms)
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Right)
+            .align_x(Horizontal::Right)
     ));
 
     left_col = left_col.push(row!(
@@ -64,7 +60,7 @@ pub fn view_scrapbook<'a>(
                 .to_formatted_string(&config.num_format)
         )
         .width(Length::FillPortion(1))
-        .horizontal_alignment(Horizontal::Right)
+        .align_x(Horizontal::Right)
     ));
 
     left_col = left_col.push(row!(
@@ -79,40 +75,39 @@ pub fn view_scrapbook<'a>(
             .to_formatted_string(&config.num_format)
         )
         .width(Length::FillPortion(1))
-        .horizontal_alignment(Horizontal::Right)
+        .align_x(Horizontal::Right)
     ));
 
     left_col = left_col.push(row!(
         text("Level:").width(Length::FillPortion(1)),
         text(gs.character.level)
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Right)
+            .align_x(Horizontal::Right)
     ));
 
     let aid = player.ident;
-    let max_lvl =
-        number_input(si.max_level, 9999, move |nv| Message::PlayerSetMaxLvl {
+    let max_lvl = number_input(&si.max_level, 0..=9999, move |nv| {
+        Message::PlayerSetMaxLvl {
             ident: aid,
             max: nv,
-        })
-        .style(iced_aw::NumberInputStyles::Default);
+        }
+    });
 
-    let max_lvl = row!(text("Max Level:"), horizontal_space(), max_lvl)
-        .align_items(Alignment::Center);
+    let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
+        .align_y(Alignment::Center);
     left_col = left_col.push(max_lvl);
 
     let max_attributes =
-        number_input(si.max_attributes, 9_999_999, move |nv| {
+        number_input(&si.max_attributes, 0..=9_999_999, move |nv| {
             Message::PlayerSetMaxAttributes {
                 ident: aid,
                 max: nv,
             }
-        })
-        .style(iced_aw::NumberInputStyles::Default);
+        });
 
     let max_attributes =
-        row!(text("Max Attributes:"), horizontal_space(), max_attributes)
-            .align_items(Alignment::Center);
+        row!(text("Max Attributes:"), space::horizontal(), max_attributes)
+            .align_y(Alignment::Center);
     left_col = left_col.push(max_attributes);
 
     match &gs.arena.next_free_fight {
@@ -122,7 +117,7 @@ pub fn view_scrapbook<'a>(
                 t.width(Length::FillPortion(1)),
                 text(remaining_minutes(*x))
                     .width(Length::FillPortion(1))
-                    .horizontal_alignment(Horizontal::Right)
+                    .align_x(Horizontal::Right)
             );
             left_col = left_col.push(r);
         }
@@ -130,7 +125,8 @@ pub fn view_scrapbook<'a>(
     };
 
     left_col = left_col.push(
-        checkbox("Auto Battle", si.auto_battle)
+        checkbox(si.auto_battle)
+            .label("Auto Battle")
             .on_toggle(|a| Message::AutoBattle {
                 ident: player.ident,
                 state: a,
@@ -153,11 +149,11 @@ pub fn view_scrapbook<'a>(
             if *won {
                 _ = info.write_fmt(format_args!(" (+{})", target.missing));
             }
-            let target = text(&info);
-            let row = button(row!(target, horizontal_space(), time)).style(
+            let target = text(info);
+            let row = button(row!(target, space::horizontal(), time)).style(
                 match won {
-                    true => theme::Button::Positive,
-                    false => theme::Button::Destructive,
+                    true => button::success,
+                    false => button::danger,
                 },
             );
             log = log.push(row.padding(5));
@@ -165,7 +161,7 @@ pub fn view_scrapbook<'a>(
 
         left_col = left_col.push(scrollable(log).height(Length::Fixed(200.0)));
     }
-    left_col = left_col.push(vertical_space());
+    left_col = left_col.push(space::vertical());
 
     left_col = left_col.push(view_crawling(server, config));
 
@@ -173,26 +169,26 @@ pub fn view_scrapbook<'a>(
     name_bar = name_bar.push(row!(
         text("")
             .width(Length::FillPortion(5))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Missing")
             .width(Length::FillPortion(5))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Level")
             .width(Length::FillPortion(5))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Attributes")
             .width(Length::FillPortion(5))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Name")
             .width(Length::FillPortion(15))
-            .horizontal_alignment(Horizontal::Left),
+            .align_x(Horizontal::Left),
     ));
     let name_bar = scrollable(name_bar);
 
     let mut target_list = column!().spacing(10);
     for v in &si.best {
         let mut target_ident = row!()
-            .align_items(Alignment::Start)
+            .align_y(Alignment::Start)
             .spacing(5)
             .width(Length::FillPortion(15));
 
@@ -207,7 +203,7 @@ pub fn view_scrapbook<'a>(
         target_ident = target_ident.push(
             text(&v.info.name)
                 .width(Length::FillPortion(15))
-                .horizontal_alignment(Horizontal::Left),
+                .align_x(Horizontal::Left),
         );
 
         target_list = target_list.push(row!(
@@ -215,14 +211,14 @@ pub fn view_scrapbook<'a>(
                 ident: player.ident,
                 target: v.to_owned()
             }))
-            .align_items(Alignment::Center)
+            .align_x(Alignment::Center)
             .width(Length::FillPortion(5)),
             text(v.missing)
                 .width(Length::FillPortion(5))
-                .horizontal_alignment(Horizontal::Center),
+                .align_x(Horizontal::Center),
             text(v.info.level)
                 .width(Length::FillPortion(5))
-                .horizontal_alignment(Horizontal::Center),
+                .align_x(Horizontal::Center),
             text(
                 v.info
                     .stats
@@ -230,7 +226,7 @@ pub fn view_scrapbook<'a>(
                     .unwrap_or("???".to_string())
             )
             .width(Length::FillPortion(5))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
             target_ident,
         ));
     }
@@ -243,6 +239,6 @@ pub fn view_scrapbook<'a>(
     )
     .padding(15)
     .height(Length::Fill)
-    .align_items(Alignment::Start)
+    .align_y(Alignment::Start)
     .into()
 }

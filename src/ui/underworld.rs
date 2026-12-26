@@ -1,11 +1,7 @@
 use iced::{
     Alignment, Element, Length,
     alignment::Horizontal,
-    theme,
-    widget::{
-        Image, button, checkbox, column, horizontal_space, row, scrollable,
-        text, vertical_space,
-    },
+    widget::{Image, button, checkbox, column, row, scrollable, space, text},
 };
 use iced_aw::number_input;
 
@@ -43,12 +39,12 @@ pub fn view_underworld<'a>(
             .into();
     };
 
-    let mut left_col = column!().align_items(Alignment::Center).spacing(10);
+    let mut left_col = column!().align_x(Alignment::Center).spacing(10);
     left_col = left_col.push(row!(
         text("Lured Today:").width(Length::FillPortion(1)),
         text(format!("{}/5", info.underworld.lured_today))
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Right),
+            .align_x(Horizontal::Right),
     ));
 
     let souls = info.underworld.souls_current;
@@ -61,7 +57,7 @@ pub fn view_underworld<'a>(
             (souls as f32 / (souls_limit.max(1)) as f32) * 100.0
         ))
         .width(Length::FillPortion(1))
-        .horizontal_alignment(Horizontal::Right),
+        .align_x(Horizontal::Right),
     ));
 
     let avg_lvl = info
@@ -76,20 +72,21 @@ pub fn view_underworld<'a>(
         text("Avg Unit Level:").width(Length::FillPortion(1)),
         text(format!("{:.0}", avg_lvl))
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Right),
+            .align_x(Horizontal::Right),
     ));
     let aid = player.ident;
-    let max_lvl = number_input(info.max_level, 9999, move |nv| {
+    let max_lvl = number_input(&info.max_level, 0..=9999, move |nv| {
         Message::PlayerSetMaxUndergroundLvl {
             ident: aid,
             lvl: nv,
         }
     });
-    let max_lvl = row!(text("Max Level:"), horizontal_space(), max_lvl)
-        .align_items(Alignment::Center);
+    let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
+        .align_y(Alignment::Center);
     left_col = left_col.push(max_lvl);
     left_col = left_col.push(
-        checkbox("Auto Lure", info.auto_lure)
+        checkbox(info.auto_lure)
+            .label("Auto Lure")
             .on_toggle(|a| Message::AutoLure {
                 ident: player.ident,
                 state: a,
@@ -108,10 +105,10 @@ pub fn view_underworld<'a>(
         for (time, target, won) in info.attack_log.iter().rev() {
             let time = text(format!("{}", time.time().format("%H:%M")));
             let target = text(target);
-            let row = button(row!(target, horizontal_space(), time)).style(
+            let row = button(row!(target, space::horizontal(), time)).style(
                 match won {
-                    true => theme::Button::Positive,
-                    false => theme::Button::Destructive,
+                    true => button::success,
+                    false => button::danger,
                 },
             );
             log = log.push(row.padding(5));
@@ -120,30 +117,30 @@ pub fn view_underworld<'a>(
         left_col = left_col.push(scrollable(log).height(Length::Fixed(200.0)));
     }
 
-    left_col = left_col.push(vertical_space());
+    left_col = left_col.push(space::vertical());
     left_col = left_col.push(view_crawling(server, config));
 
     let mut name_bar = column!();
     name_bar = name_bar.push(row!(
         text("")
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Level")
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Items")
             .width(Length::FillPortion(1))
-            .horizontal_alignment(Horizontal::Center),
+            .align_x(Horizontal::Center),
         text("Name")
             .width(Length::FillPortion(3))
-            .horizontal_alignment(Horizontal::Left),
+            .align_x(Horizontal::Left),
     ));
     let name_bar = scrollable(name_bar);
 
     let mut target_list = column!().spacing(10);
     for v in &info.best {
         let mut target_ident = row!()
-            .align_items(Alignment::Start)
+            .align_y(Alignment::Start)
             .spacing(5)
             .width(Length::FillPortion(3));
 
@@ -158,7 +155,7 @@ pub fn view_underworld<'a>(
         target_ident = target_ident.push(
             text(&v.name)
                 .width(Length::FillPortion(15))
-                .horizontal_alignment(Horizontal::Left),
+                .align_x(Horizontal::Left),
         );
 
         target_list = target_list.push(row!(
@@ -175,14 +172,14 @@ pub fn view_underworld<'a>(
                     })
                 }
             ))
-            .align_items(Alignment::Center)
+            .align_x(Alignment::Center)
             .width(Length::FillPortion(1)),
             text(v.level)
                 .width(Length::FillPortion(1))
-                .horizontal_alignment(Horizontal::Center),
+                .align_x(Horizontal::Center),
             text(v.equipment.len())
                 .width(Length::FillPortion(1))
-                .horizontal_alignment(Horizontal::Center),
+                .align_x(Horizontal::Center),
             target_ident
         ));
     }
@@ -195,7 +192,7 @@ pub fn view_underworld<'a>(
     )
     .padding(15)
     .height(Length::Fill)
-    .align_items(Alignment::Start)
+    .align_y(Alignment::Start)
     .into()
 }
 
