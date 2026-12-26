@@ -26,15 +26,16 @@ pub(super) fn update_best(
     };
 
     let CrawlingStatus::Crawling {
-        job,
         threads,
         crawler,
+        hof,
+        view,
         ..
-    } = &mut server.crawling
+    } = &server.crawling
     else {
         return Task::none();
     };
-    let CrawlJobState { que, hof, .. } = job;
+    let threads = *threads;
 
     let Some(account) = server.accounts.get_mut(&ident.account) else {
         return Task::none();
@@ -49,7 +50,7 @@ pub(super) fn update_best(
     let mut has_old = false;
     let mut to_add: Vec<String> = Vec::new();
 
-    let invalid = que.invalid_accounts.iter().map(|a| a.as_str()).collect();
+    let invalid = view.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
     let result_limit = 50;
 
@@ -72,12 +73,7 @@ pub(super) fn update_best(
         si.best = best_players;
 
         for target in &si.best {
-            if target.is_old()
-                && !to_add.contains(&target.info.name)
-                && !que.todo_accounts.contains(&target.info.name)
-                && !que.invalid_accounts.contains(&target.info.name)
-                && !que.in_flight_accounts.contains(&target.info.name)
-            {
+            if target.is_old() && !to_add.contains(&target.info.name) {
                 has_old = true;
                 to_add.push(target.info.name.to_string())
             }
@@ -94,12 +90,7 @@ pub(super) fn update_best(
                 let Some(info) = hof.player_info.get(player) else {
                     continue;
                 };
-                if info.is_old()
-                    && !to_add.contains(&info.name)
-                    && !que.todo_accounts.contains(&info.name)
-                    && !que.invalid_accounts.contains(&info.name)
-                    && !que.in_flight_accounts.contains(&info.name)
-                {
+                if info.is_old() && !to_add.contains(&info.name) {
                     has_old = true;
                     to_add.push(info.name.to_string())
                 }
@@ -108,25 +99,15 @@ pub(super) fn update_best(
         }
     }
 
-    if !to_add.is_empty()
-        && let Some(handle) = crawler
-    {
-        handle.mutate(move |que| {
-            for name in to_add {
-                if !que.todo_accounts.contains(&name)
-                    && !que.invalid_accounts.contains(&name)
-                    && !que.in_flight_accounts.contains(&name)
-                {
-                    que.todo_accounts.push(name);
-                }
-            }
-        });
+    if !to_add.is_empty() {
+        crawler.enqueue_accounts(to_add);
     }
 
     account.last_updated = Local::now();
+    let hof_is_empty = hof.player_info.is_empty();
 
-    if (has_old || hof.player_info.is_empty()) && *threads == 0 {
-        return server.set_threads(1, &config.base_name);
+    if (has_old || hof_is_empty) && threads == 0 {
+        return server.set_threads(1);
     }
     Task::none()
 }
@@ -242,11 +223,11 @@ pub fn update(
                 page: AccountPage::Scrapbook,
             };
 
-            let CrawlingStatus::Crawling { job, .. } = &server.crawling else {
+            let CrawlingStatus::Crawling { view, .. } = &server.crawling else {
                 return Task::none();
             };
 
-            if account.last_updated < job.last_update {
+            if account.last_updated < view.last_update {
                 let ident = account.ident;
                 return update_best(servers, config, ident, false);
             }
@@ -749,11 +730,10 @@ pub fn update(
                 return Task::none();
             };
 
-            let CrawlingStatus::Crawling { job, .. } = &server.crawling else {
+            let CrawlingStatus::Crawling { hof, view, .. } = &server.crawling
+            else {
                 return Task::none();
             };
-            let que = &job.que;
-            let hof = &job.hof;
 
             let Some(si) = &account.scrapbook_info else {
                 return Task::none();
@@ -770,7 +750,7 @@ pub fn update(
             let mut target_list = Vec::new();
             let mut loop_count = 0;
             let invalid =
-                que.invalid_accounts.iter().map(|a| a.as_str()).collect();
+                view.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
             while let Some(AttackTarget { missing, info }) = best {
                 if loop_count > 300 || missing == 0 {

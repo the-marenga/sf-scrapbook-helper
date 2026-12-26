@@ -328,9 +328,8 @@ fn view_overview<'a>(
             CrawlingStatus::Waiting => "Waiting".into(),
             CrawlingStatus::Restoring => "Restoring".into(),
             CrawlingStatus::CrawlingFailed(_) => "Error".into(),
-            CrawlingStatus::Crawling { job, .. } => {
-                let lock = &job.que;
-                let remaining = lock.count_remaining();
+            CrawlingStatus::Crawling { view, .. } => {
+                let remaining = view.remaining;
                 if remaining == 0 {
                     "Finished".into()
                 } else {
@@ -587,10 +586,9 @@ pub fn view_crawling<'a>(
     let sid = server.ident.id;
 
     match &server.crawling {
-        CrawlingStatus::Crawling { threads, job, .. } => {
-            let lock = &job.que;
-            let remaining = lock.count_remaining();
-            let crawled = job.hof.player_info.len();
+        CrawlingStatus::Crawling { threads, view, .. } => {
+            let remaining = view.remaining;
+            let crawled = view.crawled;
             let total = remaining + crawled;
 
             let progress_text = text(format!(
@@ -621,7 +619,7 @@ pub fn view_crawling<'a>(
                     CrawlingOrder::TopDown,
                     CrawlingOrder::BottomUp,
                 ],
-                Some(lock.order),
+                Some(view.order),
                 |nv| {
                     Message::Crawling(CrawlingMessage::OrderChange {
                         server: server.ident.id,
@@ -638,15 +636,15 @@ pub fn view_crawling<'a>(
             );
 
             if config.show_crawling_restrict
-                || !lock.lvl_skipped_accounts.is_empty()
-                || lock.only_in_guild
-                || !lock.guild_skipped_accounts.is_empty()
+                || view.has_lvl_skipped
+                || view.only_in_guild
+                || view.has_guild_skipped
             {
-                let old_max = lock.max_level;
-                let old_min = lock.min_level;
+                let old_max = view.max_level;
+                let old_min = view.min_level;
 
                 let set_min_lvl =
-                    number_input(&lock.min_level, 0..=9999u32, move |nv| {
+                    number_input(&view.min_level, 0..=9999u32, move |nv| {
                         Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
                             server: sid,
                             min: nv,
@@ -659,7 +657,7 @@ pub fn view_crawling<'a>(
                 left_col = left_col.push(thread_num);
 
                 let set_min_lvl =
-                    number_input(&lock.max_level, 0..=9999u32, move |nv| {
+                    number_input(&view.max_level, 0..=9999u32, move |nv| {
                         Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
                             server: sid,
                             min: old_min,
@@ -671,7 +669,7 @@ pub fn view_crawling<'a>(
                         .align_y(Alignment::Center);
                 left_col = left_col.push(thread_num);
 
-                let only_in_guild = checkbox(lock.only_in_guild)
+                let only_in_guild = checkbox(view.only_in_guild)
                     .label("Only in Guild")
                     .on_toggle(move |nv| {
                         Message::Crawling(

@@ -355,6 +355,25 @@ impl WorkerQue {
         }
     }
 
+    /// Queue account names for fetching, skipping names already queued,
+    /// in-flight, or known invalid.
+    pub fn enqueue_accounts(
+        &mut self,
+        names: impl IntoIterator<Item = String>,
+    ) -> bool {
+        let mut changed = false;
+        for name in names {
+            if !self.todo_accounts.contains(&name)
+                && !self.invalid_accounts.contains(&name)
+                && !self.in_flight_accounts.contains(&name)
+            {
+                self.todo_accounts.push(name);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn count_remaining(&self) -> usize {
         self.todo_pages.len() * PER_PAGE
             + self.todo_accounts.len()
@@ -703,6 +722,20 @@ mod tests {
         assert_eq!(que.invalid_accounts, names(&["ok"]));
         assert_eq!(que.todo_pages, vec![3]);
         assert_eq!(que.todo_accounts, names(&["bad"]));
+    }
+
+    #[test]
+    fn enqueue_accounts_skips_duplicates_in_todo_invalid_and_in_flight() {
+        let mut que = queue_with(vec![], names(&["todo"]));
+        que.invalid_accounts = names(&["bad"]);
+        que.in_flight_accounts.insert("flight".to_string());
+
+        let changed = que
+            .enqueue_accounts(names(&["new", "todo", "bad", "flight", "new"]));
+
+        assert!(changed);
+        assert_eq!(que.todo_accounts, names(&["todo", "new"]));
+        assert!(!que.enqueue_accounts(names(&["todo", "new", "bad"])));
     }
 
     #[test]
