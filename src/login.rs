@@ -11,6 +11,7 @@ use crate::{
 };
 
 pub const ADD_ACCOUNT_USERNAME_ID: &str = "add-account-username";
+pub const ACTIVE_ACCOUNT_ERROR: &str = "Account is already active";
 
 pub struct LoginState {
     pub login_typ: LoginType,
@@ -152,6 +153,22 @@ impl ImportSelection {
             .iter()
             .filter(|id| !imported.contains(id) && !self.pending.contains(id))
             .count()
+    }
+
+    /// Exclude entries that already have an active account on their server.
+    pub fn mark_active_accounts(&mut self, servers: &Servers) {
+        for entry in &self.entries {
+            let server_id = ServerIdent::new(entry.server()).id;
+            if servers
+                .find_account_by_name(&server_id, entry.name())
+                .is_some()
+            {
+                self.selected.remove(&entry.id);
+                self.errors
+                    .entry(entry.id)
+                    .or_insert_with(|| ACTIVE_ACCOUNT_ERROR.to_string());
+            }
+        }
     }
 }
 
@@ -356,6 +373,77 @@ mod tests {
         assert!(!selection.selected.contains(&ImportID(2)));
         selection.toggle(ImportID(1), false, &imported);
         assert_eq!(selection.selected_count(&imported), 0);
+    }
+
+    #[test]
+    fn import_selection_excludes_active_accounts() {
+        let mut servers = Servers::default();
+        let server_ident = ServerIdent::new("https://f1.sfgame.net/");
+        let connection = ServerConnection::new(&server_ident.url).unwrap();
+        let active_ident = AccountIdent {
+            server_id: server_ident.id,
+            account: AccountID::new(),
+        };
+        servers
+            .get_or_insert_default(server_ident.clone(), connection)
+            .accounts
+            .insert(
+                active_ident.account,
+                AccountInfo::new("Alice", active_ident),
+            );
+        let entries = vec![
+            ImportEntry {
+                id: ImportID(10),
+                ident: SFCharIdent {
+                    name: " alice ".to_string(),
+                    server: "f1.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(11),
+                ident: SFCharIdent {
+                    name: "Bob".to_string(),
+                    server: "https://f1.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(12),
+                ident: SFCharIdent {
+                    name: "Alice".to_string(),
+                    server: "f2.sfgame.net".to_string(),
+                },
+            },
+        ];
+        let imported = HashSet::new();
+        let mut selection = ImportSelection::new(
+            "master".to_string(),
+            None,
+            true,
+            entries,
+            &imported,
+        );
+        selection.mark_active_accounts(&servers);
+
+        assert!(!selection.selected.contains(&ImportID(10)));
+        assert!(selection.selected.contains(&ImportID(11)));
+        assert!(selection.selected.contains(&ImportID(12)));
+        assert_eq!(
+            selection.errors.get(&ImportID(10)).map(String::as_str),
+            Some(ACTIVE_ACCOUNT_ERROR)
+        );
+        assert!(!selection.errors.contains_key(&ImportID(11)));
+        assert_eq!(selection.selected_count(&imported), 2);
+        assert_eq!(
+            servers.find_account_by_name(&server_ident.id, " ALICE "),
+            Some(active_ident)
+        );
+        assert_eq!(
+            servers.find_account_by_name(
+                &ServerIdent::new("f2.sfgame.net").id,
+                "alice"
+            ),
+            None
+        );
     }
 
     #[test]
