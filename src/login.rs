@@ -1,4 +1,4 @@
-use std::{sync::atomic::AtomicU64, time::Duration};
+use std::{sync::LazyLock, time::Duration};
 
 use iced::{
     Alignment, Element, Length, Renderer, Task, Theme,
@@ -13,11 +13,11 @@ use sf_api::{
     session::{PWHash, ServerConnection, Session},
     sso::{SFAccount, SSOAuth, SSOProvider},
 };
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::{
     AccountID, AccountIdent, AccountInfo, AccountPage, View,
-    config::AccountConfig,
+    config::{AccountConfig, SFCharIdent},
     get_server_code,
     message::{LoginMessage, Message, OverviewMessage, SystemMessage},
     server::{ServerIdent, Servers},
@@ -63,6 +63,24 @@ pub enum SSOLoginStatus {
 }
 
 impl LoginState {
+    /// Remove and return the queued SSO session matching the given character
+    /// identity. Lookup is by stable identity rather than queue position so
+    /// concurrent removals cannot shift the wrong session into a pending UI
+    /// message.
+    pub fn take_imported_session(
+        &mut self,
+        ident: &SFCharIdent,
+    ) -> Option<Session> {
+        let i_name = ident.name.trim().to_lowercase();
+        let i_server = ServerIdent::new(&ident.server);
+        let pos = self.import_que.iter().position(|char| {
+            let server = ServerIdent::new(char.server_url().as_str());
+            let name = char.username().trim().to_lowercase();
+            server == i_server && name == i_name
+        })?;
+        Some(self.import_que.remove(pos))
+    }
+
     pub fn view(
         &self,
         accounts: &[AccountConfig],
@@ -357,8 +375,13 @@ impl LoginState {
                     .width(Length::Fixed(400.0))
                     .align_x(Alignment::Center);
 
-                for (pos, active) in self.import_que.iter().enumerate() {
+                for active in &self.import_que {
                     let ident = get_server_code(active.server_url().as_str());
+
+                    let char_ident = SFCharIdent {
+                        name: active.username().to_string(),
+                        server: active.server_url().as_str().to_string(),
+                    };
 
                     let button = button(
                         row!(
@@ -372,7 +395,9 @@ impl LoginState {
                         .width(Length::Fill),
                     )
                     .width(Length::Fill)
-                    .on_press(Message::Login(LoginMessage::SSOImport { pos }));
+                    .on_press(Message::Login(
+                        LoginMessage::SSOImport { ident: char_ident },
+                    ));
 
                     col = col.push(button);
                 }
@@ -567,18 +592,11 @@ pub fn login(
         };
     }
     server.accounts.insert(info.ident.account, info);
-    static WAITING: AtomicU64 = AtomicU64::new(0);
 
     Task::perform(
         async move {
-            // This likely has some logic issues
-            let w = WAITING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            if w > 0 {
-                sleep(Duration::from_secs(w)).await;
-            }
-            let resp = session.login().await.inspect(|_| {
-                WAITING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-            })?;
+            wait_for_login_slot().await;
+            let resp = session.login().await?;
             let gs = GameState::new(resp)?;
             let gs = Box::new(gs);
             Ok((gs, Box::new(session)))
@@ -642,8 +660,122 @@ pub fn login_sf_acc(
     )
 }
 
+struct LoginLimiter {
+    next_start: Instant,
+    gap: Duration,
+}
+
+impl LoginLimiter {
+    fn new(now: Instant, gap: Duration) -> Self {
+        Self {
+            next_start: now,
+            gap,
+        }
+    }
+
+    /// Reserve the next login start time, never earlier than `now`.
+    fn reserve(&mut self, now: Instant) -> Instant {
+        let start = self.next_start.max(now);
+        self.next_start = start + self.gap;
+        start
+    }
+}
+
+static LOGIN_LIMITER: LazyLock<tokio::sync::Mutex<LoginLimiter>> =
+    LazyLock::new(|| {
+        tokio::sync::Mutex::new(LoginLimiter::new(
+            Instant::now(),
+            Duration::from_secs(1),
+        ))
+    });
+
+async fn wait_for_login_slot() {
+    let start = {
+        let mut limiter = LOGIN_LIMITER.lock().await;
+        limiter.reserve(Instant::now())
+    };
+    if start > Instant::now() {
+        sleep_until(start).await;
+    }
+}
+
 #[allow(clippy::upper_case_acronyms)]
 pub enum PlayerAuth {
     Normal(PWHash),
     SSO,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn login_limiter_reserves_spaced_slots_without_leaking_on_failure() {
+        let t0 = Instant::now();
+        let gap = Duration::from_secs(1);
+        let mut limiter = LoginLimiter::new(t0, gap);
+
+        assert_eq!(limiter.reserve(t0), t0);
+        assert_eq!(limiter.reserve(t0), t0 + gap);
+        assert_eq!(limiter.reserve(t0), t0 + 2 * gap);
+        // A reservation has no completion callback: cancelled/failed logins
+        // cannot inflate future delay slots.
+        let later = t0 + Duration::from_secs(10);
+        assert_eq!(limiter.reserve(later), later);
+        assert_eq!(limiter.reserve(later), later + gap);
+    }
+
+    #[test]
+    fn take_imported_session_uses_identity_not_position() {
+        let server = ServerConnection::new("f1.sfgame.net").unwrap();
+        let make_session =
+            |name: &str| Session::new(name, "pw", server.clone());
+
+        let mut state = LoginState {
+            login_typ: LoginType::Regular,
+            name: String::new(),
+            password: String::new(),
+            server: String::new(),
+            remember_me: false,
+            error: None,
+            active_sso: vec![],
+            import_que: vec![
+                make_session("Alice"),
+                make_session("Bob"),
+                make_session("Carol"),
+            ],
+            google_sso: SSOStatus::Initializing,
+            steam_sso: SSOStatus::Initializing,
+        };
+
+        // Simulate an auto-import removing an earlier entry before the user's
+        // click message is handled.
+        let alice = state
+            .take_imported_session(&SFCharIdent {
+                name: "alice".to_string(),
+                server: "F1.SFGAME.NET".to_string(),
+            })
+            .unwrap();
+        assert_eq!(alice.username(), "Alice");
+
+        let carol = state
+            .take_imported_session(&SFCharIdent {
+                name: " Carol ".to_string(),
+                server: "f1.sfgame.net".to_string(),
+            })
+            .unwrap();
+        assert_eq!(carol.username(), "Carol");
+
+        assert_eq!(state.import_que.len(), 1);
+        assert_eq!(state.import_que[0].username(), "Bob");
+
+        assert!(
+            state
+                .take_imported_session(&SFCharIdent {
+                    name: "Alice".to_string(),
+                    server: "f1.sfgame.net".to_string(),
+                })
+                .is_none()
+        );
+    }
 }

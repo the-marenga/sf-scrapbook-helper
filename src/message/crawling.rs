@@ -47,7 +47,6 @@ pub enum Message {
         server: ServerID,
         status: Box<RestoreData>,
     },
-    PageCrawled,
     CharacterCrawled {
         server: ServerID,
         que_id: QueID,
@@ -57,7 +56,6 @@ pub enum Message {
         server: ServerID,
         error: String,
     },
-    CrawlerIdle,
     CrawlerNoPlayerResult,
     CrawlerUnable {
         server: ServerID,
@@ -300,9 +298,6 @@ pub fn update(
             }
             return Task::batch(commands);
         }
-        Message::PageCrawled => {
-            // Gets handled in crawling
-        }
         Message::CharacterCrawled {
             server,
             que_id,
@@ -380,7 +375,6 @@ pub fn update(
             };
             server.crawling = CrawlingStatus::CrawlingFailed(error)
         }
-        Message::CrawlerIdle => {}
         Message::CrawlerNoPlayerResult => {
             // Maybe we want to count this as an error?
             warn!("No player result");

@@ -40,40 +40,40 @@ pub fn update(
     match message {
         Message::AdvancedLevelRestrict(val) => {
             config.show_crawling_restrict = val;
-            _ = config.write();
+            config.save();
         }
         Message::ShowClasses(val) => {
             config.show_class_icons = val;
-            _ = config.write();
+            config.save();
         }
         Message::SetMaxThreads(nv) => {
             config.max_threads = nv.clamp(0, 50);
             config.start_threads =
                 config.start_threads.clamp(0, 50.min(config.max_threads));
-            _ = config.write();
+            config.save();
         }
         Message::SetStartThreads(nv) => {
             config.start_threads = nv.clamp(0, 50.min(config.max_threads));
-            _ = config.write();
+            config.save();
         }
         Message::SetBlacklistThr(nv) => {
             config.blacklist_threshold = nv.max(1);
-            _ = config.write();
+            config.save();
         }
         Message::SetAutoFetch(b) => {
             config.auto_fetch_newest = b;
-            _ = config.write();
+            config.save();
         }
         Message::SetAutoPoll(new_val) => {
             config.auto_poll = new_val;
-            _ = config.write();
+            config.save();
         }
         Message::ViewSettings => {
             *current_view = View::Settings;
         }
         Message::ChangeTheme(theme) => {
             config.theme = theme;
-            _ = config.write();
+            config.save();
         }
         Message::ConfigSetAutoLogin { name, server, nv } => {
             let Some(char_config) = config.get_char_conf_mut(&name, server)
@@ -81,7 +81,7 @@ pub fn update(
                 return Task::none();
             };
             char_config.login = nv;
-            _ = config.write();
+            config.save();
         }
         Message::ConfigSetAutoBattle { name, server, nv } => {
             let Some(char_config) = config.get_char_conf_mut(&name, server)
@@ -89,7 +89,7 @@ pub fn update(
                 return Task::none();
             };
             char_config.auto_battle = nv;
-            _ = config.write();
+            config.save();
         }
         Message::ConfigSetAutoLure { name, server, nv } => {
             let Some(char_config) = config.get_char_conf_mut(&name, server)
@@ -97,7 +97,7 @@ pub fn update(
                 return Task::none();
             };
             char_config.auto_lure = nv;
-            _ = config.write();
+            config.save();
         }
     }
     Task::none()
