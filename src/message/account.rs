@@ -28,6 +28,7 @@ pub(super) fn update_best(
     let CrawlingStatus::Crawling {
         que,
         threads,
+        crawler,
         player_info,
         equipment,
         naked,
@@ -48,9 +49,9 @@ pub(super) fn update_best(
     }
 
     let mut has_old = false;
+    let mut to_add: Vec<String> = Vec::new();
 
-    let mut lock = que.lock().unwrap();
-    let invalid = lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
+    let invalid = que.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
     let result_limit = 50;
 
@@ -73,12 +74,13 @@ pub(super) fn update_best(
 
         for target in &si.best {
             if target.is_old()
-                && !lock.todo_accounts.contains(&target.info.name)
-                && !lock.invalid_accounts.contains(&target.info.name)
-                && !lock.in_flight_accounts.contains(&target.info.name)
+                && !to_add.contains(&target.info.name)
+                && !que.todo_accounts.contains(&target.info.name)
+                && !que.invalid_accounts.contains(&target.info.name)
+                && !que.in_flight_accounts.contains(&target.info.name)
             {
                 has_old = true;
-                lock.todo_accounts.push(target.info.name.to_string())
+                to_add.push(target.info.name.to_string())
             }
         }
     };
@@ -94,18 +96,33 @@ pub(super) fn update_best(
                     continue;
                 };
                 if info.is_old()
-                    && !lock.todo_accounts.contains(&info.name)
-                    && !lock.invalid_accounts.contains(&info.name)
-                    && !lock.in_flight_accounts.contains(&info.name)
+                    && !to_add.contains(&info.name)
+                    && !que.todo_accounts.contains(&info.name)
+                    && !que.invalid_accounts.contains(&info.name)
+                    && !que.in_flight_accounts.contains(&info.name)
                 {
                     has_old = true;
-                    lock.todo_accounts.push(info.name.to_string())
+                    to_add.push(info.name.to_string())
                 }
                 ui.best.push(info.to_owned());
             }
         }
     }
-    drop(lock);
+
+    if !to_add.is_empty()
+        && let Some(handle) = crawler
+    {
+        handle.mutate(move |que| {
+            for name in to_add {
+                if !que.todo_accounts.contains(&name)
+                    && !que.invalid_accounts.contains(&name)
+                    && !que.in_flight_accounts.contains(&name)
+                {
+                    que.todo_accounts.push(name);
+                }
+            }
+        });
+    }
 
     account.last_updated = Local::now();
 
@@ -172,7 +189,6 @@ pub enum Message {
     AutoBattlePossible {
         ident: AccountIdent,
     },
-    AutoLureIdle,
     AutoLurePossible {
         ident: AccountIdent,
     },
@@ -191,11 +207,13 @@ pub enum Message {
         ident: AccountIdent,
         session: Box<Session>,
     },
-    PlayerNotPolled {
+    AutoPollDue {
         ident: AccountIdent,
     },
-    PlayerPolled {
+    PlayerPolledResult {
         ident: AccountIdent,
+        session: Box<Session>,
+        resp: Box<Response>,
     },
 }
 
@@ -285,8 +303,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut status = account.status.lock().unwrap();
-            let AccountStatus::Idle(_, gs) = &*status else {
+            let AccountStatus::Idle(_, gs) = &account.status else {
                 return Task::none();
             };
             let next = gs.arena.next_free_fight.unwrap_or_default();
@@ -296,10 +313,10 @@ pub fn update(
                 return Task::none();
             }
 
-            let Some(mut session) = status.take_session("Fighting") else {
+            let Some(mut session) = account.status.take_session("Fighting")
+            else {
                 return Task::none();
             };
-            drop(status);
             let ident = account.ident;
             let tn = target.info.name.clone();
             return Task::perform(
@@ -348,11 +365,10 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut status = account.status.lock().unwrap();
-            let Some(mut session) = status.take_session("Luring") else {
+            let Some(mut session) = account.status.take_session("Luring")
+            else {
                 return Task::none();
             };
-            drop(status);
             let ident = account.ident;
             let tid = target.uid;
             return Task::perform(
@@ -394,9 +410,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut lock = player.status.lock().unwrap();
-            *lock = AccountStatus::LoggingInAgain;
-            drop(lock);
+            player.status = AccountStatus::LoggingInAgain;
             warn!("Logging in {ident} again");
             return Task::perform(
                 async move {
@@ -442,22 +456,25 @@ pub fn update(
                 return Task::none();
             };
 
-            let v = account.status.clone();
-            let mut lock = v.lock().unwrap();
-
-            let AccountStatus::Busy(s, _) = &mut *lock else {
-                return Task::none();
+            let update_error = {
+                let AccountStatus::Busy(s, _) = &mut account.status else {
+                    return Task::none();
+                };
+                s.update(*resp).err().map(|e| e.to_string())
             };
-
-            if let Err(e) = s.update(*resp) {
-                // it would *probably* be ok to just ignore this in most
-                // cases, but whatever
-                *lock = AccountStatus::FatalError(e.to_string());
+            if let Some(e) = update_error {
+                account.status = AccountStatus::FatalError(e);
                 return Task::none();
-            };
+            }
 
-            let Some(last) = &s.last_fight else {
-                return Task::none();
+            let won = {
+                let AccountStatus::Busy(s, _) = &account.status else {
+                    return Task::none();
+                };
+                let Some(last) = &s.last_fight else {
+                    return Task::none();
+                };
+                last.has_player_won
             };
 
             let nt = against.info.name.clone();
@@ -467,26 +484,28 @@ pub fn update(
                 return Task::none();
             };
 
-            if last.has_player_won {
+            if won {
                 for new in &against.info.equipment {
                     si.scrapbook.items.insert(*new);
                 }
             }
 
-            si.attack_log
-                .push((Local::now(), against, last.has_player_won));
+            si.attack_log.push((Local::now(), against, won));
 
-            let mut res = Task::none();
+            let request_refetch = won
+                && matches!(server.crawling, CrawlingStatus::Crawling { .. });
 
-            if !last.has_player_won {
+            if !won {
                 si.blacklist.entry(ut).or_insert((nt, 0)).1 += 1;
-            } else if let CrawlingStatus::Crawling { .. } = &server.crawling {
-                let ident = account.ident;
-                res = update_best(servers, config, ident, false);
             }
 
-            lock.put_session(session);
-            return res;
+            let account_ident = account.ident;
+            account.status.put_session(session);
+
+            if request_refetch {
+                return update_best(servers, config, account_ident, false);
+            }
+            return Task::none();
         }
         Message::PlayerLureResult {
             ident,
@@ -501,38 +520,37 @@ pub fn update(
                 return Task::none();
             };
 
-            let v = account.status.clone();
-            let mut lock = v.lock().unwrap();
-
-            let AccountStatus::Busy(s, _) = &mut *lock else {
-                return Task::none();
+            let update_error = {
+                let AccountStatus::Busy(s, _) = &mut account.status else {
+                    return Task::none();
+                };
+                s.update(*resp).err().map(|e| e.to_string())
             };
-
-            if let Err(e) = s.update(*resp) {
-                // it would *probably* be ok to just ignore this in most
-                // cases, but whatever
-                *lock = AccountStatus::FatalError(e.to_string());
+            if let Some(e) = update_error {
+                account.status = AccountStatus::FatalError(e);
                 return Task::none();
-            };
+            }
 
-            let Some(last) = &s.last_fight else {
-                return Task::none();
+            let (won, underworld) = {
+                let AccountStatus::Busy(s, _) = &account.status else {
+                    return Task::none();
+                };
+                let Some(last) = &s.last_fight else {
+                    return Task::none();
+                };
+                (last.has_player_won, s.underworld.clone())
             };
 
             let Some(si) = &mut account.underworld_info else {
                 return Task::none();
             };
 
-            si.attack_log.push((
-                Local::now(),
-                against.name,
-                last.has_player_won,
-            ));
+            si.attack_log.push((Local::now(), against.name, won));
 
-            if let Some(underworld) = s.underworld.as_ref() {
-                si.underworld = underworld.clone();
+            if let Some(underworld) = underworld {
+                si.underworld = underworld;
             }
-            lock.put_session(session);
+            account.status.put_session(session);
         }
         Message::AutoBattle { ident, state } => {
             let Some(server) = servers.0.get_mut(&ident.server_id) else {
@@ -576,8 +594,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut status = account.status.lock().unwrap();
-            let AccountStatus::Idle(_, gs) = &*status else {
+            let AccountStatus::Idle(_, gs) = &account.status else {
                 return refetch;
             };
             let next = gs.arena.next_free_fight.unwrap_or_default();
@@ -585,12 +602,13 @@ pub fn update(
                 return refetch;
             }
 
-            let Some(mut session) = status.take_session("A Fighting") else {
+            let Some(mut session) = account.status.take_session("A Fighting")
+            else {
                 return refetch;
             };
 
             let Some(si) = &account.scrapbook_info else {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             };
 
@@ -603,16 +621,15 @@ pub fn update(
             // case there is an off by one error/other bug somewhere, that
             // would leave the auto-battle perma stuck here
             if total_len == 0 || (new_len as f32 / total_len as f32) < 0.9 {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             }
 
             let Some(target) = si.best.iter().find(|a| !a.is_old()).cloned()
             else {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             };
-            drop(status);
 
             let tn = target.info.name.clone();
             let fight = Task::perform(
@@ -645,7 +662,6 @@ pub fn update(
 
             return Task::batch([refetch, fight]);
         }
-        Message::AutoLureIdle => {}
         Message::AutoLurePossible { ident } => {
             let refetch = update_best(servers, config, ident, true);
 
@@ -660,8 +676,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut status = account.status.lock().unwrap();
-            let AccountStatus::Idle(_, gs) = &*status else {
+            let AccountStatus::Idle(_, gs) = &account.status else {
                 return refetch;
             };
 
@@ -670,12 +685,13 @@ pub fn update(
                 return refetch;
             };
 
-            let Some(mut session) = status.take_session("Luring") else {
+            let Some(mut session) = account.status.take_session("Luring")
+            else {
                 return refetch;
             };
 
             let Some(ui) = &account.underworld_info else {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             };
 
@@ -688,16 +704,15 @@ pub fn update(
             // case there is an off by one error/other bug somewhere, that
             // would leave the auto-battle perma stuck here
             if total_len == 0 || (new_len as f32 / total_len as f32) < 0.9 {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             }
 
             let Some(target) = ui.best.iter().find(|a| !a.is_old()).cloned()
             else {
-                status.put_session(session);
+                account.status.put_session(session);
                 return refetch;
             };
-            drop(status);
             info!("Auto Underworld attack {ident}");
             let fight = Task::perform(
                 async move {
@@ -760,9 +775,8 @@ pub fn update(
 
             let mut target_list = Vec::new();
             let mut loop_count = 0;
-            let lock = que.lock().unwrap();
             let invalid =
-                lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
+                que.invalid_accounts.iter().map(|a| a.as_str()).collect();
 
             while let Some(AttackTarget { missing, info }) = best {
                 if loop_count > 300 || missing == 0 {
@@ -792,7 +806,6 @@ pub fn update(
                     find_best(&per_player_counts, player_info, 1, &invalid);
                 best = best_players.into_iter().next();
             }
-            drop(lock);
             return iced::clipboard::write(target_list.join("/"));
         }
         Message::CopyBestLures { ident } => {
@@ -835,9 +848,7 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut lock = player.status.lock().unwrap();
-            *lock = AccountStatus::Busy(gs, "Waiting".into());
-            drop(lock);
+            player.status = AccountStatus::Busy(gs, "Waiting".into());
             // For some reason the game does not like sending requests
             // immediately
             return Task::perform(
@@ -860,35 +871,82 @@ pub fn update(
                 return Task::none();
             };
 
-            let mut lock = account.status.lock().unwrap();
-            lock.put_session(session);
-            drop(lock);
+            account.status.put_session(session);
         }
-        Message::PlayerNotPolled { ident } => {
-            warn!("Unable to update {ident}")
-        }
-        Message::PlayerPolled { ident } => {
-            let Some(server) = servers.0.get_mut(&ident.server_id) else {
+        Message::AutoPollDue { ident } => {
+            let Some(server) = servers.get_mut(&ident.server_id) else {
                 return Task::none();
             };
             let Some(account) = server.accounts.get_mut(&ident.account) else {
                 return Task::none();
             };
-            let mut lock = account.status.lock().unwrap();
-            let gs = match &mut *lock {
-                AccountStatus::Busy(gs, _) | AccountStatus::Idle(_, gs) => gs,
-                _ => {
-                    return Task::none();
-                }
+            let Some(mut session) = account.status.take_session("Auto Poll")
+            else {
+                warn!("Unable to update {ident}");
+                return Task::none();
             };
 
-            if let Some(sbi) = &mut account.underworld_info
-                && let Some(sb) = &gs.underworld
-            {
-                sbi.underworld = sb.clone();
-            }
+            return Task::perform(
+                async move {
+                    let resp = session
+                        .send_command(&sf_api::command::Command::Update)
+                        .await;
+                    (resp, session)
+                },
+                move |(resp, session)| match resp {
+                    Ok(resp) => {
+                        AppMessage::Account(Message::PlayerPolledResult {
+                            ident,
+                            session,
+                            resp: Box::new(resp),
+                        })
+                    }
+                    Err(_) => {
+                        AppMessage::Account(Message::PlayerCommandFailed {
+                            ident,
+                            session,
+                            attempt: 0,
+                        })
+                    }
+                },
+            );
+        }
+        Message::PlayerPolledResult {
+            ident,
+            session,
+            resp,
+        } => {
+            let Some(server) = servers.get_mut(&ident.server_id) else {
+                return Task::none();
+            };
+            let Some(account) = server.accounts.get_mut(&ident.account) else {
+                return Task::none();
+            };
 
-            drop(lock);
+            let underworld = {
+                let AccountStatus::Busy(gs, _) = &mut account.status else {
+                    account.status.put_session(session);
+                    return Task::none();
+                };
+                if gs.update(*resp).is_err() {
+                    return Task::done(AppMessage::Account(
+                        Message::PlayerCommandFailed {
+                            ident,
+                            session,
+                            attempt: 0,
+                        },
+                    ));
+                }
+                gs.underworld.clone()
+            };
+
+            account.status.put_session(session);
+
+            if let Some(sbi) = &mut account.underworld_info
+                && let Some(sb) = underworld
+            {
+                sbi.underworld = sb;
+            }
         }
     }
     Task::none()

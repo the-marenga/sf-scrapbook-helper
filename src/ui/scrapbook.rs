@@ -24,9 +24,7 @@ pub fn view_scrapbook<'a>(
     config: &'a Config,
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
-    let lock = player.status.lock().unwrap();
-
-    let gs = match &*lock {
+    let gs = match &player.status {
         AccountStatus::LoggingIn => return text("Logging in").size(20).into(),
         AccountStatus::Idle(_, gs) => gs,
         AccountStatus::Busy(gs, _) => gs,

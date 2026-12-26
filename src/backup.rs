@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, Mutex},
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use async_compression::tokio::write::ZlibEncoder;
 use chrono::{DateTime, Local, Utc};
@@ -116,7 +113,7 @@ impl RestoreData {
         CrawlingStatus::Crawling {
             que_id: self.que_id,
             threads: 0,
-            que: Arc::new(Mutex::new(WorkerQue {
+            que: WorkerQue {
                 que_id: self.que_id,
                 todo_pages: self.todo_pages,
                 invalid_pages: self.invalid_pages,
@@ -131,12 +128,12 @@ impl RestoreData {
                 guild_skipped_accounts: self.guild_skipped_accounts,
                 only_in_guild: self.only_in_guild,
                 self_init: false,
-            })),
+            },
             player_info: self.player_info,
             equipment: self.equipment,
             naked: self.naked,
             last_update: Local::now(),
-            crawling_session: None,
+            crawler: None,
             recent_failures: vec![],
         }
     }
