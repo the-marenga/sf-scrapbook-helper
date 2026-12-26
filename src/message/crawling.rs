@@ -2,8 +2,8 @@ use iced::Task;
 use log::warn;
 
 use crate::{
-    Config, View,
-    backend::crawler::start_crawler_service,
+    Config,
+    backend::{BackendHandle, crawler::start_crawler_service},
     backup::restore_backup,
     server::{CrawlingStatus, Servers},
     *,
@@ -47,11 +47,13 @@ pub enum Message {
     HofBatch {
         server: ServerID,
         characters: Vec<CharacterInfo>,
+        invalid_accounts: Vec<String>,
         finished: bool,
     },
     HofReset {
         server: ServerID,
         characters: Vec<CharacterInfo>,
+        invalid_accounts: Vec<String>,
     },
     CrawlFailed {
         server: ServerID,
@@ -62,7 +64,7 @@ pub enum Message {
 pub fn update(
     servers: &mut Servers,
     config: &Config,
-    view: &View,
+    backend: &BackendHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -93,7 +95,9 @@ pub fn update(
             let Some(server) = servers.get_mut(&server_id) else {
                 return Task::none();
             };
-            return server.set_threads(new_count);
+            let task = server.set_threads(new_count);
+            backend.set_crawl_threads(server_id, new_count);
+            return task;
         }
         Message::OrderChange { server, new } => {
             let Some(server) = servers.get_mut(&server) else {
@@ -113,8 +117,8 @@ pub fn update(
                     AccountStatus::LoggingInAgain
                     | AccountStatus::LoggingIn
                     | AccountStatus::FatalError(_) => None,
-                    AccountStatus::Idle(_, gs) | AccountStatus::Busy(gs, _) => {
-                        Some(gs.hall_of_fames.players_total)
+                    AccountStatus::Idle | AccountStatus::Busy(_) => {
+                        Some(b.total_players)
                     }
                 })
             else {
@@ -158,11 +162,13 @@ pub fn update(
             };
 
             let restored = *status;
-            let mut commands = vec![];
             match &mut server.crawling {
                 CrawlingStatus::Waiting | CrawlingStatus::Restoring => {
                     let initial_view = CrawlView::from_job(&restored);
-                    let hof = restored.hof.clone();
+                    let hof_characters: Vec<CharacterInfo> =
+                        restored.hof.player_info.values().cloned().collect();
+                    let invalid_accounts =
+                        restored.que.invalid_accounts.clone();
                     let server_id = server.ident.id;
                     let (handle, stream) = start_crawler_service(
                         server_id,
@@ -171,33 +177,28 @@ pub fn update(
                         config.base_name.clone(),
                         config.start_threads,
                     );
+                    backend
+                        .hof_reset(server_id, hof_characters, invalid_accounts);
+                    backend.register_crawler(
+                        server_id,
+                        handle.clone(),
+                        config.start_threads,
+                    );
                     server.crawling = CrawlingStatus::Crawling {
                         threads: config.start_threads,
                         crawler: handle,
                         view: initial_view,
-                        hof,
                     };
-                    commands.push(Task::run(stream, |msg| msg));
+                    return Task::run(stream, |msg| msg);
                 }
                 CrawlingStatus::Crawling { crawler, .. } => {
                     crawler.restore(Box::new(restored));
-                    // The service answers with HofReset/Progress and the
-                    // HofReset handler refreshes rankings for all accounts.
                     return Task::none();
                 }
                 CrawlingStatus::CrawlingFailed(_) => {
                     return Task::none();
                 }
             }
-
-            let todo: Vec<_> =
-                server.accounts.values().map(|a| a.ident).collect();
-            for acc in todo {
-                commands.push(super::account::update_best(
-                    servers, config, acc, false,
-                ));
-            }
-            return Task::batch(commands);
         }
         Message::Progress { server, view: new } => {
             let Some(server) = servers.get_mut(&server) else {
@@ -211,67 +212,24 @@ pub fn update(
         Message::HofBatch {
             server,
             characters,
+            invalid_accounts,
             finished,
         } => {
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            if let CrawlingStatus::Crawling { hof, .. } = &mut server.crawling {
-                for character in characters {
-                    hof.insert(character);
-                }
-            }
-
-            if finished {
-                let todo: Vec<_> =
-                    server.accounts.values().map(|a| a.ident).collect();
-                let mut commands = vec![];
-                for acc in todo {
-                    commands.push(super::account::update_best(
-                        servers, config, acc, false,
-                    ));
-                }
-                return Task::batch(commands);
-            }
-
-            if let View::Account { ident, .. } = *view {
-                let current = server
-                    .accounts
-                    .get(&ident.account)
-                    .map(|account| account.ident);
-                if let Some(ident) = current {
-                    return super::account::update_best(
-                        servers, config, ident, true,
-                    );
-                }
-            }
+            backend.hof_batch(server, characters, invalid_accounts, finished);
         }
-        Message::HofReset { server, characters } => {
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            let mut new_hof = HofIndex::default();
-            for character in characters {
-                new_hof.insert(character);
-            }
-            if let CrawlingStatus::Crawling { hof, .. } = &mut server.crawling {
-                *hof = new_hof;
-            }
-            let todo: Vec<_> =
-                server.accounts.values().map(|a| a.ident).collect();
-            let mut commands = vec![];
-            for acc in todo {
-                commands.push(super::account::update_best(
-                    servers, config, acc, false,
-                ));
-            }
-            return Task::batch(commands);
+        Message::HofReset {
+            server,
+            characters,
+            invalid_accounts,
+        } => {
+            backend.hof_reset(server, characters, invalid_accounts);
         }
         Message::CrawlFailed { server, error } => {
             log::error!("Crawler died on {server} - {error}");
             let Some(server) = servers.get_mut(&server) else {
                 return Task::none();
             };
+            backend.unregister_crawler(server.ident.id);
             server.crawling = CrawlingStatus::CrawlingFailed(error);
         }
     }

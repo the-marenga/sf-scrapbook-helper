@@ -5,7 +5,6 @@ use sf_api::session::ServerConnection;
 use crate::{
     backend::crawler::CrawlerHandle,
     domain::{
-        hof::HofIndex,
         ids::{AccountID, AccountIdent, ServerID},
         summary::CrawlView,
     },
@@ -22,9 +21,6 @@ pub enum CrawlingStatus {
         threads: usize,
         crawler: CrawlerHandle,
         view: CrawlView,
-        /// Read-only Hall of Fame projection updated from crawler service
-        /// batches. The service owns the authoritative job data.
-        hof: HofIndex,
     },
 }
 

@@ -15,9 +15,13 @@ use sf_api::{
 };
 use tokio::time::{Instant, sleep, sleep_until};
 
+use std::hash::{Hash, Hasher};
+
 use crate::{
-    AccountID, AccountIdent, AccountInfo, AccountPage, View,
-    config::{AccountConfig, SFCharIdent},
+    AccountID, AccountIdent, AccountInfo, AccountPage, PER_PAGE, PlayerAuth,
+    View,
+    backend::{AccountInit, BackendHandle, ImportEntry, ImportID},
+    config::{AccountConfig, CharacterConfig, SFCharIdent},
     get_server_code,
     message::{LoginMessage, Message, OverviewMessage, SystemMessage},
     server::{ServerIdent, Servers},
@@ -32,7 +36,7 @@ pub struct LoginState {
     pub remember_me: bool,
     pub error: Option<String>,
     pub active_sso: Vec<SSOLogin>,
-    pub import_que: Vec<Session>,
+    pub import_que: Vec<ImportEntry>,
     pub google_sso: SSOStatus,
     pub steam_sso: SSOStatus,
 }
@@ -63,21 +67,24 @@ pub enum SSOLoginStatus {
 }
 
 impl LoginState {
-    /// Remove and return the queued SSO session matching the given character
-    /// identity. Lookup is by stable identity rather than queue position so
-    /// concurrent removals cannot shift the wrong session into a pending UI
-    /// message.
-    pub fn take_imported_session(
-        &mut self,
-        ident: &SFCharIdent,
-    ) -> Option<Session> {
+    /// Find the queued import entry matching a character identity (stable
+    /// identity rather than queue position).
+    pub fn import_id_for(&self, ident: &SFCharIdent) -> Option<ImportID> {
         let i_name = ident.name.trim().to_lowercase();
         let i_server = ServerIdent::new(&ident.server);
-        let pos = self.import_que.iter().position(|char| {
-            let server = ServerIdent::new(char.server_url().as_str());
-            let name = char.username().trim().to_lowercase();
-            server == i_server && name == i_name
-        })?;
+        self.import_que
+            .iter()
+            .find(|entry| {
+                let server = ServerIdent::new(&entry.ident.server);
+                let name = entry.ident.name.trim().to_lowercase();
+                server == i_server && name == i_name
+            })
+            .map(|entry| entry.id)
+    }
+
+    /// Remove the UI metadata for a queued import session.
+    pub fn take_import_entry(&mut self, id: ImportID) -> Option<ImportEntry> {
+        let pos = self.import_que.iter().position(|entry| entry.id == id)?;
         Some(self.import_que.remove(pos))
     }
 
@@ -376,18 +383,13 @@ impl LoginState {
                     .align_x(Alignment::Center);
 
                 for active in &self.import_que {
-                    let ident = get_server_code(active.server_url().as_str());
-
-                    let char_ident = SFCharIdent {
-                        name: active.username().to_string(),
-                        server: active.server_url().as_str().to_string(),
-                    };
+                    let ident = get_server_code(&active.ident.server);
+                    let name = active.name().to_string();
 
                     let button = button(
                         row!(
                             text(
-                                titlecase::titlecase(active.username())
-                                    .to_string()
+                                titlecase::titlecase(name.as_str()).to_string()
                             ),
                             space::horizontal(),
                             text(ident)
@@ -396,7 +398,7 @@ impl LoginState {
                     )
                     .width(Length::Fill)
                     .on_press(Message::Login(
-                        LoginMessage::SSOImport { ident: char_ident },
+                        LoginMessage::SSOImport { id: active.id },
                     ));
 
                     col = col.push(button);
@@ -433,10 +435,30 @@ pub enum LoginType {
     SSOChars,
 }
 
+pub struct SsoKey {
+    pub provider: SSOProvider,
+    pub backend: BackendHandle,
+}
+
+impl PartialEq for SsoKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.provider == other.provider
+    }
+}
+
+impl Eq for SsoKey {}
+
+impl Hash for SsoKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.provider.hash(state);
+    }
+}
+
 pub fn sso_stream(
-    provider: &SSOProvider,
+    key: &SsoKey,
 ) -> impl iced::futures::Stream<Item = Message> + Send + use<> {
-    let provider = *provider;
+    let provider = key.provider;
+    let backend = key.backend.clone();
     iced::stream::channel(16, async move |mut output| {
         sleep(Duration::from_millis(fastrand::u64(500..=1000))).await;
         let mut auth = match SSOAuth::new(provider).await {
@@ -490,10 +512,11 @@ pub fn sso_stream(
                             return;
                         }
                     };
+                    let entries = backend.store_import_sessions(chars);
                     let _ = output
                         .send(Message::Login(LoginMessage::SSOSuccess {
                             auth_name: name,
-                            chars,
+                            entries,
                             provider,
                         }))
                         .await;
@@ -520,11 +543,13 @@ pub fn login_regular(
     login_state: &mut LoginState,
     servers: &mut Servers,
     view: &mut View,
+    backend: &BackendHandle,
     name: String,
     server: String,
     pw_hash: PWHash,
     remember: bool,
     auto_login: bool,
+    char_config: CharacterConfig,
 ) -> Task<Message> {
     let name = name.trim().to_string();
     let server = server.trim().to_string();
@@ -541,21 +566,26 @@ pub fn login_regular(
         login_state,
         servers,
         view,
+        backend,
         session,
         remember,
         PlayerAuth::Normal(pw_hash),
         auto_login,
+        char_config,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn login(
     login_state: &mut LoginState,
     servers: &mut Servers,
     view: &mut View,
+    backend: &BackendHandle,
     mut session: sf_api::session::Session,
     remember: bool,
     auth: PlayerAuth,
     auto_login: bool,
+    char_config: CharacterConfig,
 ) -> Task<Message> {
     let server_ident = ServerIdent::new(session.server_url().as_str());
     let Some(connection) = ServerConnection::new(&server_ident.url) else {
@@ -573,8 +603,9 @@ pub fn login(
         server_id: server_ident.id,
         account: account_id,
     };
-    let info = AccountInfo::new(&name, auth, account_ident);
-    let server = servers.get_or_insert_default(server_ident, connection);
+    let info = AccountInfo::new(&name, account_ident);
+    let server =
+        servers.get_or_insert_default(server_ident.clone(), connection);
 
     if let Some((_, existing)) =
         server.accounts.iter().find(|(_, a)| a.name == name)
@@ -593,23 +624,39 @@ pub fn login(
     }
     server.accounts.insert(info.ident.account, info);
 
+    let backend = backend.clone();
+    let actor_name = name;
+    let actor_auth = auth.clone();
+    let server_id = server_ident.id;
+    let server_url = server_ident.url;
     Task::perform(
         async move {
             wait_for_login_slot().await;
             let resp = session.login().await?;
             let gs = GameState::new(resp)?;
-            let gs = Box::new(gs);
-            Ok((gs, Box::new(session)))
+            let total_pages =
+                (gs.hall_of_fames.players_total as usize).div_ceil(PER_PAGE);
+            backend.add_account(AccountInit {
+                ident: account_ident,
+                server_id,
+                server_url,
+                name: actor_name,
+                auth: actor_auth,
+                session,
+                gs,
+                config: char_config,
+                auto_poll: false,
+                crawl_active: false,
+            });
+            Ok(total_pages)
         },
-        move |a: Result<_, SFError>| match a {
-            Ok((gs, session)) => {
-                Message::Login(LoginMessage::LoggininSuccess {
-                    ident: account_ident,
-                    gs,
-                    session,
-                    remember,
-                })
-            }
+        move |res: Result<usize, SFError>| match res {
+            Ok(total_pages) => Message::Login(LoginMessage::LoggininSuccess {
+                ident: account_ident,
+                total_pages,
+                auth,
+                remember,
+            }),
             Err(err) => Message::Login(LoginMessage::LoggininFailure {
                 ident: account_ident,
                 error: err.to_string(),
@@ -619,6 +666,7 @@ pub fn login(
 }
 
 pub fn login_sf_acc(
+    backend: &BackendHandle,
     login_state: &mut LoginState,
     name: String,
     pwhash: PWHash,
@@ -639,16 +687,19 @@ pub fn login_sf_acc(
 
     let n2 = name.clone();
     let p2 = pwhash.clone();
+    let backend = backend.clone();
     Task::perform(
         async move {
             let account = SFAccount::login_hashed(n2, p2).await?;
-            account.characters().await.into_iter().flatten().collect()
+            let chars: Vec<Session> =
+                account.characters().await?.into_iter().flatten().collect();
+            Ok::<_, SFError>(backend.store_import_sessions(chars))
         },
         move |res| match res {
-            Ok(chars) => Message::Login(LoginMessage::SSOLoginSuccess {
+            Ok(entries) => Message::Login(LoginMessage::SSOLoginSuccess {
                 name,
                 pass: pwhash,
-                chars,
+                entries,
                 remember: remember_sf,
                 auto_login,
             }),
@@ -699,12 +750,6 @@ async fn wait_for_login_slot() {
     }
 }
 
-#[allow(clippy::upper_case_acronyms)]
-pub enum PlayerAuth {
-    Normal(PWHash),
-    SSO,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -726,11 +771,7 @@ mod tests {
     }
 
     #[test]
-    fn take_imported_session_uses_identity_not_position() {
-        let server = ServerConnection::new("f1.sfgame.net").unwrap();
-        let make_session =
-            |name: &str| Session::new(name, "pw", server.clone());
-
+    fn import_metadata_is_looked_up_by_identity_and_id() {
         let mut state = LoginState {
             login_typ: LoginType::Regular,
             name: String::new(),
@@ -740,42 +781,36 @@ mod tests {
             error: None,
             active_sso: vec![],
             import_que: vec![
-                make_session("Alice"),
-                make_session("Bob"),
-                make_session("Carol"),
+                ImportEntry {
+                    id: ImportID(1),
+                    ident: SFCharIdent {
+                        name: "Alice".to_string(),
+                        server: "https://f1.sfgame.net".to_string(),
+                    },
+                },
+                ImportEntry {
+                    id: ImportID(2),
+                    ident: SFCharIdent {
+                        name: "Bob".to_string(),
+                        server: "https://f1.sfgame.net".to_string(),
+                    },
+                },
             ],
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
         };
 
-        // Simulate an auto-import removing an earlier entry before the user's
-        // click message is handled.
-        let alice = state
-            .take_imported_session(&SFCharIdent {
-                name: "alice".to_string(),
+        let id = state
+            .import_id_for(&SFCharIdent {
+                name: " alice ".to_string(),
                 server: "F1.SFGAME.NET".to_string(),
             })
             .unwrap();
-        assert_eq!(alice.username(), "Alice");
-
-        let carol = state
-            .take_imported_session(&SFCharIdent {
-                name: " Carol ".to_string(),
-                server: "f1.sfgame.net".to_string(),
-            })
-            .unwrap();
-        assert_eq!(carol.username(), "Carol");
-
+        assert_eq!(id, ImportID(1));
+        let entry = state.take_import_entry(id).unwrap();
+        assert_eq!(entry.name(), "Alice");
         assert_eq!(state.import_que.len(), 1);
-        assert_eq!(state.import_que[0].username(), "Bob");
-
-        assert!(
-            state
-                .take_imported_session(&SFCharIdent {
-                    name: "Alice".to_string(),
-                    server: "f1.sfgame.net".to_string(),
-                })
-                .is_none()
-        );
+        assert_eq!(state.import_que[0].name(), "Bob");
+        assert!(state.take_import_entry(id).is_none());
     }
 }

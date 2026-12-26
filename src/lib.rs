@@ -18,12 +18,9 @@ pub use domain::hof::{CharacterInfo, HofIndex};
 pub use domain::ids::{AccountID, AccountIdent, QueID, ServerID};
 pub use domain::ranking::{AttackTarget, calc_per_player_count, find_best};
 pub use domain::summary::CrawlView;
+pub use player::{LureTarget, PlayerAuth};
 
-use std::{
-    collections::HashMap,
-    hash::{Hash, Hasher},
-    time::Duration,
-};
+use std::{collections::HashMap, time::Duration};
 
 use domain::config::{AccountConfig, Config};
 use iced::{
@@ -40,7 +37,7 @@ use log4rs::{
     config::{Appender, Logger, Root},
     encode::pattern::PatternEncoder,
 };
-use login::{LoginState, LoginType, PlayerAuth, SSOStatus};
+use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
 use serde::Deserialize;
 use server::{CrawlingStatus, ServerInfo, Servers};
@@ -48,9 +45,7 @@ use sf_api::{gamestate::character::Class, sso::SSOProvider};
 use tokio::time::sleep;
 
 use crate::{
-    message::{
-        AccountMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
-    },
+    message::{LoginMessage, Message, SettingsMessage, SystemMessage},
     overview::ActionSelection,
 };
 pub const PER_PAGE: usize = 51;
@@ -100,66 +95,20 @@ struct App {
     config: Config,
     should_update: bool,
     class_images: ClassImages,
+    backend: backend::BackendHandle,
+    backend_key: backend::BackendKey,
 }
 
 // Disambiguates running subscriptions
 #[derive(Debug, Hash, PartialEq, Eq)]
 enum SubIdent {
     RefreshUI,
-    AutoPoll(AccountIdent),
-    AutoBattle(AccountIdent),
-    AutoLure(AccountIdent),
 }
 
-struct Keyed<T> {
-    key: SubIdent,
-    state: T,
-}
-
-impl<T> Hash for Keyed<T> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.key.hash(state);
-    }
-}
-
-fn refresh_stream(_: &Keyed<()>) -> impl Stream<Item = Message> + Send + use<> {
+fn refresh_stream(_: &SubIdent) -> impl Stream<Item = Message> + Send + use<> {
     stream::unfold((), |()| async {
         sleep(Duration::from_millis(200)).await;
         Some((Message::System(SystemMessage::UIActive), ()))
-    })
-}
-
-fn auto_poll_stream(
-    d: &Keyed<AccountIdent>,
-) -> impl Stream<Item = Message> + Send + use<> {
-    let ident = d.state;
-    stream::unfold(ident, |ident: AccountIdent| async move {
-        sleep(Duration::from_millis(fastrand::u64(5000..=10000))).await;
-        let msg = Message::Account(AccountMessage::AutoPollDue { ident });
-        Some((msg, ident))
-    })
-}
-
-fn auto_battle_stream(
-    d: &Keyed<AccountIdent>,
-) -> impl Stream<Item = Message> + Send + use<> {
-    let ident = d.state;
-    stream::unfold(ident, |ident: AccountIdent| async move {
-        sleep(Duration::from_secs(2)).await;
-        let msg =
-            Message::Account(AccountMessage::AutoBattlePossible { ident });
-        Some((msg, ident))
-    })
-}
-
-fn auto_lure_stream(
-    d: &Keyed<AccountIdent>,
-) -> impl Stream<Item = Message> + Send + use<> {
-    let ident = d.state;
-    stream::unfold(ident, |ident: AccountIdent| async move {
-        sleep(Duration::from_secs(5)).await;
-        let msg = Message::Account(AccountMessage::AutoLurePossible { ident });
-        Some((msg, ident))
     })
 }
 
@@ -360,6 +309,9 @@ fn get_server_code(server: &str) -> String {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
+        let (backend, backend_key) = backend::start_backend(
+            config.blacklist_threshold, config.auto_poll,
+        );
         let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
@@ -383,6 +335,8 @@ impl App {
             should_update: false,
             class_images: ClassImages::new(),
             config,
+            backend,
+            backend_key,
         };
 
         let fetch_update =
@@ -498,58 +452,22 @@ impl App {
         );
         if needs_clock {
             subs.push(Subscription::run_with(
-                Keyed {
-                    key: SubIdent::RefreshUI,
-                    state: (),
-                },
+                SubIdent::RefreshUI,
                 refresh_stream,
             ));
         }
 
-        for server in self.servers.0.values() {
-            for acc in server.accounts.values() {
-                if self.config.auto_poll {
-                    let subscription = Subscription::run_with(
-                        Keyed {
-                            key: SubIdent::AutoPoll(acc.ident),
-                            state: acc.ident,
-                        },
-                        auto_poll_stream,
-                    );
-                    subs.push(subscription);
-                }
-
-                if let Some(si) = &acc.scrapbook_info
-                    && si.auto_battle
-                {
-                    let subscription = Subscription::run_with(
-                        Keyed {
-                            key: SubIdent::AutoBattle(acc.ident),
-                            state: acc.ident,
-                        },
-                        auto_battle_stream,
-                    );
-                    subs.push(subscription);
-                };
-
-                if let Some(ui) = &acc.underworld_info
-                    && ui.auto_lure
-                {
-                    let subscription = Subscription::run_with(
-                        Keyed {
-                            key: SubIdent::AutoLure(acc.ident),
-                            state: acc.ident,
-                        },
-                        auto_lure_stream,
-                    );
-                    subs.push(subscription);
-                }
-            }
-        }
+        subs.push(Subscription::run_with(
+            self.backend_key.clone(),
+            backend::backend_stream,
+        ));
 
         for provider in [SSOProvider::Steam, SSOProvider::Google] {
-            let subscription =
-                Subscription::run_with(provider, login::sso_stream);
+            let key = login::SsoKey {
+                provider,
+                backend: self.backend.clone(),
+            };
+            let subscription = Subscription::run_with(key, login::sso_stream);
             subs.push(subscription);
         }
 

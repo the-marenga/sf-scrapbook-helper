@@ -24,17 +24,16 @@ pub fn view_scrapbook<'a>(
     config: &'a Config,
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
-    let gs = match &player.status {
+    match &player.status {
         AccountStatus::LoggingIn => return text("Logging in").size(20).into(),
-        AccountStatus::Idle(_, gs) => gs,
-        AccountStatus::Busy(gs, _) => gs,
+        AccountStatus::Idle | AccountStatus::Busy(_) => {}
         AccountStatus::FatalError(err) => {
             return text(format!("Error: {err}")).size(20).into();
         }
         AccountStatus::LoggingInAgain => {
             return text("Logging in again".to_string()).size(20).into();
         }
-    };
+    }
 
     let Some(si) = &player.scrapbook_info else {
         return text("Player does not have a scrapbook").size(20).into();
@@ -44,17 +43,23 @@ pub fn view_scrapbook<'a>(
 
     left_col = left_col.push(row!(
         text("Mushrooms:").width(Length::FillPortion(1)),
-        text(gs.character.mushrooms)
+        text(player.mushrooms)
             .width(Length::FillPortion(1))
             .align_x(Horizontal::Right)
     ));
 
     left_col = left_col.push(row!(
         text("Items Found:").width(Length::FillPortion(1)),
+        text(si.items_count.to_formatted_string(&config.num_format))
+            .width(Length::FillPortion(1))
+            .align_x(Horizontal::Right)
+    ));
+
+    left_col = left_col.push(row!(
+        text("Total Attributes:").width(Length::FillPortion(1)),
         text(
-            si.scrapbook
-                .items
-                .len()
+            player
+                .total_attributes
                 .to_formatted_string(&config.num_format)
         )
         .width(Length::FillPortion(1))
@@ -62,23 +67,8 @@ pub fn view_scrapbook<'a>(
     ));
 
     left_col = left_col.push(row!(
-        text("Total Attributes:").width(Length::FillPortion(1)),
-        text(
-            (gs.character.attribute_basis.as_array().iter().sum::<u32>()
-                + gs.character
-                    .attribute_additions
-                    .as_array()
-                    .iter()
-                    .sum::<u32>())
-            .to_formatted_string(&config.num_format)
-        )
-        .width(Length::FillPortion(1))
-        .align_x(Horizontal::Right)
-    ));
-
-    left_col = left_col.push(row!(
         text("Level:").width(Length::FillPortion(1)),
-        text(gs.character.level)
+        text(player.level)
             .width(Length::FillPortion(1))
             .align_x(Horizontal::Right)
     ));
@@ -108,7 +98,7 @@ pub fn view_scrapbook<'a>(
             .align_y(Alignment::Center);
     left_col = left_col.push(max_attributes);
 
-    match &gs.arena.next_free_fight {
+    match &player.next_free_fight {
         Some(x) if *x >= Local::now() => {
             let t = text("Next free fight:");
             let r = row!(

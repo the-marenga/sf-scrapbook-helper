@@ -453,12 +453,12 @@ fn overview_row<'a>(
 
     let acc_status = match &acc.status {
         AccountStatus::LoggingIn => status_text("Logging in"),
-        AccountStatus::Idle(_, gs) => {
-            next_free_fight = Some(gs.arena.next_free_fight);
+        AccountStatus::Idle => {
+            next_free_fight = Some(acc.next_free_fight);
             status_text("Active")
         }
-        AccountStatus::Busy(gs, reason) => {
-            next_free_fight = Some(gs.arena.next_free_fight);
+        AccountStatus::Busy(reason) => {
+            next_free_fight = Some(acc.next_free_fight);
             status_text(reason)
         }
         AccountStatus::FatalError(_) => status_text("Error!"),
@@ -473,11 +473,7 @@ fn overview_row<'a>(
         .width(ACC_NAME_WIDTH);
 
     let scrapbook_count: String = match &acc.scrapbook_info {
-        Some(si) => si
-            .scrapbook
-            .items
-            .len()
-            .to_formatted_string(&config.num_format),
+        Some(si) => si.items_count.to_formatted_string(&config.num_format),
         None => "".into(),
     };
     let scrapbook_count = text(scrapbook_count)

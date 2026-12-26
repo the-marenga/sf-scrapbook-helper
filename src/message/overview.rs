@@ -1,8 +1,8 @@
 use iced::Task;
 
 use crate::{
-    AccountIdent, ActionSelection, CrawlingStatus, LoginState, PlayerAuth,
-    Servers, View,
+    AccountIdent, ActionSelection, CrawlingStatus, Servers, View,
+    backend::BackendHandle,
     overview::{OverviewAction, OverviewState},
 };
 
@@ -21,7 +21,7 @@ pub fn update(
     state: &mut OverviewState,
     view: &mut View,
     servers: &mut Servers,
-    login_state: &mut LoginState,
+    backend: &BackendHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -87,11 +87,9 @@ pub fn update(
             let Some(server) = servers.get_mut(&ident.server_id) else {
                 return Task::none();
             };
-            if let Some(mut old) = server.accounts.remove(&ident.account)
-                && matches!(old.auth, PlayerAuth::SSO)
-                && let Some(session) = old.status.take_session("Removing")
-            {
-                login_state.import_que.push(*session);
+            let removed = server.accounts.remove(&ident.account).is_some();
+            if removed {
+                backend.remove_account(ident);
             }
             if server.accounts.is_empty() {
                 match &mut server.crawling {
@@ -100,6 +98,7 @@ pub fn update(
                     } => {
                         *threads = 0;
                         crawler.set_threads(0);
+                        backend.set_crawl_threads(ident.server_id, 0);
                     }
                     CrawlingStatus::CrawlingFailed(_) => {
                         server.crawling = CrawlingStatus::Waiting;

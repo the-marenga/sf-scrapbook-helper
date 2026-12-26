@@ -1,6 +1,8 @@
 use iced::Task;
 
-use crate::{Config, ServerID, View, config::AvailableTheme};
+use crate::{
+    Config, ServerID, View, backend::BackendHandle, config::AvailableTheme,
+};
 
 use super::Message as AppMessage;
 
@@ -35,6 +37,7 @@ pub enum Message {
 pub fn update(
     config: &mut Config,
     current_view: &mut View,
+    backend: &BackendHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -59,6 +62,7 @@ pub fn update(
         Message::SetBlacklistThr(nv) => {
             config.blacklist_threshold = nv.max(1);
             config.save();
+            backend.set_blacklist_threshold(config.blacklist_threshold);
         }
         Message::SetAutoFetch(b) => {
             config.auto_fetch_newest = b;
@@ -67,6 +71,7 @@ pub fn update(
         Message::SetAutoPoll(new_val) => {
             config.auto_poll = new_val;
             config.save();
+            backend.set_auto_poll(new_val);
         }
         Message::ViewSettings => {
             *current_view = View::Settings;
@@ -90,6 +95,7 @@ pub fn update(
             };
             char_config.auto_battle = nv;
             config.save();
+            backend.set_preference_by_name(server, name, Some(nv), None);
         }
         Message::ConfigSetAutoLure { name, server, nv } => {
             let Some(char_config) = config.get_char_conf_mut(&name, server)
@@ -98,6 +104,7 @@ pub fn update(
             };
             char_config.auto_lure = nv;
             config.save();
+            backend.set_preference_by_name(server, name, None, Some(nv));
         }
     }
     Task::none()
