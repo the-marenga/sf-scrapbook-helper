@@ -14,7 +14,7 @@ pub use system::Message as SystemMessage;
 
 use iced::Task;
 
-use crate::Helper;
+use crate::App;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -26,15 +26,29 @@ pub enum Message {
     System(system::Message),
 }
 
-impl Helper {
+impl App {
     pub fn handle_msg(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Login(msg) => self.handle_login(msg),
-            Message::Overview(msg) => self.handle_overview(msg),
-            Message::Account(msg) => self.handle_account(msg),
-            Message::Crawling(msg) => self.handle_crawling(msg),
-            Message::Settings(msg) => self.handle_settings(msg),
-            Message::System(msg) => self.handle_system(msg),
+            Message::Login(msg) => login::update(
+                &mut self.login_state, &mut self.servers, &mut self.config,
+                &mut self.current_view, msg,
+            ),
+            Message::Overview(msg) => overview::update(
+                &mut self.overview, &mut self.current_view, &mut self.servers,
+                &mut self.login_state, msg,
+            ),
+            Message::Account(msg) => account::update(
+                &mut self.servers, &self.config, &mut self.current_view, msg,
+            ),
+            Message::Crawling(msg) => crawling::update(
+                &mut self.servers, &self.config, &self.current_view, msg,
+            ),
+            Message::Settings(msg) => {
+                settings::update(&mut self.config, &mut self.current_view, msg)
+            }
+            Message::System(msg) => system::update(
+                &mut self.class_images, &mut self.should_update, msg,
+            ),
         }
     }
 }

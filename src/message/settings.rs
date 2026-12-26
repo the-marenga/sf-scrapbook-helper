@@ -1,6 +1,6 @@
 use iced::Task;
 
-use crate::*;
+use crate::{Config, ServerID, View, config::AvailableTheme};
 
 use super::Message as AppMessage;
 
@@ -32,77 +32,73 @@ pub enum Message {
     },
 }
 
-impl Helper {
-    pub(super) fn handle_settings(
-        &mut self,
-        message: Message,
-    ) -> Task<AppMessage> {
-        match message {
-            Message::AdvancedLevelRestrict(val) => {
-                self.config.show_crawling_restrict = val;
-                _ = self.config.write();
-            }
-            Message::ShowClasses(val) => {
-                self.config.show_class_icons = val;
-                _ = self.config.write();
-            }
-            Message::SetMaxThreads(nv) => {
-                self.config.max_threads = nv.clamp(0, 50);
-                self.config.start_threads = self
-                    .config
-                    .start_threads
-                    .clamp(0, 50.min(self.config.max_threads));
-                _ = self.config.write();
-            }
-            Message::SetStartThreads(nv) => {
-                self.config.start_threads =
-                    nv.clamp(0, 50.min(self.config.max_threads));
-                _ = self.config.write();
-            }
-            Message::SetBlacklistThr(nv) => {
-                self.config.blacklist_threshold = nv.max(1);
-                _ = self.config.write();
-            }
-            Message::SetAutoFetch(b) => {
-                self.config.auto_fetch_newest = b;
-                _ = self.config.write();
-            }
-            Message::SetAutoPoll(new_val) => {
-                self.config.auto_poll = new_val;
-                _ = self.config.write();
-            }
-            Message::ViewSettings => {
-                self.current_view = View::Settings;
-            }
-            Message::ChangeTheme(theme) => {
-                self.config.theme = theme;
-                _ = self.config.write();
-            }
-            Message::ConfigSetAutoLogin { name, server, nv } => {
-                let Some(config) = self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                config.login = nv;
-                _ = self.config.write();
-            }
-            Message::ConfigSetAutoBattle { name, server, nv } => {
-                let Some(config) = self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                config.auto_battle = nv;
-                _ = self.config.write();
-            }
-            Message::ConfigSetAutoLure { name, server, nv } => {
-                let Some(config) = self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                config.auto_lure = nv;
-                _ = self.config.write();
-            }
+pub fn update(
+    config: &mut Config,
+    current_view: &mut View,
+    message: Message,
+) -> Task<AppMessage> {
+    match message {
+        Message::AdvancedLevelRestrict(val) => {
+            config.show_crawling_restrict = val;
+            _ = config.write();
         }
-        Task::none()
+        Message::ShowClasses(val) => {
+            config.show_class_icons = val;
+            _ = config.write();
+        }
+        Message::SetMaxThreads(nv) => {
+            config.max_threads = nv.clamp(0, 50);
+            config.start_threads =
+                config.start_threads.clamp(0, 50.min(config.max_threads));
+            _ = config.write();
+        }
+        Message::SetStartThreads(nv) => {
+            config.start_threads = nv.clamp(0, 50.min(config.max_threads));
+            _ = config.write();
+        }
+        Message::SetBlacklistThr(nv) => {
+            config.blacklist_threshold = nv.max(1);
+            _ = config.write();
+        }
+        Message::SetAutoFetch(b) => {
+            config.auto_fetch_newest = b;
+            _ = config.write();
+        }
+        Message::SetAutoPoll(new_val) => {
+            config.auto_poll = new_val;
+            _ = config.write();
+        }
+        Message::ViewSettings => {
+            *current_view = View::Settings;
+        }
+        Message::ChangeTheme(theme) => {
+            config.theme = theme;
+            _ = config.write();
+        }
+        Message::ConfigSetAutoLogin { name, server, nv } => {
+            let Some(char_config) = config.get_char_conf_mut(&name, server)
+            else {
+                return Task::none();
+            };
+            char_config.login = nv;
+            _ = config.write();
+        }
+        Message::ConfigSetAutoBattle { name, server, nv } => {
+            let Some(char_config) = config.get_char_conf_mut(&name, server)
+            else {
+                return Task::none();
+            };
+            char_config.auto_battle = nv;
+            _ = config.write();
+        }
+        Message::ConfigSetAutoLure { name, server, nv } => {
+            let Some(char_config) = config.get_char_conf_mut(&name, server)
+            else {
+                return Task::none();
+            };
+            char_config.auto_lure = nv;
+            _ = config.write();
+        }
     }
+    Task::none()
 }

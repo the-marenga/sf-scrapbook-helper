@@ -1,6 +1,6 @@
 use iced::Task;
 
-use crate::*;
+use crate::{ClassIconData, ClassImages};
 
 use super::Message as AppMessage;
 
@@ -13,24 +13,23 @@ pub enum Message {
     OpenLink(String),
 }
 
-impl Helper {
-    pub(super) fn handle_system(
-        &mut self,
-        message: Message,
-    ) -> Task<AppMessage> {
-        match message {
-            Message::UIActive => {}
-            Message::FontLoaded(_) => {}
-            Message::ClassImagesLoaded(icons) => {
-                self.class_images.update(icons);
-            }
-            Message::UpdateResult(should_update) => {
-                self.should_update = should_update;
-            }
-            Message::OpenLink(url) => {
-                _ = open::that(url);
-            }
+pub fn update(
+    class_images: &mut ClassImages,
+    should_update: &mut bool,
+    message: Message,
+) -> Task<AppMessage> {
+    match message {
+        Message::UIActive => {}
+        Message::FontLoaded(_) => {}
+        Message::ClassImagesLoaded(icons) => {
+            class_images.update(icons);
         }
-        Task::none()
+        Message::UpdateResult(update) => {
+            *should_update = update;
+        }
+        Message::OpenLink(url) => {
+            _ = open::that(url);
+        }
     }
+    Task::none()
 }

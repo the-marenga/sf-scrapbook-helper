@@ -4,6 +4,7 @@ mod config;
 mod crawler;
 mod login;
 mod message;
+mod overview;
 mod player;
 mod server;
 mod ui;
@@ -15,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{NaiveDate, Utc};
 use config::{AccountConfig, Config};
 use crawler::{CrawlAction, Crawler, CrawlerState, CrawlingOrder, WorkerQue};
 use iced::{
@@ -23,7 +24,7 @@ use iced::{
     futures::{Stream, stream},
     widget::{button, container, row, space, text},
 };
-use log::{debug, info, trace, warn};
+use log::{debug, info, warn};
 use log4rs::{
     append::{
         console::{ConsoleAppender, Target},
@@ -47,10 +48,11 @@ use sf_api::{
 use tokio::time::sleep;
 
 use crate::{
-    config::{AccountCreds, AvailableTheme},
+    config::AccountCreds,
     message::{
         CrawlingMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
     },
+    overview::ActionSelection,
 };
 pub const PER_PAGE: usize = 51;
 
@@ -81,20 +83,21 @@ fn main() -> iced::Result {
         window.icon = icon;
     }
 
-    iced::application(Helper::new, Helper::update, Helper::view)
-        .title(Helper::title)
-        .theme(Helper::theme)
-        .subscription(Helper::subscription)
+    iced::application(App::new, App::update, App::view)
+        .title(App::title)
+        .theme(App::theme)
+        .subscription(App::subscription)
         .settings(settings)
         .window(window)
         .font(iced_aw::ICED_AW_FONT_BYTES)
         .run()
 }
 
-struct Helper {
+struct App {
     servers: Servers,
     current_view: View,
     login_state: LoginState,
+    overview: crate::overview::OverviewState,
     config: Config,
     should_update: bool,
     class_images: ClassImages,
@@ -345,24 +348,15 @@ impl ClassImages {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 enum View {
     Account {
         ident: AccountIdent,
         page: AccountPage,
     },
-    Overview {
-        selected: HashSet<AccountIdent>,
-        action: Option<ActionSelection>,
-    },
+    Overview,
     Login,
     Settings,
-}
-
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub enum ActionSelection {
-    Multi,
-    Character(AccountIdent),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -429,10 +423,10 @@ impl Ord for CharacterInfo {
     }
 }
 
-impl Helper {
+impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::restore().unwrap_or_default();
-        let mut helper = Helper {
+        let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
                 login_typ: if config.accounts.is_empty() {
@@ -451,6 +445,7 @@ impl Helper {
                 steam_sso: Arc::new(Mutex::new(SSOStatus::Initializing)),
             },
             current_view: View::Login,
+            overview: Default::default(),
             should_update: false,
             class_images: ClassImages::new(),
             config,
@@ -520,10 +515,8 @@ impl Helper {
         }
 
         if loading > 0 {
-            helper.current_view = View::Overview {
-                selected: Default::default(),
-                action: Default::default(),
-            };
+            helper.overview = Default::default();
+            helper.current_view = View::Overview;
         }
 
         (helper, Task::batch(commands))
@@ -553,7 +546,10 @@ impl Helper {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        self.view_current_page()
+        ui::view(
+            &self.current_view, &self.config, &self.login_state, &self.servers,
+            &self.overview, &self.class_images, self.should_update,
+        )
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -661,114 +657,6 @@ impl Helper {
         }
 
         Subscription::batch(subs)
-    }
-}
-
-impl Helper {
-    fn has_accounts(&self) -> bool {
-        self.servers.0.iter().any(|a| !a.1.accounts.is_empty())
-    }
-
-    fn update_best(
-        &mut self,
-        ident: AccountIdent,
-        keep_recent: bool,
-    ) -> Task<Message> {
-        trace!("Updating best for {ident:?} - keep recent: {keep_recent}");
-        let Some(server) = self.servers.get_mut(&ident.server_id) else {
-            return Task::none();
-        };
-
-        let CrawlingStatus::Crawling {
-            que,
-            threads,
-            player_info,
-            equipment,
-            naked,
-            ..
-        } = &mut server.crawling
-        else {
-            return Task::none();
-        };
-
-        let Some(account) = server.accounts.get_mut(&ident.account) else {
-            return Task::none();
-        };
-
-        if keep_recent
-            && account.last_updated + Duration::from_millis(500) >= Local::now()
-        {
-            return Task::none();
-        }
-
-        let mut has_old = false;
-
-        let mut lock = que.lock().unwrap();
-        let invalid =
-            lock.invalid_accounts.iter().map(|a| a.as_str()).collect();
-
-        let result_limit = 50;
-
-        if let Some(si) = &mut account.scrapbook_info {
-            let per_player_counts = calc_per_player_count(
-                player_info, equipment, &si.scrapbook.items, si,
-                self.config.blacklist_threshold,
-            );
-            let mut best_players = find_best(
-                &per_player_counts, player_info, result_limit, &invalid,
-            );
-
-            best_players.sort_by(|a, b| {
-                b.missing
-                    .cmp(&a.missing)
-                    .then(a.info.stats.cmp(&b.info.stats))
-                    .then(a.info.level.cmp(&b.info.level))
-            });
-
-            si.best = best_players;
-
-            for target in &si.best {
-                if target.is_old()
-                    && !lock.todo_accounts.contains(&target.info.name)
-                    && !lock.invalid_accounts.contains(&target.info.name)
-                    && !lock.in_flight_accounts.contains(&target.info.name)
-                {
-                    has_old = true;
-                    lock.todo_accounts.push(target.info.name.to_string())
-                }
-            }
-        };
-
-        if let Some(ui) = &mut account.underworld_info {
-            ui.best.clear();
-            'a: for (_, players) in naked.range(..=ui.max_level).rev() {
-                for player in players.iter() {
-                    if ui.best.len() >= result_limit {
-                        break 'a;
-                    }
-                    let Some(info) = player_info.get(player) else {
-                        continue;
-                    };
-                    if info.is_old()
-                        && !lock.todo_accounts.contains(&info.name)
-                        && !lock.invalid_accounts.contains(&info.name)
-                        && !lock.in_flight_accounts.contains(&info.name)
-                    {
-                        has_old = true;
-                        lock.todo_accounts.push(info.name.to_string())
-                    }
-                    ui.best.push(info.to_owned());
-                }
-            }
-        }
-        drop(lock);
-
-        account.last_updated = Local::now();
-
-        if (has_old || player_info.is_empty()) && *threads == 0 {
-            return server.set_threads(1, &self.config.base_name);
-        }
-        Task::none()
     }
 }
 
