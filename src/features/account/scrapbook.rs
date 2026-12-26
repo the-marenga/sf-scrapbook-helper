@@ -10,9 +10,8 @@ use num_format::ToFormattedString;
 
 use super::{
     account_page_message, checkbox_help_row, class_cell, control_row,
-    empty_card, fixed_cell, header_tip, muted_text, remaining_minutes,
-    scrollable_card, stat_row, style, table_action_button, table_header,
-    table_header_label, tip,
+    empty_card, fixed_cell, header_tip, muted_text, scrollable_card, stat_row,
+    style, table_action_button, table_header, table_header_label, tip,
 };
 use crate::{
     ClassImages,
@@ -51,7 +50,11 @@ pub fn view_scrapbook<'a>(
 
     let aid = player.ident;
     let next_fight = match player.next_free_fight {
-        Some(time) if time >= chrono::Local::now() => remaining_minutes(time),
+        Some(time) if time >= chrono::Local::now() => {
+            let secs = (time - chrono::Local::now()).num_seconds() % 60;
+            let mins = (time - chrono::Local::now()).num_seconds() / 60;
+            format!("{mins}:{secs:02}")
+        }
         _ => "Ready".to_string(),
     };
     let mut sidebar = column!(

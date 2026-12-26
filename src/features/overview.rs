@@ -832,7 +832,12 @@ impl App {
                 self.remove_active_account(ident);
             }
             OverviewMsg::ForgetAccount { ident } => {
-                self.forget_active(ident);
+                if let Some((server, player)) = self.servers.get_ident(&ident) {
+                    let name = player.name.clone();
+                    let server_id = server.ident.id;
+                    self.forget_saved(server_id, &name);
+                }
+                self.remove_active_account(ident);
             }
         }
         Task::none()
@@ -846,15 +851,6 @@ impl App {
         if self.config.forget_account(name, server_id) {
             self.config.save();
         }
-    }
-
-    fn forget_active(&mut self, ident: AccountIdent) {
-        if let Some((server, player)) = self.servers.get_ident(&ident) {
-            let name = player.name.clone();
-            let server_id = server.ident.id;
-            self.forget_saved(server_id, &name);
-        }
-        self.remove_active_account(ident);
     }
 
     fn remove_active_account(&mut self, ident: AccountIdent) {
@@ -897,6 +893,7 @@ use crate::ui::{style, widgets::*};
 use crate::{get_server_code, ui::subview_header};
 use iced::{
     Alignment, Element, Font, Length, Theme,
+    alignment::Horizontal,
     widget::{
         button, checkbox, column, container, mouse_area, row, rule, space,
         text, text_input,
@@ -1082,14 +1079,6 @@ pub(crate) fn app_bar<'a>(
         rule::horizontal(1).style(style::separator_style),
     ]
     .into()
-}
-
-pub(crate) fn settings_button() -> Element<'static, Message> {
-    button(lucide::settings().size(16.0))
-        .padding([4, 8])
-        .style(style::toolbar_button_style)
-        .on_press(Message::Settings(SettingsMessage::OpenSettings))
-        .into()
 }
 
 pub(crate) fn view_overview<'a>(
@@ -1718,12 +1707,14 @@ fn table_row<'a>(
         AUTO_LURE_WIDTH, entry.auto_lure, active_ident, false, &entry.name,
     );
     let scrapbook_cell = match entry.scrapbook_count {
-        Some(count) => right_cell(
-            SCRAPBOOK_COUNT_WIDTH,
+        Some(count) => container(
             text(count.to_formatted_string(&config.num_format))
                 .size(11)
                 .font(Font::MONOSPACE),
-        ),
+        )
+        .width(Length::Fixed(SCRAPBOOK_COUNT_WIDTH))
+        .align_x(Horizontal::Right)
+        .into(),
         None => dash_cell(SCRAPBOOK_COUNT_WIDTH),
     };
     let crawl_cell = crawl_cell(&entry.crawling);

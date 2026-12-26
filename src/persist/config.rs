@@ -266,7 +266,7 @@ impl Config {
         let matches = |acc: &AccountConfig| {
             matches!(
                 acc,
-                AccountConfig::SF { name: stored, .. } if sf_account_name_matches(stored, &name)
+                AccountConfig::SF { name: stored, .. } if name_key(stored) == name_key(&name)
             )
         };
         if let Some(idx) = retain_first_match(&mut self.accounts, matches) {
@@ -312,10 +312,6 @@ fn matches_char(
 ) -> bool {
     ServerIdent::new(server).id == server_id
         && name.trim().to_lowercase() == lower_name
-}
-
-fn sf_account_name_matches(stored: &str, incoming: &str) -> bool {
-    name_key(stored) == name_key(incoming)
 }
 
 fn char_key(ident: &SFCharIdent) -> (ServerID, String) {

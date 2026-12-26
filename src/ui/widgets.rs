@@ -1,5 +1,4 @@
 use crate::ui::style;
-use chrono::{DateTime, Local};
 use iced::{
     Alignment, Element, Length, Theme,
     alignment::Horizontal,
@@ -411,16 +410,6 @@ pub(crate) fn fixed_cell<'a>(
         .into()
 }
 
-pub(crate) fn right_cell<'a>(
-    width: f32,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    container(content)
-        .width(Length::Fixed(width))
-        .align_x(Horizontal::Right)
-        .into()
-}
-
 pub(crate) fn name_cell<'a>(
     content: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
@@ -447,20 +436,6 @@ pub(crate) fn select_checkbox<'a>(
             })
         })
         .into()
-}
-
-pub(crate) fn modal_or_divider<'a>() -> Element<'a, Message> {
-    row!(
-        container(rule::horizontal(1).style(style::separator_style))
-            .width(Length::Fill),
-        muted_text("or").size(11),
-        container(rule::horizontal(1).style(style::separator_style))
-            .width(Length::Fill),
-    )
-    .spacing(8)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .into()
 }
 
 pub(crate) fn modal_primary_button<'a>(
@@ -512,13 +487,6 @@ pub(crate) fn status_tone(kind: RowStatusKind) -> style::BadgeTone {
         RowStatusKind::LoggedOut => style::BadgeTone::Neutral,
         RowStatusKind::SsoPending => style::BadgeTone::Primary,
     }
-}
-
-pub(crate) fn remaining_minutes(time: DateTime<Local>) -> String {
-    let now = Local::now();
-    let secs = (time - now).num_seconds() % 60;
-    let mins = (time - now).num_seconds() / 60;
-    format!("{mins}:{secs:02}")
 }
 
 pub(crate) const CHECK_WIDTH: f32 = 24.0;
