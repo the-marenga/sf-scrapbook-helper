@@ -29,6 +29,8 @@ pub struct AccountInfo {
     pub total_attributes: u32,
     pub total_players: u32,
     pub next_free_fight: Option<DateTime<Local>>,
+    /// When the local post-attack guard ends, if the account has attacked.
+    pub attack_cooldown_until: Option<DateTime<Local>>,
     pub scrapbook_info: Option<ScrapbookInfo>,
     pub underworld_info: Option<UnderworldInfo>,
 }
@@ -70,6 +72,19 @@ pub enum WinrateState {
 }
 
 impl AccountInfo {
+    /// Whether an arena attack now would spend a mushroom: either the local
+    /// cooldown guard is still active or the server's free fight is not ready.
+    pub fn attack_costs_mushroom(&self) -> bool {
+        if self.mushrooms == 0 {
+            return false;
+        }
+        let now = Local::now();
+        self.attack_cooldown_until.is_some_and(|until| until > now)
+            || self.next_free_fight.is_some_and(|ready| {
+                ready > now + chrono::Duration::milliseconds(200)
+            })
+    }
+
     pub fn new(name: &str, ident: AccountIdent) -> AccountInfo {
         AccountInfo {
             name: name.to_string(),
@@ -80,8 +95,45 @@ impl AccountInfo {
             total_attributes: 0,
             total_players: 0,
             next_free_fight: None,
+            attack_cooldown_until: None,
             scrapbook_info: None,
             underworld_info: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AccountID, ServerID};
+
+    fn test_ident() -> AccountIdent {
+        AccountIdent {
+            server_id: ServerID(1),
+            account: AccountID(1),
+        }
+    }
+
+    #[test]
+    fn attack_costs_mushroom_during_cooldown_or_while_server_timer_runs() {
+        let mut info = AccountInfo::new("test", test_ident());
+        let now = Local::now();
+
+        assert!(!info.attack_costs_mushroom());
+
+        info.attack_cooldown_until = Some(now + chrono::Duration::seconds(60));
+        assert!(!info.attack_costs_mushroom());
+
+        info.mushrooms = 1;
+        assert!(info.attack_costs_mushroom());
+
+        info.attack_cooldown_until = Some(now - chrono::Duration::seconds(60));
+        assert!(!info.attack_costs_mushroom());
+
+        info.next_free_fight = Some(now + chrono::Duration::seconds(60));
+        assert!(info.attack_costs_mushroom());
+
+        info.next_free_fight = Some(now - chrono::Duration::seconds(60));
+        assert!(!info.attack_costs_mushroom());
     }
 }

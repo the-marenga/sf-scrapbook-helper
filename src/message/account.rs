@@ -82,6 +82,7 @@ pub fn update(
 ) -> Task<AppMessage> {
     match message {
         Message::ViewSubPage { player, page } => {
+            overview.confirm_paid_attack = None;
             *view = View::Account {
                 ident: player,
                 page,
@@ -94,6 +95,7 @@ pub fn update(
             }
             overview.crawler_settings_open = false;
             overview.account_config_open = false;
+            overview.confirm_paid_attack = None;
             *view = View::Account {
                 ident,
                 page: AccountPage::Scrapbook,
@@ -132,9 +134,24 @@ pub fn update(
             });
         }
         Message::PlayerAttack { ident, target } => {
+            let Some((_, player)) = servers.get_ident(&ident) else {
+                return Task::none();
+            };
+            let needs_confirmation = player.attack_costs_mushroom();
+            let confirm_key = (ident, target.info.uid);
+            if needs_confirmation
+                && overview.confirm_paid_attack != Some(confirm_key)
+            {
+                overview.confirm_paid_attack = Some(confirm_key);
+                return Task::none();
+            }
+            overview.confirm_paid_attack = None;
             rt.send(Command::Account {
                 ident,
-                command: AccountCommand::Attack(target),
+                command: AccountCommand::Attack {
+                    target,
+                    use_mushroom: needs_confirmation,
+                },
             });
         }
         Message::PlayerLure { ident, target } => {

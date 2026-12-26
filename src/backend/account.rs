@@ -36,10 +36,20 @@ use crate::{
 };
 
 const MAX_ATTACK_LOG: usize = 200;
+const MIN_ATTACK_INTERVAL: Duration = Duration::from_secs(10 * 60 + 15);
+
+fn attack_cooldown_active(last_attack: Option<Instant>, now: Instant) -> bool {
+    last_attack.is_some_and(|last| {
+        now.saturating_duration_since(last) < MIN_ATTACK_INTERVAL
+    })
+}
 
 #[derive(Debug)]
 pub enum AccountCommand {
-    Attack(AttackTarget),
+    Attack {
+        target: AttackTarget,
+        use_mushroom: bool,
+    },
     Lure(LureTarget),
     SetMaxLevel(u16),
     SetMaxUndergroundLevel(u16),
@@ -266,6 +276,7 @@ struct AccountActor {
     next_sim_request: u64,
     own_fighter: Option<(u64, Arc<Fighter>)>,
     last_gs_refresh: Instant,
+    last_attack_attempt: Option<Instant>,
     events: UnboundedSender<RuntimeInput>,
 }
 
@@ -291,6 +302,7 @@ impl AccountActor {
             next_sim_request: 0,
             own_fighter: None,
             last_gs_refresh: Instant::now(),
+            last_attack_attempt: None,
             events,
         }
     }
@@ -319,6 +331,12 @@ impl AccountActor {
             total_attributes,
             total_players: self.gs.hall_of_fames.players_total,
             next_free_fight: self.gs.arena.next_free_fight,
+            attack_cooldown_until: self.last_attack_attempt.map(|last| {
+                let remaining = (last + MIN_ATTACK_INTERVAL)
+                    .saturating_duration_since(Instant::now());
+                Local::now()
+                    + chrono::Duration::from_std(remaining).unwrap_or_default()
+            }),
             scrapbook_info: self.scrapbook_info.as_ref().map(|info| {
                 info.snapshot(
                     self.own_fighter.as_ref().map(|(fp, _)| *fp),
@@ -571,16 +589,29 @@ impl AccountActor {
         }
     }
 
-    async fn attack(&mut self, target: AttackTarget, auto: bool) {
+    async fn attack(
+        &mut self,
+        target: AttackTarget,
+        auto: bool,
+        use_mushroom: bool,
+    ) {
         if !self.is_idle() || !self.crawl_active {
             return;
         }
+        let now = Instant::now();
+        let cooling = attack_cooldown_active(self.last_attack_attempt, now);
         let next = self.gs.arena.next_free_fight.unwrap_or_default();
-        if next > Local::now() + Duration::from_millis(200)
-            && (auto || self.gs.character.mushrooms == 0)
-        {
+        let waiting = next > Local::now() + Duration::from_millis(200);
+        if auto && (cooling || waiting) {
             return;
         }
+        if cooling && !use_mushroom {
+            return;
+        }
+        if waiting && (self.gs.character.mushrooms == 0 || !use_mushroom) {
+            return;
+        }
+        self.last_attack_attempt = Some(now);
 
         self.status = AccountStatus::Busy(
             if auto { "A Fighting" } else { "Fighting" }.to_string(),
@@ -589,7 +620,7 @@ impl AccountActor {
 
         let cmd = Command::Fight {
             name: target.info.name.clone(),
-            use_mushroom: false,
+            use_mushroom,
         };
         let resp = match self.session.send_command(&cmd).await {
             Ok(resp) => resp,
@@ -761,7 +792,7 @@ impl AccountActor {
         let Some(target) = self.pick_auto_battle_target() else {
             return;
         };
-        self.attack(target, true).await;
+        self.attack(target, true, false).await;
     }
 
     async fn try_auto_lure(&mut self) {
@@ -844,8 +875,11 @@ pub(super) async fn run_account(
                     break;
                 };
                 match command {
-                    AccountCommand::Attack(target) => {
-                        actor.attack(target, false).await;
+                    AccountCommand::Attack {
+                        target,
+                        use_mushroom,
+                    } => {
+                        actor.attack(target, false, use_mushroom).await;
                     }
                     AccountCommand::Lure(target) => {
                         actor.lure(target).await;
@@ -1017,6 +1051,22 @@ mod tests {
         // All old.
         let items = vec![true; 5];
         assert!(ready_fresh_target(&items, |old| *old).is_none());
+    }
+
+    #[test]
+    fn attack_cooldown_blocks_repeated_attempts_for_ten_minutes() {
+        let start = Instant::now();
+        let blocked = Some(start);
+        assert!(attack_cooldown_active(blocked, start));
+        assert!(attack_cooldown_active(
+            blocked,
+            start + Duration::from_secs(10 * 60 + 14)
+        ));
+        assert!(!attack_cooldown_active(
+            blocked,
+            start + Duration::from_secs(10 * 60 + 15)
+        ));
+        assert!(!attack_cooldown_active(None, start));
     }
 
     #[test]

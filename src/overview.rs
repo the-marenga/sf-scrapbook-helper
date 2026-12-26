@@ -19,6 +19,7 @@ pub struct OverviewState {
     pub sort: Option<SortSpec>,
     pub hovered: Option<RowKey>,
     pub confirm_batch_forget: bool,
+    pub confirm_paid_attack: Option<(AccountIdent, u32)>,
     pub settings_draft: Option<BulkSettingsDraft>,
     pub settings_open: bool,
     pub crawler_settings_open: bool,

@@ -27,6 +27,7 @@ pub fn view_scrapbook<'a>(
     player: &'a AccountInfo,
     config: &'a Config,
     images: &'a ClassImages,
+    confirm_paid_attack: Option<(crate::AccountIdent, u32)>,
 ) -> Element<'a, Message> {
     match &player.status {
         AccountStatus::LoggingIn => {
@@ -273,16 +274,34 @@ pub fn view_scrapbook<'a>(
                 body = body
                     .push(rule::horizontal(1).style(style::separator_style));
             }
-            let attack = tip(
-                table_action_button(
-                    lucide::sword().size(14.0),
-                    Message::Account(AccountMessage::PlayerAttack {
-                        ident: player.ident,
-                        target: target.to_owned(),
-                    }),
-                ),
-                "Attack",
-            );
+            let attack_message =
+                Message::Account(AccountMessage::PlayerAttack {
+                    ident: player.ident,
+                    target: target.to_owned(),
+                });
+            let confirming = player.attack_costs_mushroom()
+                && confirm_paid_attack == Some((player.ident, target.info.uid));
+            let attack = if confirming {
+                tip(
+                    button(
+                        row!(lucide::sword().size(14.0), text("?").size(12),)
+                            .spacing(2)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding([4, 7])
+                    .style(button::danger)
+                    .on_press(attack_message),
+                    "Attack now? This will spend a mushroom.",
+                )
+            } else {
+                tip(
+                    table_action_button(
+                        lucide::sword().size(14.0),
+                        attack_message,
+                    ),
+                    "Attack",
+                )
+            };
             let attributes = target
                 .info
                 .stats
