@@ -24,7 +24,7 @@ iced_aw = { version = "0.14", default-features = false, features = [
 iced_fonts = { version = "0.3", features = ["bootstrap"] }
 image = { version = "0.25", default-features = false, features = [
     "ico",
-    "webp",
+    "png",
 ] }
 log = "0.4.35"
 log4rs = { version = "1.4.0" }

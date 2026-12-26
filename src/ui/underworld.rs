@@ -146,8 +146,9 @@ pub fn view_underworld<'a>(
 
         if let Some(class) = v.class
             && config.show_class_icons
+            && let Some(handle) = images.get_handle(class)
         {
-            let img = Image::new(images.get_handle(class))
+            let img = Image::new(handle)
                 .width(Length::FillPortion(1))
                 .content_fit(iced::ContentFit::ScaleDown);
             target_ident = target_ident.push(img);
