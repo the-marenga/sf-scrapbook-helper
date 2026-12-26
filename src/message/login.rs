@@ -89,9 +89,12 @@ pub enum Message {
         entries: Vec<ImportEntry>,
         provider: SSOProvider,
     },
-    SSORetry,
+    SSORetry {
+        provider: SSOProvider,
+    },
     SSOAuthError {
-        _error: String,
+        provider: SSOProvider,
+        error: String,
     },
     SSOStatusUpdated {
         provider: SSOProvider,
@@ -291,6 +294,16 @@ fn start_server_fetch(login_state: &mut LoginState) -> Task<AppMessage> {
         },
         |result| AppMessage::Login(Message::ServersLoaded(result)),
     )
+}
+
+fn sso_status_mut(
+    login_state: &mut LoginState,
+    provider: SSOProvider,
+) -> &mut SSOStatus {
+    match provider {
+        SSOProvider::Google => &mut login_state.google_sso,
+        SSOProvider::Steam => &mut login_state.steam_sso,
+    }
 }
 
 fn same_character(a: &SFCharIdent, b: &SFCharIdent) -> bool {
@@ -1258,6 +1271,7 @@ pub fn update(
             entries,
             provider,
         } => {
+            *sso_status_mut(login_state, provider) = SSOStatus::Authenticated;
             let ident = match provider {
                 SSOProvider::Google => SSOIdent::Google(auth_name.clone()),
                 SSOProvider::Steam => SSOIdent::Steam(auth_name.clone()),
@@ -1289,16 +1303,17 @@ pub fn update(
                 ));
             }
         }
-        Message::SSORetry => {
-            // The subscription will handle this
+        Message::SSORetry { provider } => {
+            *sso_status_mut(login_state, provider) = SSOStatus::Initializing;
+            rt.send(Command::RetrySso { provider });
         }
-        Message::SSOAuthError { .. } => {
-            // TODO: Display this I guess
+        Message::SSOAuthError { provider, error } => {
+            *sso_status_mut(login_state, provider) =
+                SSOStatus::Failed { error };
         }
-        Message::SSOStatusUpdated { provider, status } => match provider {
-            SSOProvider::Google => login_state.google_sso = status,
-            SSOProvider::Steam => login_state.steam_sso = status,
-        },
+        Message::SSOStatusUpdated { provider, status } => {
+            *sso_status_mut(login_state, provider) = status;
+        }
         Message::SSOImport { id } => {
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
@@ -1724,6 +1739,82 @@ mod tests {
         );
         let selection = state.import_select.as_ref().expect("import selection");
         assert_eq!(selection.entries, entries);
+    }
+
+    #[test]
+    fn sso_error_marks_only_the_failing_provider_and_retry_resets_it() {
+        let mut state = test_login_state();
+        state.steam_sso = SSOStatus::Waiting {
+            url: "https://steam.example/auth".to_string(),
+        };
+        state.google_sso = SSOStatus::Waiting {
+            url: "https://google.example/auth".to_string(),
+        };
+        let mut servers = Servers::default();
+        let mut config = Config::default();
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOAuthError {
+                provider: SSOProvider::Steam,
+                error: "network blip".to_string(),
+            },
+        );
+        assert!(matches!(
+            &state.steam_sso,
+            SSOStatus::Failed { error } if error == "network blip"
+        ));
+        assert!(matches!(
+            &state.google_sso,
+            SSOStatus::Waiting { url } if url == "https://google.example/auth"
+        ));
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSORetry {
+                provider: SSOProvider::Steam,
+            },
+        );
+        assert!(matches!(state.steam_sso, SSOStatus::Initializing));
+        assert!(matches!(
+            &state.google_sso,
+            SSOStatus::Waiting { url } if url == "https://google.example/auth"
+        ));
+    }
+
+    #[test]
+    fn sso_success_marks_provider_authenticated() {
+        let mut state = test_login_state();
+        let entries = vec![entry(5, "Alice", "https://f1.sfgame.net")];
+        let mut servers = Servers::default();
+        let mut config = Config::default();
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOSuccess {
+                auth_name: "google-user".to_string(),
+                entries,
+                provider: SSOProvider::Google,
+            },
+        );
+        assert!(matches!(state.google_sso, SSOStatus::Authenticated));
+        assert!(matches!(state.steam_sso, SSOStatus::Initializing));
     }
 
     #[test]

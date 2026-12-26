@@ -72,6 +72,8 @@ impl std::fmt::Display for ServerOption {
 pub enum SSOStatus {
     Waiting { url: String },
     Initializing,
+    Failed { error: String },
+    Authenticated,
 }
 
 #[derive(Debug)]

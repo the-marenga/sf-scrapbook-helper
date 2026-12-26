@@ -7,7 +7,10 @@ use std::{
 };
 
 use iced::futures::{SinkExt, Stream, future};
-use sf_api::session::{PWHash, ServerConnection, Session};
+use sf_api::{
+    session::{PWHash, ServerConnection, Session},
+    sso::SSOProvider,
+};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     task::spawn_blocking,
@@ -123,6 +126,9 @@ pub enum Command {
         remember: bool,
         auto_login: bool,
         attempt: Option<AttemptID>,
+    },
+    RetrySso {
+        provider: SSOProvider,
     },
     LoginImported {
         import_id: ImportID,
@@ -730,6 +736,13 @@ impl Runtime {
                     remember,
                     auto_login,
                     attempt,
+                    self.import_store.clone(),
+                    self.input_tx.clone(),
+                );
+            }
+            Command::RetrySso { provider } => {
+                auth::spawn_sso_provider(
+                    provider,
                     self.import_store.clone(),
                     self.input_tx.clone(),
                 );

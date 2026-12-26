@@ -12,6 +12,7 @@ use iced_aw::number_input;
 use iced_fonts::lucide;
 use num_format::ToFormattedString;
 use options::account_config_modal_content;
+use sf_api::sso::SSOProvider;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::{
@@ -1741,6 +1742,33 @@ fn add_account_modal_content<'a>(
                         .spacing(6)
                         .align_y(Alignment::Center)
                         .into(),
+                        SSOStatus::Failed { error } => column!(
+                            row!(
+                                lucide::triangle_alert()
+                                    .size(14.0)
+                                    .style(error_style),
+                                text(format!("{provider} login failed"))
+                                    .size(12)
+                                    .style(error_style),
+                            )
+                            .spacing(6)
+                            .align_y(Alignment::Center),
+                            muted_text(error.clone()).size(11),
+                        )
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
+                        SSOStatus::Authenticated => column!(
+                            text(format!("Signed in through {provider}."))
+                                .size(12),
+                            muted_text(
+                                "Open the account list to choose characters to import."
+                            )
+                            .size(11),
+                        )
+                        .spacing(4)
+                        .width(Length::Fill)
+                        .into(),
                     }
                 }
             };
@@ -1780,9 +1808,11 @@ fn add_account_modal_content<'a>(
                     Message::Login(LoginMessage::LoginRegularSubmit),
                 ),
                 LoginType::Steam | LoginType::Google => {
-                    let status = match login_state.login_typ {
-                        LoginType::Steam => &login_state.steam_sso,
-                        _ => &login_state.google_sso,
+                    let (status, provider) = match login_state.login_typ {
+                        LoginType::Steam => {
+                            (&login_state.steam_sso, SSOProvider::Steam)
+                        }
+                        _ => (&login_state.google_sso, SSOProvider::Google),
                     };
                     match status {
                         SSOStatus::Waiting { url } => modal_primary_button(
@@ -1795,7 +1825,19 @@ fn add_account_modal_content<'a>(
                         SSOStatus::Initializing => modal_primary_button(
                             "Waiting...",
                             false,
-                            Message::Login(LoginMessage::SSORetry),
+                            Message::Login(LoginMessage::SSORetry { provider }),
+                        ),
+                        SSOStatus::Failed { .. } => modal_primary_button(
+                            "Retry",
+                            true,
+                            Message::Login(LoginMessage::SSORetry { provider }),
+                        ),
+                        SSOStatus::Authenticated => modal_primary_button(
+                            "View accounts",
+                            true,
+                            Message::Login(LoginMessage::LoginViewChanged(
+                                login_state.login_typ,
+                            )),
                         ),
                     }
                 }

@@ -72,22 +72,24 @@ pub(super) fn spawn_sso_providers(
     }
 }
 
-fn spawn_sso_provider(
+pub(super) fn spawn_sso_provider(
     provider: SSOProvider,
     import_store: ImportStore,
     inputs: UnboundedSender<RuntimeInput>,
 ) {
     tokio::spawn(async move {
         sleep(Duration::from_millis(fastrand::u64(500..=1000))).await;
+        emit_login(
+            &inputs,
+            LoginMessage::SSOStatusUpdated {
+                provider,
+                status: SSOStatus::Initializing,
+            },
+        );
         let mut auth = match SSOAuth::new(provider).await {
             Ok(auth) => auth,
             Err(e) => {
-                emit_login(
-                    &inputs,
-                    LoginMessage::SSOAuthError {
-                        _error: e.to_string(),
-                    },
-                );
+                emit_sso_error(&inputs, provider, e.to_string());
                 return;
             }
         };
@@ -105,12 +107,7 @@ fn spawn_sso_provider(
             let resp = match auth.try_login().await {
                 Ok(resp) => resp,
                 Err(e) => {
-                    emit_login(
-                        &inputs,
-                        LoginMessage::SSOAuthError {
-                            _error: e.to_string(),
-                        },
-                    );
+                    emit_sso_error(&inputs, provider, e.to_string());
                     return;
                 }
             };
@@ -122,16 +119,18 @@ fn spawn_sso_provider(
                             chars.into_iter().flatten().collect::<Vec<_>>()
                         }
                         Err(e) => {
-                            emit_login(
-                                &inputs,
-                                LoginMessage::SSOAuthError {
-                                    _error: e.to_string(),
-                                },
-                            );
+                            emit_sso_error(&inputs, provider, e.to_string());
                             return;
                         }
                     };
                     let entries = import_store.store_sessions(chars);
+                    emit_login(
+                        &inputs,
+                        LoginMessage::SSOStatusUpdated {
+                            provider,
+                            status: SSOStatus::Authenticated,
+                        },
+                    );
                     emit_login(
                         &inputs,
                         LoginMessage::SSOSuccess {
@@ -148,15 +147,30 @@ fn spawn_sso_provider(
             }
             sleep(Duration::from_secs(6)).await;
         }
-        emit_login(
+        emit_sso_error(
             &inputs,
-            LoginMessage::SSOStatusUpdated {
-                provider,
-                status: SSOStatus::Initializing,
-            },
+            provider,
+            format!(
+                "Timed out waiting for {} authentication.",
+                sso_provider_name(provider)
+            ),
         );
-        emit_login(&inputs, LoginMessage::SSORetry);
     });
+}
+
+fn sso_provider_name(provider: SSOProvider) -> &'static str {
+    match provider {
+        SSOProvider::Google => "Google",
+        SSOProvider::Steam => "Steam",
+    }
+}
+
+fn emit_sso_error(
+    inputs: &UnboundedSender<RuntimeInput>,
+    provider: SSOProvider,
+    error: String,
+) {
+    emit_login(inputs, LoginMessage::SSOAuthError { provider, error });
 }
 
 pub(super) fn spawn_sf_login(
