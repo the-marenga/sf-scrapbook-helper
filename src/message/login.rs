@@ -16,9 +16,9 @@ use crate::{
         AccountConfig, CharacterConfig, Config, SFAccCharacter, SFCharIdent,
     },
     login::{
-        ACTIVE_ACCOUNT_ERROR, ImportAttempt, ImportSelection, LoginState,
-        ModalAttempt, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus,
-        ServerOption, prepare_login,
+        ACTIVE_ACCOUNT_ERROR, ImportAttempt, ImportSelection,
+        ImportUnavailable, LoginState, ModalAttempt, SSOIdent, SSOLogin,
+        SSOLoginStatus, SSOStatus, ServerOption, prepare_login,
     },
     server::{CrawlingStatus, ServerIdent, Servers},
     *,
@@ -189,6 +189,7 @@ fn start_import_login(
 
 fn import_selection(
     servers: &Servers,
+    config: &Config,
     sso_name: String,
     password: Option<PWHash>,
     remember: bool,
@@ -197,7 +198,7 @@ fn import_selection(
 ) -> ImportSelection {
     let mut selection =
         ImportSelection::new(sso_name, password, remember, entries, imported);
-    selection.mark_active_accounts(servers);
+    selection.mark_existing_accounts(servers, config);
     selection
 }
 
@@ -209,13 +210,19 @@ fn start_modal_import_login(
     servers: &Servers,
     config: &Config,
     rt: &RuntimeHandle,
-) -> Result<(), String> {
+) -> Result<(), ImportUnavailable> {
     let server_ident = ServerIdent::new(entry.server());
     if servers
         .find_account_by_name(&server_ident.id, entry.name())
         .is_some()
     {
-        return Err(ACTIVE_ACCOUNT_ERROR.to_string());
+        return Err(ImportUnavailable::Active);
+    }
+    if config
+        .get_char_conf(entry.name(), server_ident.id)
+        .is_some()
+    {
+        return Err(ImportUnavailable::Configured);
     }
     let ident = AccountIdent {
         server_id: server_ident.id,
@@ -492,6 +499,7 @@ pub fn update(
                     SSOLoginStatus::Success => {
                         login_state.import_select = Some(import_selection(
                             servers,
+                            config,
                             account_name,
                             Some(pw_hash),
                             true,
@@ -538,6 +546,9 @@ pub fn update(
                         .filter(|entry| {
                             !login_state.imported_entries.contains(&entry.id)
                                 && !selection.pending.contains(&entry.id)
+                                && !selection
+                                    .unavailable
+                                    .contains_key(&entry.id)
                                 && !selection.errors.contains_key(&entry.id)
                         })
                         .map(|entry| entry.id)
@@ -575,6 +586,7 @@ pub fn update(
                 .filter(|entry| {
                     selection.selected.contains(&entry.id)
                         && !selection.pending.contains(&entry.id)
+                        && !selection.unavailable.contains_key(&entry.id)
                         && !login_state.imported_entries.contains(&entry.id)
                 })
                 .cloned()
@@ -595,9 +607,9 @@ pub fn update(
                             login_state.import_que.remove(pos);
                         }
                     }
-                    Err(error) => {
+                    Err(reason) => {
                         selection.selected.remove(&entry.id);
-                        selection.errors.insert(entry.id, error);
+                        selection.unavailable.insert(entry.id, reason);
                     }
                 }
             }
@@ -908,10 +920,17 @@ pub fn update(
                                     && selection.errors.is_empty();
                             }
                             Err(error) => {
-                                selection.errors.insert(
-                                    import_attempt.import_id,
-                                    error.clone(),
-                                );
+                                if error == ACTIVE_ACCOUNT_ERROR {
+                                    selection.unavailable.insert(
+                                        import_attempt.import_id,
+                                        ImportUnavailable::Active,
+                                    );
+                                } else {
+                                    selection.errors.insert(
+                                        import_attempt.import_id,
+                                        error.clone(),
+                                    );
+                                }
                             }
                         }
                     }
@@ -1075,6 +1094,7 @@ pub fn update(
                 login_state.error = None;
                 login_state.import_select = Some(import_selection(
                     servers,
+                    config,
                     name,
                     Some(pass),
                     remember,
@@ -1260,7 +1280,7 @@ pub fn update(
             {
                 login_state.error = None;
                 login_state.import_select = Some(import_selection(
-                    servers, auth_name, None, false, entries,
+                    servers, config, auth_name, None, false, entries,
                     &login_state.imported_entries,
                 ));
             } else {
@@ -1408,9 +1428,10 @@ mod tests {
         let selection =
             state.import_select.as_ref().expect("selection remains");
         assert_eq!(
-            selection.errors.get(&alice.id).map(String::as_str),
-            Some(ACTIVE_ACCOUNT_ERROR)
+            selection.unavailable.get(&alice.id),
+            Some(&ImportUnavailable::Active)
         );
+        assert!(selection.errors.is_empty());
         assert!(!selection.selected.contains(&alice.id));
         assert!(!selection.pending.contains(&alice.id));
         assert!(selection.selected.contains(&bob.id));
@@ -1485,9 +1506,10 @@ mod tests {
         let selection =
             state.import_select.as_ref().expect("selection remains");
         assert_eq!(
-            selection.errors.get(&alice.id).map(String::as_str),
-            Some(ACTIVE_ACCOUNT_ERROR)
+            selection.unavailable.get(&alice.id),
+            Some(&ImportUnavailable::Active)
         );
+        assert!(selection.errors.is_empty());
         assert!(!selection.pending.contains(&alice.id));
         assert!(!selection.selected.contains(&alice.id));
         assert!(state.import_attempts.is_empty());
