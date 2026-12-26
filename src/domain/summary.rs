@@ -22,7 +22,7 @@ impl CrawlView {
     pub fn from_job(job: &CrawlJobState) -> Self {
         Self {
             remaining: job.que.count_remaining(),
-            crawled: job.hof.player_info.len(),
+            crawled: job.hof.read().unwrap().player_info.len(),
             order: job.que.order,
             min_level: job.que.min_level,
             max_level: job.que.max_level,

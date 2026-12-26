@@ -1,6 +1,7 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    sync::{Arc, RwLock},
 };
 
 use ahash::RandomState;
@@ -61,6 +62,12 @@ pub struct HofIndex {
     pub player_info: IntMap<u32, CharacterInfo>,
     pub equipment: EquipmentIndex,
     pub naked: BTreeMap<u16, IntSet<u32>>,
+}
+
+pub type SharedHof = Arc<RwLock<HofIndex>>;
+
+pub fn shared_hof(hof: HofIndex) -> SharedHof {
+    Arc::new(RwLock::new(hof))
 }
 
 impl HofIndex {

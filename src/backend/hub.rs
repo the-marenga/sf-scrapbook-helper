@@ -23,7 +23,7 @@ use crate::{
     AccountIdent, AttackTarget, CharacterInfo, Message, ServerID,
     config::SFCharIdent,
     domain::{
-        hof::HofIndex,
+        hof::{HofIndex, SharedHof},
         ranking::{calc_per_player_count, find_best},
     },
     player::{AccountInfo, LureTarget},
@@ -153,6 +153,7 @@ enum BackendCommand {
     RegisterCrawler {
         server: ServerID,
         crawler: CrawlerHandle,
+        hof: SharedHof,
         threads: usize,
     },
     UnregisterCrawler(ServerID),
@@ -162,13 +163,11 @@ enum BackendCommand {
     },
     HofBatch {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
         finished: bool,
     },
     HofReset {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
     },
     SetAutoPoll(bool),
@@ -252,11 +251,13 @@ impl BackendHandle {
         &self,
         server: ServerID,
         crawler: CrawlerHandle,
+        hof: SharedHof,
         threads: usize,
     ) {
         let _ = self.commands.send(BackendCommand::RegisterCrawler {
             server,
             crawler,
+            hof,
             threads,
         });
     }
@@ -276,27 +277,19 @@ impl BackendHandle {
     pub fn hof_batch(
         &self,
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
         finished: bool,
     ) {
         let _ = self.commands.send(BackendCommand::HofBatch {
             server,
-            characters,
             invalid_accounts,
             finished,
         });
     }
 
-    pub fn hof_reset(
-        &self,
-        server: ServerID,
-        characters: Vec<CharacterInfo>,
-        invalid_accounts: Vec<String>,
-    ) {
+    pub fn hof_reset(&self, server: ServerID, invalid_accounts: Vec<String>) {
         let _ = self.commands.send(BackendCommand::HofReset {
             server,
-            characters,
             invalid_accounts,
         });
     }
@@ -420,7 +413,7 @@ struct Hub {
     accounts: HashMap<AccountIdent, UnboundedSender<AccountCommand>>,
     account_servers: HashMap<AccountIdent, ServerID>,
     criteria: HashMap<AccountIdent, AccountCriteria>,
-    hof: HashMap<ServerID, HofIndex>,
+    hof: HashMap<ServerID, SharedHof>,
     invalid: HashMap<ServerID, HashSet<String>>,
     ranked: HashMap<AccountIdent, RankedResults>,
     crawlers: HashMap<ServerID, CrawlerHandle>,
@@ -491,9 +484,14 @@ impl Hub {
         let mut has_old = false;
         let hof_is_empty;
         let threads;
-
+        let empty_hof = HofIndex::default();
+        let shared_hof = self.hof.get(&server).cloned();
+        let hof_guard = shared_hof.as_ref().map(|hof| hof.read().unwrap());
         {
-            let hof = self.hof.entry(server).or_default();
+            let hof: &HofIndex = match &hof_guard {
+                Some(guard) => guard,
+                None => &empty_hof,
+            };
             if let Some(scrapbook) = &criteria.scrapbook {
                 let counts = calc_per_player_count(
                     hof, &scrapbook.items, scrapbook.max_level,
@@ -540,6 +538,7 @@ impl Hub {
             hof_is_empty = hof.player_info.is_empty();
             threads = self.crawl_threads.get(&server).copied().unwrap_or(0);
         }
+        drop(hof_guard);
 
         self.ranked.insert(ident, results.clone());
         self.last_ranked.insert(ident, Instant::now());
@@ -588,7 +587,9 @@ impl Hub {
 
     fn copy_battle_order(&mut self, ident: AccountIdent) -> Option<String> {
         let criteria = self.criteria.get(&ident)?.clone();
-        let hof = self.hof.get(&criteria.server_id)?;
+        let shared_hof = self.hof.get(&criteria.server_id)?.clone();
+        let hof_guard = shared_hof.read().unwrap();
+        let hof = &*hof_guard;
         let invalid_names = self
             .invalid
             .get(&criteria.server_id)
@@ -771,9 +772,13 @@ where
                         }
                     }
                     BackendCommand::RegisterCrawler {
-                        server, crawler, threads,
+                        server,
+                        crawler,
+                        hof,
+                        threads,
                     } => {
                         hub.crawlers.insert(server, crawler);
+                        hub.hof.insert(server, hof);
                         hub.crawl_threads.insert(server, threads);
                         hub.emit_accounts_on_server(server, || {
                             AccountCommand::SetCrawlActive(true)
@@ -794,14 +799,9 @@ where
                     }
                     BackendCommand::HofBatch {
                         server,
-                        characters,
                         invalid_accounts,
                         finished,
                     } => {
-                        let hof = hub.hof.entry(server).or_default();
-                        for character in characters {
-                            hof.insert(character);
-                        }
                         hub.invalid.insert(
                             server,
                             invalid_accounts.into_iter().collect(),
@@ -817,14 +817,8 @@ where
                     }
                     BackendCommand::HofReset {
                         server,
-                        characters,
                         invalid_accounts,
                     } => {
-                        let mut hof = HofIndex::default();
-                        for character in characters {
-                            hof.insert(character);
-                        }
-                        hub.hof.insert(server, hof);
                         hub.invalid.insert(
                             server,
                             invalid_accounts.into_iter().collect(),
@@ -966,7 +960,10 @@ mod tests {
     use crate::{
         AccountID,
         backend::account::ScrapbookCriteria,
-        domain::{hof::CharacterInfo, ranking::AttackTarget},
+        domain::{
+            hof::{CharacterInfo, shared_hof},
+            ranking::AttackTarget,
+        },
     };
 
     fn ident(server: ServerID, _id: u64) -> AccountIdent {
@@ -1064,7 +1061,7 @@ mod tests {
         hof.insert(character(1, "best", 100, &[1, 2], false));
         hof.insert(character(2, "invalid", 110, &[1, 2, 3, 4], false));
         hof.insert(character(3, "too-high", 200, &[1, 2, 3, 4], false));
-        hub.hof.insert(server, hof);
+        hub.hof.insert(server, shared_hof(hof));
         hub.invalid
             .insert(server, ["invalid".to_string()].into_iter().collect());
 
@@ -1102,7 +1099,7 @@ mod tests {
         hub.criteria.insert(account, crit);
         let mut hof = HofIndex::default();
         hof.insert(character(1, "best", 100, &[1, 2], true));
-        hub.hof.insert(server, hof.clone());
+        hub.hof.insert(server, shared_hof(hof.clone()));
         hub.invalid.insert(server, HashSet::new());
         let best_info = hof.player_info.get(&1).unwrap().clone();
         hub.ranked.insert(

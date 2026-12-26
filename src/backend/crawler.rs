@@ -86,13 +86,11 @@ pub enum CrawlCommand {
 pub enum CrawlEvent {
     HofBatch {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
         finished: bool,
     },
     HofReset {
         server: ServerID,
-        characters: Vec<CharacterInfo>,
         invalid_accounts: Vec<String>,
     },
     Failed {
@@ -357,7 +355,7 @@ async fn run_crawler_service(
     batch_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
     let mut progress_dirty = true;
-    let mut pending_hof: Vec<CharacterInfo> = Vec::new();
+    let mut hof_dirty = false;
     let mut finished_pending = false;
     let mut was_finished = false;
     let mut relog_in_progress = false;
@@ -407,22 +405,15 @@ async fn run_crawler_service(
                     }
                     CrawlCommand::Restore(restored) => {
                         job.apply_restore(*restored);
-                        pending_hof.clear();
+                        hof_dirty = false;
                         finished_pending = false;
                         was_finished = false;
                         progress_dirty = true;
-                        let characters = job
-                            .hof
-                            .player_info
-                            .values()
-                            .cloned()
-                            .collect();
                         let invalid_accounts =
                             job.que.invalid_accounts.clone();
                         if events_tx
                             .send(CrawlEvent::HofReset {
                                 server: server_id,
-                                characters,
                                 invalid_accounts,
                             })
                             .is_err()
@@ -454,9 +445,11 @@ async fn run_crawler_service(
                                         job.que.finish_character(&character.name);
                                         job.recent_failures.clear();
                                         job.last_update = chrono::Local::now();
-                                        let view_character = character.clone();
-                                        job.hof.insert(character);
-                                        pending_hof.push(view_character);
+                                        job.hof
+                                            .write()
+                                            .unwrap()
+                                            .insert(character);
+                                        hof_dirty = true;
                                         progress_dirty = true;
                                     }
                                     WorkerResult::CharacterMissing { name } => {
@@ -571,8 +564,8 @@ async fn run_crawler_service(
                 } else {
                     was_finished = false;
                 }
-                if !pending_hof.is_empty() || finished_pending {
-                    let characters = std::mem::take(&mut pending_hof);
+                if hof_dirty || finished_pending {
+                    hof_dirty = false;
                     let finished = finished_pending;
                     finished_pending = false;
                     let invalid_accounts =
@@ -580,7 +573,6 @@ async fn run_crawler_service(
                     if events_tx
                         .send(CrawlEvent::HofBatch {
                             server: server_id,
-                            characters,
                             invalid_accounts,
                             finished,
                         })
@@ -608,22 +600,18 @@ fn event_to_message(event: CrawlEvent) -> Message {
     match event {
         CrawlEvent::HofBatch {
             server,
-            characters,
             invalid_accounts,
             finished,
         } => Message::Crawling(CrawlingMessage::HofBatch {
             server,
-            characters,
             invalid_accounts,
             finished,
         }),
         CrawlEvent::HofReset {
             server,
-            characters,
             invalid_accounts,
         } => Message::Crawling(CrawlingMessage::HofReset {
             server,
-            characters,
             invalid_accounts,
         }),
         CrawlEvent::Failed { server, error } => {

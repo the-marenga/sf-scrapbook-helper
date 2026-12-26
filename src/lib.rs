@@ -41,7 +41,7 @@ use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
 use serde::Deserialize;
 use server::{CrawlingStatus, ServerInfo, Servers};
-use sf_api::{gamestate::character::Class, sso::SSOProvider};
+use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
 use crate::{
@@ -97,6 +97,8 @@ struct App {
     class_images: ClassImages,
     backend: backend::BackendHandle,
     backend_key: backend::BackendKey,
+    auth: backend::AuthHandle,
+    auth_key: backend::AuthKey,
 }
 
 // Disambiguates running subscriptions
@@ -312,6 +314,7 @@ impl App {
         let (backend, backend_key) = backend::start_backend(
             config.blacklist_threshold, config.auto_poll,
         );
+        let (auth, auth_key) = backend::start_auth(backend.clone());
         let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
@@ -337,6 +340,8 @@ impl App {
             config,
             backend,
             backend_key,
+            auth,
+            auth_key,
         };
 
         let fetch_update =
@@ -461,15 +466,10 @@ impl App {
             self.backend_key.clone(),
             backend::backend_stream,
         ));
-
-        for provider in [SSOProvider::Steam, SSOProvider::Google] {
-            let key = login::SsoKey {
-                provider,
-                backend: self.backend.clone(),
-            };
-            let subscription = Subscription::run_with(key, login::sso_stream);
-            subs.push(subscription);
-        }
+        subs.push(Subscription::run_with(
+            self.auth_key.clone(),
+            backend::auth_stream,
+        ));
 
         Subscription::batch(subs)
     }

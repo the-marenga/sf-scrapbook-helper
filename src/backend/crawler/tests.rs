@@ -197,21 +197,13 @@ async fn wait_for_progress(
     .expect("timed out waiting for progress")
 }
 
-async fn collect_until_finished(
-    rx: &mut UnboundedReceiver<CrawlEvent>,
-) -> Vec<CharacterInfo> {
+async fn collect_until_finished(rx: &mut UnboundedReceiver<CrawlEvent>) {
     tokio::time::timeout(Duration::from_secs(2), async {
-        let mut collected = Vec::new();
         loop {
             match rx.recv().await {
-                Some(CrawlEvent::HofBatch {
-                    characters,
-                    finished,
-                    ..
-                }) => {
-                    collected.extend(characters);
+                Some(CrawlEvent::HofBatch { finished, .. }) => {
                     if finished {
-                        return collected;
+                        return;
                     }
                 }
                 Some(CrawlEvent::Failed { error, .. }) => {
@@ -223,7 +215,7 @@ async fn collect_until_finished(
         }
     })
     .await
-    .expect("timed out waiting for crawl finish")
+    .expect("timed out waiting for crawl finish");
 }
 
 #[tokio::test]
@@ -239,10 +231,18 @@ async fn service_crawls_characters_batches_hof_and_reports_progress() {
         relog_count: Arc::new(AtomicUsize::new(0)),
     });
 
-    let mut h = start_service(job_with(&["Alice"], &[]), 2, transport);
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 1);
-    assert_eq!(characters[0].name, "Alice");
+    let job = job_with(&["Alice"], &[]);
+    let hof = job.hof.clone();
+    let mut h = start_service(job, 2, transport);
+    collect_until_finished(&mut h.events).await;
+    assert_eq!(hof.read().unwrap().player_info.len(), 1);
+    assert!(
+        hof.read()
+            .unwrap()
+            .player_info
+            .values()
+            .any(|c| c.name == "Alice")
+    );
 
     let view = wait_for_progress(&mut h.progress, |view| {
         view.crawled == 1 && view.remaining == 0
@@ -274,10 +274,18 @@ async fn rate_limit_failure_requeues_and_retries_transparently() {
         relog_count: Arc::new(AtomicUsize::new(0)),
     });
 
-    let mut h = start_service(job_with(&["RateLimited"], &[]), 1, transport);
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 1);
-    assert_eq!(characters[0].name, "RateLimited");
+    let job = job_with(&["RateLimited"], &[]);
+    let hof = job.hof.clone();
+    let mut h = start_service(job, 1, transport);
+    collect_until_finished(&mut h.events).await;
+    assert_eq!(hof.read().unwrap().player_info.len(), 1);
+    assert!(
+        hof.read()
+            .unwrap()
+            .player_info
+            .values()
+            .any(|c| c.name == "RateLimited")
+    );
     assert_eq!(char_calls.load(Ordering::SeqCst), 2);
 
     let view = wait_for_progress(&mut h.progress, |view| {
@@ -314,16 +322,14 @@ async fn ten_generic_failures_trigger_relog_and_recover_failed_actions() {
         relog_count: relog_ref,
     });
 
-    let mut h = start_service(
-        job_with(
-            &["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"],
-            &[],
-        ),
-        1,
-        transport,
+    let job = job_with(
+        &["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"],
+        &[],
     );
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 10);
+    let hof = job.hof.clone();
+    let mut h = start_service(job, 1, transport);
+    collect_until_finished(&mut h.events).await;
+    assert_eq!(hof.read().unwrap().player_info.len(), 10);
     assert_eq!(relog_count.load(Ordering::SeqCst), 1);
     assert_eq!(char_calls.load(Ordering::SeqCst), 20);
 
@@ -354,6 +360,7 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
         .que
         .lvl_skipped_accounts
         .insert(5, vec!["low".to_string()]);
+    let job_hof = initial_job.hof.clone();
     let mut h = start_service(initial_job, 1, transport);
 
     h.command()
@@ -366,25 +373,24 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
     assert_eq!(view.min_level, 20);
 
     // The re-queued low-level account gets fetched and completes.
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 1);
-    assert_eq!(characters[0].name, "low");
+    collect_until_finished(&mut h.events).await;
+    {
+        let hof = job_hof.read().unwrap();
+        assert_eq!(hof.player_info.len(), 1);
+        assert!(hof.player_info.values().any(|c| c.name == "low"));
+    }
 
-    // Restore replaces the job and emits a full HofReset snapshot.
-    let mut restored = job_with(&[], &[]);
-    let mut restored_hof = HofIndex::default();
-    restored_hof.insert(character("seed", 99));
-    restored.hof = restored_hof;
+    // Restore replaces the shared job HOF and emits a full HofReset event.
+    let restored = job_with(&[], &[]);
+    restored.hof.write().unwrap().insert(character("seed", 99));
     h.command()
         .send(CrawlCommand::Restore(Box::new(restored)))
         .unwrap();
 
-    let reset = tokio::time::timeout(Duration::from_secs(2), async {
+    tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             match h.events.recv().await {
-                Some(CrawlEvent::HofReset { characters, .. }) => {
-                    return characters;
-                }
+                Some(CrawlEvent::HofReset { .. }) => return,
                 Some(CrawlEvent::HofBatch { .. }) => {}
                 other => panic!("unexpected event: {other:?}"),
             }
@@ -392,8 +398,11 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
     })
     .await
     .expect("timed out waiting for HofReset");
-    assert_eq!(reset.len(), 1);
-    assert_eq!(reset[0].name, "seed");
+    {
+        let hof = job_hof.read().unwrap();
+        assert_eq!(hof.player_info.len(), 1);
+        assert!(hof.player_info.values().any(|c| c.name == "seed"));
+    }
 
     h.shutdown().await;
 }
@@ -419,10 +428,17 @@ async fn service_initializes_todo_pages_and_crawls_page_players() {
 
     let mut job = job_with(&[], &[]);
     job.que.self_init = true;
+    let hof = job.hof.clone();
     let mut h = start_service(job, 2, transport);
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 1);
-    assert_eq!(characters[0].name, "FromPage");
+    collect_until_finished(&mut h.events).await;
+    assert_eq!(hof.read().unwrap().player_info.len(), 1);
+    assert!(
+        hof.read()
+            .unwrap()
+            .player_info
+            .values()
+            .any(|c| c.name == "FromPage")
+    );
     assert_eq!(page_calls.load(Ordering::SeqCst), 1);
     assert_eq!(char_calls.load(Ordering::SeqCst), 1);
 
@@ -453,11 +469,18 @@ async fn missing_character_result_is_reported_in_read_model() {
         relog_count: Arc::new(AtomicUsize::new(0)),
     });
 
-    let mut h =
-        start_service(job_with(&["missing", "good"], &[]), 1, transport);
-    let characters = collect_until_finished(&mut h.events).await;
-    assert_eq!(characters.len(), 1);
-    assert_eq!(characters[0].name, "good");
+    let job = job_with(&["missing", "good"], &[]);
+    let hof = job.hof.clone();
+    let mut h = start_service(job, 1, transport);
+    collect_until_finished(&mut h.events).await;
+    assert_eq!(hof.read().unwrap().player_info.len(), 1);
+    assert!(
+        hof.read()
+            .unwrap()
+            .player_info
+            .values()
+            .any(|c| c.name == "good")
+    );
 
     let view = wait_for_progress(&mut h.progress, |view| {
         view.crawled == 1
