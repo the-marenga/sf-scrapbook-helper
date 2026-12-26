@@ -53,15 +53,6 @@ opt-level = 3
 codegen-units = 1
 panic = "abort"
 
-[profile.dev]
-opt-level = 1
-
-# Async decompression and iced can become very slow on low opt-levels.
-# This adds a bit of compile overhead, but that time gets easily recouped
-# from the async decomp, etc speedups
-[profile.dev.package."*"]
-opt-level = 2
-
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
 
