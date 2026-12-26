@@ -1,5 +1,7 @@
 /target
 *.zhof
+*.zhof3
+/zhof/
 helper.toml
 .DS_Store
 *.log

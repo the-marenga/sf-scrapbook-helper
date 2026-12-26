@@ -1224,10 +1224,10 @@ mod tests {
         let _ = NaiveDate::from_ymd_opt(2020, 1, 1);
     }
     #[tokio::test]
-    #[ignore = "manual benchmark; set ZHOF_BENCH or use f8sfgamenet.zhof"]
+    #[ignore = "manual benchmark; set ZHOF_BENCH or use zhof/f8sfgamenet.zhof3"]
     async fn bench_rank_real_hof() {
         let path = std::env::var("ZHOF_BENCH")
-            .unwrap_or_else(|_| "f8sfgamenet.zhof".to_string());
+            .unwrap_or_else(|_| "zhof/f8sfgamenet.zhof3".to_string());
         let path = std::path::Path::new(&path);
 
         let start = Instant::now();

@@ -1,20 +1,22 @@
 use std::{
     collections::BTreeMap,
-    io::{BufReader, BufWriter},
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use flate2::{Compression, read::ZlibDecoder, write::ZlibEncoder};
 use log::{debug, warn};
-use serde::{Deserialize, Serialize};
 use tokio::task::{spawn_blocking, yield_now};
+
+const HOF_BASE_URL: &str = "https://files.marenga.dev/sfgame/hof/";
+const BACKUP_DIR: &str = "zhof";
 
 use crate::domain::{
     crawl_queue::{CrawlJobState, CrawlingOrder, WorkerQue},
     hof::{CharacterInfo, HofIndex},
     ids::QueID,
+    zhof3,
 };
 
 pub async fn restore_backup(
@@ -107,20 +109,14 @@ pub async fn get_newest_backup(
         return backup.map(Box::new);
     }
 
-    let online_time = fetch_online_hof_date(&server_ident).await.ok();
-    // Figure out, if the online version is newer, than the local backup
-    let fetch_online =
-        match (online_time, backup.as_ref().and_then(|a| a.export_time)) {
-            (Some(ot), Some(bt)) => {
-                let bt = bt.to_rfc2822();
-                let bt = DateTime::parse_from_rfc2822(&bt).unwrap().to_utc();
-                bt < ot
-            }
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
+    let online_mtime = fetch_online_hof_mtime(&server_ident).await.ok();
+    let local_mtime = local_backup_mtime(&server_ident).await;
+    let fetch_online = match (online_mtime, local_mtime) {
+        (Some(online), Some(local)) => online > local,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
     debug!("{server_ident} fetch online backup: {fetch_online}");
-    // If the online backup is newer, we fetch it and restore it
     if fetch_online && fetch_online_hof(&server_ident).await.is_ok() {
         debug!("{server_ident} fetched online HoF");
         backup = ZHofBackup::read(&server_ident).await.ok();
@@ -128,38 +124,24 @@ pub async fn get_newest_backup(
     backup.map(Box::new)
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Clone)]
 pub struct ZHofBackup {
-    #[serde(default)]
     pub todo_pages: Vec<usize>,
-    #[serde(default)]
     pub invalid_pages: Vec<usize>,
-    #[serde(default)]
     pub todo_accounts: Vec<String>,
-    #[serde(default)]
     pub invalid_accounts: Vec<String>,
-    #[serde(default)]
     pub order: CrawlingOrder,
     pub export_time: Option<DateTime<Utc>>,
     pub characters: Vec<CharacterInfo>,
-    #[serde(default)]
     pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    #[serde(default)]
     pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    #[serde(default)]
     pub only_in_guild: bool,
-    #[serde(default)]
     pub min_level: u32,
-    #[serde(default = "default_max_lvl")]
     pub max_level: u32,
 }
 
-fn default_max_lvl() -> u32 {
-    9999
-}
-
 fn backup_path(ident: &str) -> PathBuf {
-    PathBuf::from(format!("{ident}.zhof"))
+    PathBuf::from(BACKUP_DIR).join(format!("{ident}.zhof3"))
 }
 
 impl ZHofBackup {
@@ -204,20 +186,17 @@ impl ZHofBackup {
     pub async fn write_to(self, path: &Path) -> Result<()> {
         let path = path.to_path_buf();
         spawn_blocking(move || -> Result<()> {
-            crate::fs_util::atomic_write_with(&path, |file| -> Result<()> {
-                let encoder =
-                    ZlibEncoder::new(file, Compression::default());
-                let mut writer = BufWriter::new(encoder);
-                serde_json::to_writer(&mut writer, &self)
-                    .context("serialize backup")?;
-                let encoder = writer
-                    .into_inner()
-                    .map_err(|e| e.into_error())
-                    .context("flush backup")?;
-                encoder.finish().context("finish backup")?;
-                Ok(())
-            })
-            .with_context(|| format!("write {}", path.display()))
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                std::fs::create_dir_all(parent).with_context(|| {
+                    format!("create backup dir {}", parent.display())
+                })?;
+            }
+            let encoded = zhof3::encode(&self)?;
+            crate::fs_util::atomic_write(&path, &encoded)
+                .with_context(|| format!("write {}", path.display()))?;
+            Ok(())
         })
         .await?
     }
@@ -229,41 +208,78 @@ impl ZHofBackup {
     pub async fn read_from(path: &Path) -> Result<ZHofBackup> {
         let path = path.to_path_buf();
         spawn_blocking(move || -> Result<ZHofBackup> {
-            let file = std::fs::File::open(&path)
-                .with_context(|| format!("open {}", path.display()))?;
-            let decoder = ZlibDecoder::new(BufReader::new(file));
-            serde_json::from_reader(decoder).context("parse backup")
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("read {}", path.display()))?;
+            zhof3::decode(&bytes)
+                .with_context(|| format!("decode {}", path.display()))
         })
         .await?
     }
 }
 
-async fn fetch_online_hof_date(server_ident: &str) -> Result<DateTime<Utc>> {
-    let resp = reqwest::get(format!(
-        "https://hof-cache.marenga.dev/{server_ident}.version"
-    ))
-    .await?
-    .error_for_status()?;
-    let text = resp.text().await?;
-    let date_time = DateTime::parse_from_rfc2822(&text)?;
-    Ok(date_time.to_utc())
+async fn local_backup_mtime(server_ident: &str) -> Option<SystemTime> {
+    tokio::fs::metadata(backup_path(server_ident))
+        .await
+        .ok()?
+        .modified()
+        .ok()
+}
+
+fn parse_last_modified_unix(value: &str) -> Result<SystemTime> {
+    let millis: u64 = value
+        .trim()
+        .parse()
+        .context("invalid last-modified-unix header")?;
+    Ok(SystemTime::UNIX_EPOCH + Duration::from_millis(millis))
+}
+
+async fn fetch_online_hof_mtime(server_ident: &str) -> Result<SystemTime> {
+    let url = format!("{HOF_BASE_URL}{server_ident}.zhof3");
+    let client = reqwest::Client::builder()
+        .user_agent("sf-scrapbook-helper")
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let resp = client
+        .head(&url)
+        .send()
+        .await
+        .context("request online HoF metadata")?
+        .error_for_status()?;
+    let header = resp
+        .headers()
+        .get("last-modified-unix")
+        .with_context(|| format!("missing last-modified-unix header for {url}"))?;
+    parse_last_modified_unix(header.to_str()?)
 }
 
 async fn fetch_online_hof(server_ident: &str) -> Result<()> {
-    let resp = reqwest::get(format!(
-        "https://hof-cache.marenga.dev/{server_ident}.zhof"
-    ))
-    .await?
-    .error_for_status()?;
+    let url = format!("{HOF_BASE_URL}{server_ident}.zhof3");
+    let resp = reqwest::get(&url).await?.error_for_status()?;
     let bytes = resp.bytes().await?;
-    crate::fs_util::atomic_write_async(&backup_path(server_ident), &bytes)
-        .await?;
+    let path = backup_path(server_ident);
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .context("create backup dir")?;
+    }
+    crate::fs_util::atomic_write_async(&path, &bytes).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_last_modified_unix_millis() {
+        assert_eq!(
+            parse_last_modified_unix("1793407130787").unwrap(),
+            SystemTime::UNIX_EPOCH + Duration::from_millis(1_793_407_130_787),
+        );
+        assert!(parse_last_modified_unix("not-a-number").is_err());
+    }
 
     fn sample_backup() -> ZHofBackup {
         ZHofBackup {
@@ -288,7 +304,7 @@ mod tests {
     #[tokio::test]
     async fn backup_round_trip_through_atomic_write() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("test.zhof");
+        let path = dir.path().join("test.zhof3");
         let backup = sample_backup();
         let expected = backup.clone();
 
@@ -316,7 +332,7 @@ mod tests {
     async fn corrupt_backup_read_fails_instead_of_panicking() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("broken.zhof");
-        std::fs::write(&path, b"not zlib data").unwrap();
+        std::fs::write(&path, b"not a zhof3 file").unwrap();
 
         let result = ZHofBackup::read_from(&path).await;
         assert!(result.is_err());
@@ -460,19 +476,4 @@ mod restore_tests {
         assert!(backup.export_time.is_some());
     }
 
-    #[test]
-    fn legacy_backup_json_missing_new_fields_uses_defaults() {
-        let legacy = r#"{"export_time":null,"characters":[]}"#;
-        let backup: ZHofBackup = serde_json::from_str(legacy).unwrap();
-        assert!(backup.todo_pages.is_empty());
-        assert!(backup.invalid_pages.is_empty());
-        assert!(backup.todo_accounts.is_empty());
-        assert!(backup.invalid_accounts.is_empty());
-        assert_eq!(backup.order, CrawlingOrder::Random);
-        assert!(!backup.only_in_guild);
-        assert_eq!(backup.min_level, 0);
-        assert_eq!(backup.max_level, 9999);
-        assert!(backup.lvl_skipped_accounts.is_empty());
-        assert!(backup.guild_skipped_accounts.is_empty());
-    }
 }
