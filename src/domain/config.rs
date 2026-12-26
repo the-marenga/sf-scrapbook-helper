@@ -20,10 +20,6 @@ pub struct Config {
     pub auto_fetch_newest: bool,
     #[serde(default)]
     pub auto_poll: bool,
-    #[serde(default)]
-    pub show_crawling_restrict: bool,
-    #[serde(default = "default_class_icons")]
-    pub show_class_icons: bool,
     #[serde(default = "default_blacklist_threshhold")]
     pub blacklist_threshold: usize,
 
@@ -39,10 +35,6 @@ fn default_locale() -> CustomFormat {
 
 fn default_blacklist_threshhold() -> usize {
     2
-}
-
-fn default_class_icons() -> bool {
-    true
 }
 
 impl Default for Config {
@@ -64,8 +56,6 @@ impl Default for Config {
             base_name,
             auto_fetch_newest: true,
             auto_poll: false,
-            show_crawling_restrict: false,
-            show_class_icons: true,
             blacklist_threshold: default_blacklist_threshhold(),
             num_format: default_locale(),
         }
@@ -440,7 +430,7 @@ mod theme_serde {
                 format!("{theme:?}") == name || theme.to_string() == name
             })
             .cloned()
-            .unwrap_or(Theme::Dark))
+            .unwrap_or(Theme::Moonfly))
     }
 }
 
@@ -532,8 +522,6 @@ auto_fetch_newest = true
 "#;
         let config: Config = toml::from_str(legacy).unwrap();
         assert!(!config.auto_poll);
-        assert!(!config.show_crawling_restrict);
-        assert!(config.show_class_icons);
         assert_eq!(config.blacklist_threshold, 2);
         assert_eq!(config.theme, Theme::CatppuccinMocha);
         assert!(config.accounts.is_empty());

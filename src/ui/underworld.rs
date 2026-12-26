@@ -145,7 +145,6 @@ pub fn view_underworld<'a>(
             .width(Length::FillPortion(3));
 
         if let Some(class) = v.class
-            && config.show_class_icons
             && let Some(handle) = images.get_handle(class)
         {
             let img = Image::new(handle)

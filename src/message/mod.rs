@@ -44,7 +44,10 @@ impl App {
                 &mut self.servers, &self.config, &self.runtime, msg,
             ),
             Message::Settings(msg) => settings::update(
-                &mut self.config, &mut self.current_view, &self.runtime, msg,
+                &mut self.config,
+                &mut self.overview,
+                &self.runtime,
+                msg,
             ),
             Message::System(msg) => system::update(
                 &mut self.class_images, &mut self.should_update, msg,

@@ -264,7 +264,6 @@ pub enum View {
         server_url: String,
         name: String,
     },
-    Settings,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

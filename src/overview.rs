@@ -20,6 +20,7 @@ pub struct OverviewState {
     pub hovered: Option<RowKey>,
     pub confirm_batch_forget: bool,
     pub settings_draft: Option<BulkSettingsDraft>,
+    pub settings_open: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

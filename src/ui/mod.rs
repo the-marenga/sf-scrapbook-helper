@@ -175,7 +175,7 @@ fn app_bar<'a>(
         current_view,
         View::Overview | View::Account { .. } | View::SavedConfig { .. }
     );
-    let settings_active = matches!(current_view, View::Settings);
+    let settings_active = overview.settings_open;
     let tab = |label: &'static str,
                active: bool,
                message: Message|
@@ -210,7 +210,7 @@ fn app_bar<'a>(
     } else {
         style::toolbar_button_style
     })
-    .on_press(Message::Settings(SettingsMessage::ViewSettings));
+    .on_press(Message::Settings(SettingsMessage::OpenSettings));
 
     let mut bar = row!(left)
         .spacing(10)
@@ -263,7 +263,7 @@ fn settings_button() -> Element<'static, Message> {
     button(lucide::settings().size(16.0))
         .padding([4, 8])
         .style(style::toolbar_button_style)
-        .on_press(Message::Settings(SettingsMessage::ViewSettings))
+        .on_press(Message::Settings(SettingsMessage::OpenSettings))
         .into()
 }
 
@@ -322,9 +322,15 @@ pub fn view<'a>(
             server_url,
             name,
         } => view_saved_config(config, *server_id, server_url, name),
-        View::Settings => view_settings(config),
     };
-    let view = if matches!(current_view, View::Overview) {
+    let view = if overview.settings_open {
+        modal::modal(
+            view,
+            settings_modal_content(config),
+            true,
+            Some(Message::Settings(SettingsMessage::CloseSettings)),
+        )
+    } else if matches!(current_view, View::Overview) {
         if login_state.add_account_open {
             let add_overlay =
                 add_account_modal_content(config, login_state);
@@ -379,7 +385,7 @@ pub fn view<'a>(
 
         res = res.push(update_msg);
     }
-    if matches!(current_view, View::Overview | View::Settings) {
+    if matches!(current_view, View::Overview) {
         res = res.push(app_bar(
             current_view, servers, config, login_state, overview,
         ));
@@ -479,34 +485,43 @@ fn view_account<'a>(
         .into()
 }
 
-fn view_settings<'a>(config: &'a Config) -> Element<'a, Message> {
+fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
     let theme_picker = pick_list(Theme::ALL, Some(config.theme.clone()), |v| {
         Message::Settings(SettingsMessage::ChangeTheme(v))
     })
-    .width(Length::Fixed(200.0));
+    .width(Length::Fill);
 
-    let theme_row =
-        row!(text("Theme: ").width(Length::Fixed(100.0)), theme_picker)
-            .width(Length::Fill)
-            .align_y(Alignment::Center);
+    let theme_row = row!(
+        text("Theme").size(12),
+        help_icon("Changes the app's color theme."),
+        space::horizontal(),
+        container(theme_picker).width(Length::Fixed(190.0)),
+    )
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
 
-    let auto_fetch_hof = checkbox(config.auto_fetch_newest)
-        .label("Fetch online HoF backup during login")
-        .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v)));
+    let auto_fetch_hof = row!(
+        checkbox(config.auto_fetch_newest)
+            .label("Auto-download newer HoF backup")
+            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v))),
+        help_icon(
+            "Checks the shared online Hall of Fame backup on login and downloads it when it is newer than your local copy."
+        ),
+    )
+    .spacing(4)
+    .align_y(Alignment::Center);
 
-    let auto_poll = checkbox(config.auto_poll)
-        .label("Keep characters logged in")
-        .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v)));
-
-    let crawling_restrict = checkbox(config.show_crawling_restrict)
-        .label("Show advanced crawling options")
-        .on_toggle(|v| {
-            Message::Settings(SettingsMessage::AdvancedLevelRestrict(v))
-        });
-
-    let show_class_icons = checkbox(config.show_class_icons)
-        .label("Show class icons")
-        .on_toggle(|v| Message::Settings(SettingsMessage::ShowClasses(v)));
+    let auto_poll = row!(
+        checkbox(config.auto_poll)
+            .label("Keep characters logged in")
+            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v))),
+        help_icon(
+            "Periodically polls logged-in characters so their sessions stay alive and their tracked data stays fresh."
+        ),
+    )
+    .spacing(4)
+    .align_y(Alignment::Center);
 
     let blacklist_threshold =
         number_input(&config.blacklist_threshold, 0..=10, |v| {
@@ -514,26 +529,73 @@ fn view_settings<'a>(config: &'a Config) -> Element<'a, Message> {
         });
 
     let blacklist_threshold = row!(
-        "Blacklist threshhold:",
+        text("Blacklist threshold").size(12),
+        help_icon(
+            "Hides players from attack target rankings after they have defeated you this many times."
+        ),
         space::horizontal(),
-        blacklist_threshold
+        blacklist_threshold,
     )
-    .width(Length::Fill)
-    .align_y(Alignment::Center);
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
 
-    let settings_column = column!(
-        theme_row, auto_fetch_hof, auto_poll, blacklist_threshold,
-        crawling_restrict, show_class_icons
+    let header = container(
+        row!(text("Global Settings").size(14))
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
     )
-    .width(Length::Fixed(300.0))
-    .spacing(20);
+    .padding([10, 14])
+    .style(style::table_header_style)
+    .width(Length::Fill);
 
-    column!(settings_column)
-        .spacing(20)
-        .height(Length::Fill)
+    let body = container(
+        column!(
+            theme_row,
+            auto_fetch_hof,
+            auto_poll,
+            blacklist_threshold,
+        )
+        .spacing(12)
+        .width(Length::Fill),
+    )
+    .padding([12, 14])
+    .width(Length::Fill);
+
+    let done = button(text("Done").size(12))
+        .padding([4, 10])
+        .style(button::primary)
+        .on_press(Message::Settings(SettingsMessage::CloseSettings));
+    let footer = container(
+        row!(space::horizontal(), done)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
+
+    let card = container(
+        column![
+            header,
+            rule::horizontal(1).style(style::separator_style),
+            body,
+            rule::horizontal(1).style(style::separator_style),
+            footer,
+        ]
+        .width(Length::Fill),
+    )
+    .style(style::modal_card_style)
+    .width(Length::Fixed(460.0));
+
+    container(card)
         .width(Length::Fill)
-        .align_x(Alignment::Center)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
         .padding(20)
+        .style(style::modal_scrim_style)
         .into()
 }
 
@@ -1628,6 +1690,20 @@ fn tip<'a>(
     .into()
 }
 
+fn help_icon(hint: &'static str) -> Element<'static, Message> {
+    tip(
+        container(
+            lucide::circle_help().size(13.0).style(|theme: &Theme| {
+                text::Style {
+                    color: Some(style::muted_color(theme)),
+                }
+            }),
+        )
+        .padding([0, 2]),
+        hint,
+    )
+}
+
 fn muted_text<'a>(content: impl Into<String>) -> text::Text<'a> {
     text(content.into()).style(|theme| text::Style {
         color: Some(style::muted_color(theme)),
@@ -2293,52 +2369,44 @@ pub fn view_crawling<'a>(
                 .align_y(Alignment::Center),
             );
 
-            if config.show_crawling_restrict
-                || view.has_lvl_skipped
-                || view.only_in_guild
-                || view.has_guild_skipped
-            {
-                let old_max = view.max_level;
-                let old_min = view.min_level;
+            let old_max = view.max_level;
+            let old_min = view.min_level;
 
-                let set_min_lvl =
-                    number_input(&view.min_level, 0..=9999u32, move |nv| {
-                        Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
-                            server: sid,
-                            min: nv,
-                            max: old_max,
-                        })
-                    });
-                let thread_num =
-                    row!(text("Min Lvl: "), space::horizontal(), set_min_lvl)
-                        .align_y(Alignment::Center);
-                left_col = left_col.push(thread_num);
+            let set_min_lvl =
+                number_input(&view.min_level, 0..=9999u32, move |nv| {
+                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
+                        server: sid,
+                        min: nv,
+                        max: old_max,
+                    })
+                });
+            let min_lvl =
+                row!(text("Min Lvl: "), space::horizontal(), set_min_lvl)
+                    .align_y(Alignment::Center);
+            left_col = left_col.push(min_lvl);
 
-                let set_min_lvl =
-                    number_input(&view.max_level, 0..=9999u32, move |nv| {
-                        Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
-                            server: sid,
-                            min: old_min,
-                            max: nv,
-                        })
-                    });
-                let thread_num =
-                    row!(text("Max Lvl: "), space::horizontal(), set_min_lvl)
-                        .align_y(Alignment::Center);
-                left_col = left_col.push(thread_num);
+            let set_max_lvl =
+                number_input(&view.max_level, 0..=9999u32, move |nv| {
+                    Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
+                        server: sid,
+                        min: old_min,
+                        max: nv,
+                    })
+                });
+            let max_lvl =
+                row!(text("Max Lvl: "), space::horizontal(), set_max_lvl)
+                    .align_y(Alignment::Center);
+            left_col = left_col.push(max_lvl);
 
-                let only_in_guild = checkbox(view.only_in_guild)
-                    .label("Only in Guild")
-                    .on_toggle(move |nv| {
-                        Message::Crawling(
-                            CrawlingMessage::CrawlerSetOnlyInGuild {
-                                server: sid,
-                                only_in_guild: nv,
-                            },
-                        )
-                    });
-                left_col = left_col.push(only_in_guild);
-            }
+            let only_in_guild = checkbox(view.only_in_guild)
+                .label("Only in Guild")
+                .on_toggle(move |nv| {
+                    Message::Crawling(CrawlingMessage::CrawlerSetOnlyInGuild {
+                        server: sid,
+                        only_in_guild: nv,
+                    })
+                });
+            left_col = left_col.push(only_in_guild);
 
             let clear = button("Clear HoF")
                 .on_press(Message::Crawling(CrawlingMessage::ClearHof(sid)));

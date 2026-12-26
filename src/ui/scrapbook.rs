@@ -183,7 +183,6 @@ pub fn view_scrapbook<'a>(
             .width(Length::FillPortion(15));
 
         if let Some(class) = v.info.class
-            && config.show_class_icons
             && let Some(handle) = images.get_handle(class)
         {
             let img = Image::new(handle)

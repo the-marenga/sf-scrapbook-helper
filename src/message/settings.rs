@@ -2,18 +2,18 @@ use iced::{Task, Theme};
 
 use super::Message as AppMessage;
 use crate::{
-    Config, ServerID, View,
+    Config, ServerID,
     backend::{Command, RuntimeHandle},
+    overview::OverviewState,
 };
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    AdvancedLevelRestrict(bool),
-    ShowClasses(bool),
     SetBlacklistThr(usize),
     SetAutoFetch(bool),
     SetAutoPoll(bool),
-    ViewSettings,
+    OpenSettings,
+    CloseSettings,
     ChangeTheme(Theme),
     ConfigSetAutoLogin {
         name: String,
@@ -34,19 +34,11 @@ pub enum Message {
 
 pub fn update(
     config: &mut Config,
-    current_view: &mut View,
+    overview: &mut OverviewState,
     rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
-        Message::AdvancedLevelRestrict(val) => {
-            config.show_crawling_restrict = val;
-            config.save();
-        }
-        Message::ShowClasses(val) => {
-            config.show_class_icons = val;
-            config.save();
-        }
         Message::SetBlacklistThr(nv) => {
             config.blacklist_threshold = nv.max(1);
             config.save();
@@ -61,8 +53,11 @@ pub fn update(
             config.save();
             rt.send(Command::SetAutoPoll(new_val));
         }
-        Message::ViewSettings => {
-            *current_view = View::Settings;
+        Message::OpenSettings => {
+            overview.settings_open = true;
+        }
+        Message::CloseSettings => {
+            overview.settings_open = false;
         }
         Message::ChangeTheme(theme) => {
             config.theme = theme;
