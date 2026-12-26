@@ -48,7 +48,9 @@ use tokio::time::sleep;
 
 use crate::{
     config::{AccountCreds, AvailableTheme},
-    message::Message,
+    message::{
+        CrawlingMessage, LoginMessage, Message, SettingsMessage, SystemMessage,
+    },
 };
 pub const PER_PAGE: usize = 51;
 
@@ -123,7 +125,7 @@ impl<T> Hash for Keyed<T> {
 fn refresh_stream(_: &Keyed<()>) -> impl Stream<Item = Message> + Send + use<> {
     stream::unfold((), |()| async {
         sleep(Duration::from_millis(200)).await;
-        Some((Message::UIActive, ()))
+        Some((Message::System(SystemMessage::UIActive), ()))
     })
 }
 
@@ -175,16 +177,16 @@ fn sso_stream(
         let msg = match a.check().await {
             Ok(Some((chars, name))) => {
                 let chars = chars.into_iter().flatten().collect();
-                Message::SSOSuccess {
+                Message::Login(LoginMessage::SSOSuccess {
                     auth_name: name,
                     chars,
                     provider: a.provider,
-                }
+                })
             }
-            Ok(None) => Message::SSORetry,
-            Err(e) => Message::SSOAuthError {
+            Ok(None) => Message::Login(LoginMessage::SSORetry),
+            Err(e) => Message::Login(LoginMessage::SSOAuthError {
                 _error: e.to_string(),
-            },
+            }),
         };
         Some((msg, a))
     })
@@ -456,15 +458,18 @@ impl Helper {
 
         let fetch_update =
             Task::perform(async { check_update().await }, |res| {
-                Message::UpdateResult(res.unwrap_or_default())
+                Message::System(SystemMessage::UpdateResult(
+                    res.unwrap_or_default(),
+                ))
             });
-        let fetch_class_images =
-            Task::perform(fetch_class_images(), Message::ClassImagesLoaded);
+        let fetch_class_images = Task::perform(fetch_class_images(), |icons| {
+            Message::System(SystemMessage::ClassImagesLoaded(icons))
+        });
         let mut commands = vec![fetch_update, fetch_class_images];
 
         commands.push(
             iced::font::load(iced_fonts::BOOTSTRAP_FONT_BYTES)
-                .map(Message::FontLoaded),
+                .map(|res| Message::System(SystemMessage::FontLoaded(res))),
         );
 
         let mut loading = 0;
@@ -482,9 +487,11 @@ impl Helper {
                                 ))
                                 .await
                             },
-                            move |_| Message::Login {
-                                account: acc,
-                                auto_login: true,
+                            move |_| {
+                                Message::Login(LoginMessage::Login {
+                                    account: acc,
+                                    auto_login: true,
+                                })
                             },
                         ));
                     }
@@ -500,9 +507,11 @@ impl Helper {
                                 ))
                                 .await
                             },
-                            move |_| Message::Login {
-                                account: acc,
-                                auto_login: true,
+                            move |_| {
+                                Message::Login(LoginMessage::Login {
+                                    account: acc,
+                                    auto_login: true,
+                                })
                             },
                         ));
                     }
@@ -888,14 +897,18 @@ impl ServerInfo {
         if not_logged_in {
             Task::perform(CrawlerState::try_login(base_name, con), move |res| {
                 match res {
-                    Ok(state) => Message::CrawlerStartup {
-                        server: id,
-                        state: Arc::new(state),
-                    },
-                    Err(err) => Message::CrawlerDied {
-                        server: id,
-                        error: err.to_string(),
-                    },
+                    Ok(state) => {
+                        Message::Crawling(CrawlingMessage::CrawlerStartup {
+                            server: id,
+                            state: Arc::new(state),
+                        })
+                    }
+                    Err(err) => {
+                        Message::Crawling(CrawlingMessage::CrawlerDied {
+                            server: id,
+                            error: err.to_string(),
+                        })
+                    }
                 }
             })
         } else {
@@ -973,7 +986,7 @@ fn top_bar(
     let settings = container(
         button("Settings")
             .padding(4)
-            .on_press(Message::ViewSettings),
+            .on_press(Message::Settings(SettingsMessage::ViewSettings)),
     )
     .width(Length::Fixed(100.0))
     .align_x(iced::alignment::Horizontal::Right);

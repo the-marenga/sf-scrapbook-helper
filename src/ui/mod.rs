@@ -20,7 +20,10 @@ use crate::{
     config::{AvailableTheme, Config},
     crawler::CrawlingOrder,
     get_server_code,
-    message::Message,
+    message::{
+        AccountMessage, CrawlingMessage, LoginMessage, Message,
+        OverviewMessage, SettingsMessage, SystemMessage,
+    },
     player::{AccountInfo, AccountStatus},
     server::{CrawlingStatus, ServerInfo},
     top_bar,
@@ -49,11 +52,11 @@ impl Helper {
 
         if self.should_update {
             let dl_button =  button("Download").on_press(
-                Message::OpenLink("https://github.com/the-marenga/sf-scrapbook-helper/releases/latest".to_string())
+                Message::System(SystemMessage::OpenLink("https://github.com/the-marenga/sf-scrapbook-helper/releases/latest".to_string()))
             );
 
             let ignore_button = button("Ignore")
-                .on_press(Message::UpdateResult(false))
+                .on_press(Message::System(SystemMessage::UpdateResult(false)))
                 .style(button::danger);
 
             let update_msg = row!(
@@ -86,10 +89,10 @@ impl Helper {
 
         let selection = |this_page: AccountPage| -> Element<Message> {
             button(text(format!("{this_page:?}")))
-                .on_press(Message::ViewSubPage {
+                .on_press(Message::Account(AccountMessage::ViewSubPage {
                     player: player.ident,
                     page: this_page,
-                })
+                }))
                 .padding(4)
                 .style(if this_page == page {
                     button::primary
@@ -108,16 +111,19 @@ impl Helper {
             selection(AccountPage::Underworld),
             selection(AccountPage::Options),
             button(text("Logout"))
-                .on_press(Message::RemoveAccount {
+                .on_press(Message::Overview(OverviewMessage::RemoveAccount {
                     ident: player.ident,
-                })
+                }))
                 .padding(4)
                 .style(button::danger)
         )
         .spacing(15)
         .align_y(Alignment::Center);
 
-        let top_bar = top_bar(top.into(), Some(Message::ViewOverview));
+        let top_bar = top_bar(
+            top.into(),
+            Some(Message::Overview(OverviewMessage::ViewOverview)),
+        );
 
         let middle = match page {
             AccountPage::Scrapbook => {
@@ -142,9 +148,9 @@ impl Helper {
         let top_row = top_bar(
             text("Settings").size(20).into(),
             if self.has_accounts() {
-                Some(Message::ViewOverview)
+                Some(Message::Overview(OverviewMessage::ViewOverview))
             } else {
-                Some(Message::ViewLogin)
+                Some(Message::Login(LoginMessage::ViewLogin))
             },
         );
         use AvailableTheme::*;
@@ -156,12 +162,11 @@ impl Helper {
             Moonfly, Nightfly, Oxocarbon,
         ];
 
-        let theme_picker = pick_list(
-            all_themes,
-            Some(self.config.theme),
-            Message::ChangeTheme,
-        )
-        .width(Length::Fixed(200.0));
+        let theme_picker =
+            pick_list(all_themes, Some(self.config.theme), |v| {
+                Message::Settings(SettingsMessage::ChangeTheme(v))
+            })
+            .width(Length::Fixed(200.0));
 
         let theme_row =
             row!(text("Theme: ").width(Length::Fixed(100.0)), theme_picker)
@@ -170,25 +175,25 @@ impl Helper {
 
         let auto_fetch_hof = checkbox(self.config.auto_fetch_newest)
             .label("Fetch online HoF backup during login")
-            .on_toggle(Message::SetAutoFetch);
+            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v)));
 
         let auto_poll = checkbox(self.config.auto_poll)
             .label("Keep characters logged in")
-            .on_toggle(Message::SetAutoPoll);
+            .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v)));
 
         let crawling_restrict = checkbox(self.config.show_crawling_restrict)
             .label("Show advanced crawling options")
-            .on_toggle(Message::AdvancedLevelRestrict);
+            .on_toggle(|v| {
+                Message::Settings(SettingsMessage::AdvancedLevelRestrict(v))
+            });
 
         let show_class_icons = checkbox(self.config.show_class_icons)
             .label("Show class icons")
-            .on_toggle(Message::ShowClasses);
+            .on_toggle(|v| Message::Settings(SettingsMessage::ShowClasses(v)));
 
-        let max_threads = number_input(
-            &self.config.max_threads,
-            0..=50,
-            Message::SetMaxThreads,
-        );
+        let max_threads = number_input(&self.config.max_threads, 0..=50, |v| {
+            Message::Settings(SettingsMessage::SetMaxThreads(v))
+        });
 
         let max_threads =
             row!("Max threads:", space::horizontal(), max_threads)
@@ -198,7 +203,7 @@ impl Helper {
         let start_threads = number_input(
             &self.config.start_threads,
             0..=50.min(self.config.max_threads),
-            Message::SetStartThreads,
+            |v| Message::Settings(SettingsMessage::SetStartThreads(v)),
         );
 
         let start_threads =
@@ -206,11 +211,10 @@ impl Helper {
                 .width(Length::Fill)
                 .align_y(Alignment::Center);
 
-        let blacklist_threshold = number_input(
-            &self.config.blacklist_threshold,
-            0..=10,
-            Message::SetBlacklistThr,
-        );
+        let blacklist_threshold =
+            number_input(&self.config.blacklist_threshold, 0..=10, |v| {
+                Message::Settings(SettingsMessage::SetBlacklistThr(v))
+            });
 
         let blacklist_threshold = row!(
             "Blacklist threshhold:",
@@ -240,8 +244,10 @@ impl Helper {
         selected: &HashSet<AccountIdent>,
         currrent_action: &Option<ActionSelection>,
     ) -> Element<'_, Message> {
-        let top_bar =
-            top_bar(text("Overview").size(20).into(), Some(Message::ViewLogin));
+        let top_bar = top_bar(
+            text("Overview").size(20).into(),
+            Some(Message::Login(LoginMessage::ViewLogin)),
+        );
 
         let mut accounts = column!()
             .padding(20)
@@ -272,9 +278,11 @@ impl Helper {
             .collect();
 
         let cb = checkbox(all_active.iter().all(|a| selected.contains(a)))
-            .on_toggle(move |nv| Message::SetOverviewSelected {
-                ident: all_active.clone(),
-                val: nv,
+            .on_toggle(move |nv| {
+                Message::Overview(OverviewMessage::SetOverviewSelected {
+                    ident: all_active.clone(),
+                    val: nv,
+                })
             })
             .size(13.0);
 
@@ -285,16 +293,18 @@ impl Helper {
             button(bootstrap::three_dots_vertical().size(18.0)).padding(4.0);
 
         if is_acting {
-            action_button = action_button.on_press(Message::SetAction(None))
+            action_button = action_button
+                .on_press(Message::Overview(OverviewMessage::SetAction(None)))
         } else if !selected.is_empty() {
-            action_button =
-                action_button.on_press(Message::SetAction(this_action))
+            action_button = action_button.on_press(Message::Overview(
+                OverviewMessage::SetAction(this_action),
+            ))
         }
 
         let action_dd =
             DropDown::new(action_button, self.overview_actions(), is_acting)
                 .width(Length::Fill)
-                .on_dismiss(Message::SetAction(None))
+                .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
                 .alignment(iced_aw::drop_down::Alignment::BottomStart);
 
         let full_row = row!(cb, info_row, action_dd).align_y(Alignment::Center);
@@ -332,9 +342,13 @@ impl Helper {
                 let ident = acc.ident;
 
                 let cb = checkbox(selected)
-                    .on_toggle(move |nv| Message::SetOverviewSelected {
-                        ident: vec![ident],
-                        val: nv,
+                    .on_toggle(move |nv| {
+                        Message::Overview(
+                            OverviewMessage::SetOverviewSelected {
+                                ident: vec![ident],
+                                val: nv,
+                            },
+                        )
                     })
                     .size(13.0);
 
@@ -344,9 +358,11 @@ impl Helper {
                 let action_button =
                     button(bootstrap::three_dots_vertical().size(18.0))
                         .on_press(if is_acting {
-                            Message::SetAction(None)
+                            Message::Overview(OverviewMessage::SetAction(None))
                         } else {
-                            Message::SetAction(this_action)
+                            Message::Overview(OverviewMessage::SetAction(
+                                this_action,
+                            ))
                         })
                         .padding(4.0);
 
@@ -356,7 +372,7 @@ impl Helper {
                     is_acting,
                 )
                 .width(Length::Fill)
-                .on_dismiss(Message::SetAction(None))
+                .on_dismiss(Message::Overview(OverviewMessage::SetAction(None)))
                 .alignment(iced_aw::drop_down::Alignment::BottomStart);
 
                 let full_row = row!(cb, info_row, action_dd)
@@ -387,9 +403,11 @@ impl Helper {
                 space::horizontal(),
                 bootstrap::check().size(18.0)
             ))
-            .on_press(Message::MultiAction {
-                action: OverviewAction::AutoBattle(true),
-            }),
+            .on_press(Message::Overview(
+                OverviewMessage::MultiAction {
+                    action: OverviewAction::AutoBattle(true),
+                },
+            )),
         ));
 
         all_actions = all_actions.push(action(
@@ -398,16 +416,18 @@ impl Helper {
                 space::horizontal(),
                 bootstrap::x().size(18.0)
             ))
-            .on_press(Message::MultiAction {
-                action: OverviewAction::AutoBattle(false),
-            }),
+            .on_press(Message::Overview(
+                OverviewMessage::MultiAction {
+                    action: OverviewAction::AutoBattle(false),
+                },
+            )),
         ));
 
         all_actions = all_actions.push(action(
             button("Logout")
-                .on_press(Message::MultiAction {
+                .on_press(Message::Overview(OverviewMessage::MultiAction {
                     action: OverviewAction::Logout,
-                })
+                }))
                 .style(button::danger),
         ));
 
@@ -545,7 +565,9 @@ fn overview_row<'a>(
     .align_y(Alignment::Center);
 
     button(info_row)
-        .on_press(Message::ShowPlayer { ident: acc.ident })
+        .on_press(Message::Account(AccountMessage::ShowPlayer {
+            ident: acc.ident,
+        }))
         .width(Length::Fill)
         .height(Length::Shrink)
         .padding(4.0)
@@ -597,10 +619,10 @@ pub fn view_crawling<'a>(
 
             let thread_num =
                 number_input(threads, 0..=config.max_threads, move |nv| {
-                    Message::CrawlerSetThreads {
+                    Message::Crawling(CrawlingMessage::CrawlerSetThreads {
                         server: sid,
                         new_count: nv,
-                    }
+                    })
                 });
             let thread_num =
                 row!(text("Threads: "), space::horizontal(), thread_num)
@@ -613,9 +635,11 @@ pub fn view_crawling<'a>(
                     CrawlingOrder::BottomUp,
                 ],
                 Some(lock.order),
-                |nv| Message::OrderChange {
-                    server: server.ident.id,
-                    new: nv,
+                |nv| {
+                    Message::Crawling(CrawlingMessage::OrderChange {
+                        server: server.ident.id,
+                        new: nv,
+                    })
                 },
             );
             left_col = left_col.push(
@@ -636,11 +660,11 @@ pub fn view_crawling<'a>(
 
                 let set_min_lvl =
                     number_input(&lock.min_level, 0..=9999u32, move |nv| {
-                        Message::CrawlerSetMinMax {
+                        Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
                             server: sid,
                             min: nv,
                             max: old_max,
-                        }
+                        })
                     });
                 let thread_num =
                     row!(text("Min Lvl: "), space::horizontal(), set_min_lvl)
@@ -649,11 +673,11 @@ pub fn view_crawling<'a>(
 
                 let set_min_lvl =
                     number_input(&lock.max_level, 0..=9999u32, move |nv| {
-                        Message::CrawlerSetMinMax {
+                        Message::Crawling(CrawlingMessage::CrawlerSetMinMax {
                             server: sid,
                             min: old_min,
                             max: nv,
-                        }
+                        })
                     });
                 let thread_num =
                     row!(text("Max Lvl: "), space::horizontal(), set_min_lvl)
@@ -662,15 +686,21 @@ pub fn view_crawling<'a>(
 
                 let only_in_guild = checkbox(lock.only_in_guild)
                     .label("Only in Guild")
-                    .on_toggle(move |nv| Message::CrawlerSetOnlyInGuild {
-                        server: sid,
-                        only_in_guild: nv,
+                    .on_toggle(move |nv| {
+                        Message::Crawling(
+                            CrawlingMessage::CrawlerSetOnlyInGuild {
+                                server: sid,
+                                only_in_guild: nv,
+                            },
+                        )
                     });
                 left_col = left_col.push(only_in_guild);
             }
 
-            let clear = button("Clear HoF").on_press(Message::ClearHof(sid));
-            let save = button("Save HoF").on_press(Message::SaveHoF(sid));
+            let clear = button("Clear HoF")
+                .on_press(Message::Crawling(CrawlingMessage::ClearHof(sid)));
+            let save = button("Save HoF")
+                .on_press(Message::Crawling(CrawlingMessage::SaveHoF(sid)));
             left_col = left_col.push(
                 column!(row!(clear, save).spacing(10))
                     .align_x(Alignment::Center),

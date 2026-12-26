@@ -4,7 +4,10 @@ use iced::{
 };
 
 use crate::{
-    config::Config, message::Message, player::AccountInfo, server::ServerInfo,
+    config::Config,
+    message::{Message, SettingsMessage},
+    player::AccountInfo,
+    server::ServerInfo,
 };
 
 pub fn view_options<'a>(
@@ -27,30 +30,36 @@ pub fn view_options<'a>(
     all = all.push(
         checkbox(config.login)
             .label("Automatically login on startup")
-            .on_toggle(|nv| Message::ConfigSetAutoLogin {
-                name: player.name.clone(),
-                server: og_server.ident.id,
-                nv,
+            .on_toggle(|nv| {
+                Message::Settings(SettingsMessage::ConfigSetAutoLogin {
+                    name: player.name.clone(),
+                    server: og_server.ident.id,
+                    nv,
+                })
             }),
     );
 
     all = all.push(
         checkbox(config.auto_battle)
             .label("Enable auto-battle on login")
-            .on_toggle(|nv| Message::ConfigSetAutoBattle {
-                name: player.name.clone(),
-                server: og_server.ident.id,
-                nv,
+            .on_toggle(|nv| {
+                Message::Settings(SettingsMessage::ConfigSetAutoBattle {
+                    name: player.name.clone(),
+                    server: og_server.ident.id,
+                    nv,
+                })
             }),
     );
 
     all = all.push(
         checkbox(config.auto_lure)
             .label("Enable auto-lure on login")
-            .on_toggle(|nv| Message::ConfigSetAutoLure {
-                name: player.name.clone(),
-                server: og_server.ident.id,
-                nv,
+            .on_toggle(|nv| {
+                Message::Settings(SettingsMessage::ConfigSetAutoLure {
+                    name: player.name.clone(),
+                    server: og_server.ident.id,
+                    nv,
+                })
             }),
     );
 
