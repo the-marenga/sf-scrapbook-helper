@@ -8,8 +8,10 @@ use std::{
 use chrono::Utc;
 use log::{debug, error};
 use sf_api::{
+    command::Command,
     error::SFError,
     gamestate::{GameState, character::*},
+    response::Response,
     session::*,
 };
 use tokio::{sync::RwLock, time::sleep};
@@ -136,6 +138,20 @@ impl SfTransport {
     pub fn new(state: Arc<CrawlerState>) -> Self {
         Self { state }
     }
+
+    async fn send(&self, cmd: &Command) -> Result<Response, CrawlerError> {
+        let session = self.state.session.read().await;
+        match session.send_command_raw(cmd).await {
+            Ok(resp) => Ok(resp),
+            Err(e) => {
+                let error = CrawlerError::from_err(e);
+                if error == CrawlerError::RateLimit {
+                    sleep_until_rate_limit_reset().await;
+                }
+                Err(error)
+            }
+        }
+    }
 }
 
 impl CrawlTransport for SfTransport {
@@ -144,24 +160,10 @@ impl CrawlTransport for SfTransport {
         page: usize,
     ) -> BoxFuture<'_, Result<Vec<PagePlayer>, CrawlerError>> {
         Box::pin(async move {
-            use sf_api::command::Command;
-
             let cmd = Command::HallOfFamePage { page };
-            let session = self.state.session.read().await;
-            let resp = match session.send_command_raw(&cmd).await {
-                Ok(resp) => resp,
-                Err(e) => {
-                    let error = CrawlerError::from_err(e);
-                    if error == CrawlerError::RateLimit {
-                        sleep_until_rate_limit_reset().await;
-                    }
-                    return Err(error);
-                }
-            };
-            drop(session);
-
+            let resp = self.send(&cmd).await?;
             let mut gs = self.state.gs.lock().unwrap();
-            if let Err(e) = gs.update(resp) {
+            if let Err(e) = gs.update(&resp) {
                 return Err(CrawlerError::from_err(e));
             }
             let players = gs
@@ -183,24 +185,10 @@ impl CrawlTransport for SfTransport {
         name: String,
     ) -> BoxFuture<'_, Result<Option<CharacterInfo>, CrawlerError>> {
         Box::pin(async move {
-            use sf_api::command::Command;
-
             let cmd = Command::ViewPlayer {
                 ident: name.clone(),
             };
-            let session = self.state.session.read().await;
-            let resp = match session.send_command_raw(&cmd).await {
-                Ok(resp) => resp,
-                Err(e) => {
-                    let error = CrawlerError::from_err(e);
-                    if error == CrawlerError::RateLimit {
-                        sleep_until_rate_limit_reset().await;
-                    }
-                    return Err(error);
-                }
-            };
-            drop(session);
-
+            let resp = self.send(&cmd).await?;
             let mut gs = self.state.gs.lock().unwrap();
             if let Err(e) = gs.update(&resp) {
                 return Err(CrawlerError::from_err(e));

@@ -29,7 +29,7 @@ use crate::{
         crawl_queue::CrawlJobState,
         hof::{HofIndex, SharedHof},
         ranking::{calc_per_player_count, find_best},
-        simulation::{SimJob, SimKey, simulate_winrate},
+        simulation::{SimJob, SimKey, SimPriority, simulate_winrate},
     },
     message::{AccountMessage, CrawlingMessage, LoginMessage},
     player::{AccountInfo, PlayerAuth},
@@ -67,22 +67,9 @@ struct ImportState {
 
 impl ImportStore {
     pub fn store_sessions(&self, sessions: Vec<Session>) -> Vec<ImportEntry> {
-        let mut state = self.inner.lock().unwrap();
         sessions
             .into_iter()
-            .map(|session| {
-                let id = ImportID(state.next_id);
-                state.next_id += 1;
-                let entry = ImportEntry {
-                    id,
-                    ident: SFCharIdent {
-                        name: session.username().to_string(),
-                        server: session.server_url().as_str().to_string(),
-                    },
-                };
-                state.sessions.insert(id, session);
-                entry
-            })
+            .map(|session| self.push(session))
             .collect()
     }
 
@@ -213,20 +200,9 @@ impl RuntimeHandle {
     }
 }
 
-struct RuntimeParts {
-    commands: UnboundedReceiver<Command>,
-    command_tx: UnboundedSender<Command>,
-    inputs: UnboundedReceiver<RuntimeInput>,
-    input_tx: UnboundedSender<RuntimeInput>,
-    import_store: ImportStore,
-    blacklist_threshold: usize,
-    auto_poll: bool,
-    simulation_iterations: u32,
-}
-
 #[derive(Clone)]
 pub struct RuntimeKey {
-    parts: Arc<Mutex<Option<RuntimeParts>>>,
+    runtime: Arc<Mutex<Option<Runtime>>>,
 }
 
 impl PartialEq for RuntimeKey {
@@ -248,23 +224,10 @@ pub fn start_runtime(
     auto_poll: bool,
     simulation_iterations: u32,
 ) -> (RuntimeHandle, RuntimeKey) {
-    let (command_tx, commands) = unbounded_channel();
-    let (input_tx, inputs) = unbounded_channel();
-    let handle = RuntimeHandle {
-        commands: command_tx.clone(),
-    };
-    let parts = RuntimeParts {
-        commands,
-        command_tx,
-        inputs,
-        input_tx,
-        import_store: ImportStore::default(),
-        blacklist_threshold,
-        auto_poll,
-        simulation_iterations,
-    };
+    let (handle, runtime) =
+        Runtime::spawn(blacklist_threshold, auto_poll, simulation_iterations);
     let key = RuntimeKey {
-        parts: Arc::new(Mutex::new(Some(parts))),
+        runtime: Arc::new(Mutex::new(Some(runtime))),
     };
     (handle, key)
 }
@@ -272,13 +235,13 @@ pub fn start_runtime(
 pub fn runtime_stream(
     key: &RuntimeKey,
 ) -> impl Stream<Item = Message> + Send + use<> {
-    let parts = key.parts.lock().unwrap().take();
+    let runtime = key.runtime.lock().unwrap().take();
     iced::stream::channel(64, async move |mut output| {
-        let Some(parts) = parts else {
+        let Some(runtime) = runtime else {
             future::pending::<()>().await;
             return;
         };
-        run_runtime(parts, &mut output).await;
+        run_runtime(runtime, &mut output).await;
     })
 }
 
@@ -315,11 +278,14 @@ fn compute_ranked(
     let mut has_old = false;
     let hof_is_empty;
     let empty_hof = HofIndex::default();
-    let hof_guard = shared_hof.as_ref().map(|hof| hof.read().unwrap());
     {
-        let hof: &HofIndex = match &hof_guard {
-            Some(guard) => guard,
-            None => &empty_hof,
+        let hof_guard = shared_hof.as_ref().map(|hof| hof.read().unwrap());
+        let hof = hof_guard.as_deref().unwrap_or(&empty_hof);
+        let mut mark_old = |name: &str, old: bool| {
+            if old && !to_add.iter().any(|n| n.as_str() == name) {
+                has_old = true;
+                to_add.push(name.to_string());
+            }
         };
         if let Some(scrapbook) = &criteria.scrapbook {
             let counts = calc_per_player_count(
@@ -335,10 +301,7 @@ fn compute_ranked(
                     .then(a.info.level.cmp(&b.info.level))
             });
             for target in &best {
-                if target.is_old() && !to_add.contains(&target.info.name) {
-                    has_old = true;
-                    to_add.push(target.info.name.clone());
-                }
+                mark_old(&target.info.name, target.is_old());
             }
             results.scrapbook_best = best;
         }
@@ -353,10 +316,7 @@ fn compute_ranked(
                     let Some(info) = hof.player_info.get(player) else {
                         continue;
                     };
-                    if info.is_old() && !to_add.contains(&info.name) {
-                        has_old = true;
-                        to_add.push(info.name.clone());
-                    }
+                    mark_old(&info.name, info.is_old());
                     best.push(info.clone());
                 }
             }
@@ -365,7 +325,6 @@ fn compute_ranked(
 
         hof_is_empty = hof.player_info.is_empty();
     }
-    drop(hof_guard);
 
     RankedUpdate {
         ident,
@@ -403,10 +362,12 @@ fn compute_battle_order(
             break;
         }
         loop_count += 1;
-        for eq in &target.info.equipment {
-            if scrapbook.contains(eq) {
-                continue;
-            }
+        for eq in target
+            .info
+            .equipment
+            .iter()
+            .filter(|eq| !scrapbook.contains(*eq))
+        {
             let Some(players) = hof.equipment.get(eq) else {
                 continue;
             };
@@ -452,16 +413,25 @@ struct Runtime {
 }
 
 impl Runtime {
-    fn new(parts: RuntimeParts) -> Self {
-        Self {
-            commands: parts.commands,
-            command_tx: parts.command_tx,
-            inputs: parts.inputs,
-            input_tx: parts.input_tx,
-            import_store: parts.import_store,
-            blacklist_threshold: parts.blacklist_threshold,
-            auto_poll: parts.auto_poll,
-            simulation_iterations: parts.simulation_iterations,
+    fn spawn(
+        blacklist_threshold: usize,
+        auto_poll: bool,
+        simulation_iterations: u32,
+    ) -> (RuntimeHandle, Runtime) {
+        let (command_tx, commands) = unbounded_channel();
+        let (input_tx, inputs) = unbounded_channel();
+        let handle = RuntimeHandle {
+            commands: command_tx.clone(),
+        };
+        let runtime = Self {
+            commands,
+            command_tx,
+            inputs,
+            input_tx,
+            import_store: ImportStore::default(),
+            blacklist_threshold,
+            auto_poll,
+            simulation_iterations,
             focused_account: None,
             simulation_high: VecDeque::new(),
             simulation_low: VecDeque::new(),
@@ -478,7 +448,8 @@ impl Runtime {
             last_ranked: HashMap::new(),
             in_flight: HashSet::new(),
             rank_seq: HashMap::new(),
-        }
+        };
+        (handle, runtime)
     }
 
     fn send_account(&self, ident: AccountIdent, command: AccountCommand) {
@@ -502,6 +473,12 @@ impl Runtime {
         }
     }
 
+    fn ranked_recently(&self, ident: &AccountIdent) -> bool {
+        self.last_ranked
+            .get(ident)
+            .is_some_and(|time| time.elapsed() < Duration::from_millis(500))
+    }
+
     fn rank_account(&mut self, ident: AccountIdent, force: bool) {
         if self.in_flight.contains(&ident) {
             self.dirty.insert(ident);
@@ -510,12 +487,7 @@ impl Runtime {
             }
             return;
         }
-        if !force
-            && self
-                .last_ranked
-                .get(&ident)
-                .is_some_and(|time| time.elapsed() < Duration::from_millis(500))
-        {
+        if !force && self.ranked_recently(&ident) {
             self.dirty.insert(ident);
             return;
         }
@@ -628,15 +600,12 @@ impl Runtime {
         let Some(criteria) = self.criteria.get(&ident).cloned() else {
             return;
         };
-        let Some(shared_hof) = self.hof.get(&criteria.server_id).cloned()
-        else {
+        let server = criteria.server_id;
+        let Some(shared_hof) = self.hof.get(&server).cloned() else {
             return;
         };
-        let invalid_names = self
-            .invalid
-            .get(&criteria.server_id)
-            .cloned()
-            .unwrap_or_default();
+        let invalid_names =
+            self.invalid.get(&server).cloned().unwrap_or_default();
         let best = self
             .ranked
             .get(&ident)
@@ -677,13 +646,9 @@ impl Runtime {
         Some(result)
     }
 
-    fn emit_accounts_on_server(
-        &self,
-        server: ServerID,
-        command: impl Fn() -> AccountCommand,
-    ) {
+    fn set_crawl_active_on_server(&self, server: ServerID, active: bool) {
         for ident in self.accounts_on_server(server) {
-            self.send_account(ident, command());
+            self.send_account(ident, AccountCommand::SetCrawlActive(active));
         }
     }
 
@@ -729,24 +694,20 @@ impl Runtime {
                 remember,
                 auto_login,
                 attempt,
-            } => {
-                auth::spawn_sf_login(
-                    name,
-                    pwhash,
-                    remember,
-                    auto_login,
-                    attempt,
-                    self.import_store.clone(),
-                    self.input_tx.clone(),
-                );
-            }
-            Command::RetrySso { provider } => {
-                auth::spawn_sso_provider(
-                    provider,
-                    self.import_store.clone(),
-                    self.input_tx.clone(),
-                );
-            }
+            } => auth::spawn_sf_login(
+                name,
+                pwhash,
+                remember,
+                auto_login,
+                attempt,
+                self.import_store.clone(),
+                self.input_tx.clone(),
+            ),
+            Command::RetrySso { provider } => auth::spawn_sso_provider(
+                provider,
+                self.import_store.clone(),
+                self.input_tx.clone(),
+            ),
             Command::LoginImported {
                 import_id,
                 ident,
@@ -820,11 +781,9 @@ impl Runtime {
                 self.rank_seq.remove(&ident);
             }
             Command::Account { ident, command } => {
-                self.send_account(ident, command);
+                self.send_account(ident, command)
             }
-            Command::CopyBattleOrder(ident) => {
-                self.copy_battle_order(ident);
-            }
+            Command::CopyBattleOrder(ident) => self.copy_battle_order(ident),
             Command::CopyBestLures(ident) => {
                 if let Some(text) = self.copy_best_lures(ident) {
                     messages.push(Message::Account(
@@ -832,9 +791,7 @@ impl Runtime {
                     ));
                 }
             }
-            Command::RefreshRanking(ident) => {
-                self.rank_account(ident, true);
-            }
+            Command::RefreshRanking(ident) => self.rank_account(ident, true),
             Command::StartCrawler {
                 server_id,
                 job,
@@ -856,9 +813,7 @@ impl Runtime {
                 self.hof.insert(server_id, shared_hof);
                 self.crawl_active.insert(server_id, true);
                 self.invalid.insert(server_id, invalid);
-                self.emit_accounts_on_server(server_id, || {
-                    AccountCommand::SetCrawlActive(true)
-                });
+                self.set_crawl_active_on_server(server_id, true);
                 for ident in self.accounts_on_server(server_id) {
                     self.invalidate_rank(ident);
                 }
@@ -1002,18 +957,12 @@ impl Runtime {
                 if !self.accounts.contains_key(&job.ident) {
                     return;
                 }
-                if job.priority
-                    == crate::domain::simulation::SimPriority::Focused
-                    && self.focused_account != Some(job.ident)
-                {
-                    return;
-                }
                 match job.priority {
-                    crate::domain::simulation::SimPriority::Focused => {
-                        self.simulation_high.push_back(job);
-                    }
-                    crate::domain::simulation::SimPriority::Background => {
-                        self.simulation_low.push_back(job);
+                    SimPriority::Focused
+                        if self.focused_account != Some(job.ident) => {}
+                    SimPriority::Focused => self.simulation_high.push_back(job),
+                    SimPriority::Background => {
+                        self.simulation_low.push_back(job)
                     }
                 }
             }
@@ -1046,8 +995,7 @@ impl Runtime {
                 } => {
                     self.invalid
                         .insert(server, invalid_accounts.into_iter().collect());
-                    let ids = self.accounts_on_server(server);
-                    for ident in ids {
+                    for ident in self.accounts_on_server(server) {
                         self.rank_account(ident, finished);
                     }
                 }
@@ -1067,9 +1015,7 @@ impl Runtime {
                     self.crawl_active.remove(&server);
                     self.hof.remove(&server);
                     self.invalid.remove(&server);
-                    self.emit_accounts_on_server(server, || {
-                        AccountCommand::SetCrawlActive(false)
-                    });
+                    self.set_crawl_active_on_server(server, false);
                     messages.push(Message::Crawling(
                         CrawlingMessage::CrawlFailed { server, error },
                     ));
@@ -1080,19 +1026,16 @@ impl Runtime {
                     ));
                 }
             },
-            RuntimeInput::Ranked(update) => {
-                self.apply_ranked(update);
-            }
+            RuntimeInput::Ranked(update) => self.apply_ranked(update),
             RuntimeInput::Ui(message) => messages.push(message),
         }
     }
 }
 
-async fn run_runtime<S>(parts: RuntimeParts, output: &mut S)
+async fn run_runtime<S>(mut runtime: Runtime, output: &mut S)
 where
     S: iced::futures::Sink<Message> + Unpin,
 {
-    let mut runtime = Runtime::new(parts);
     auth::spawn_sso_providers(
         runtime.import_store.clone(),
         runtime.input_tx.clone(),
@@ -1122,13 +1065,7 @@ where
                     .copied()
                     .filter(|ident| {
                         !runtime.in_flight.contains(ident)
-                            && runtime
-                                .last_ranked
-                                .get(ident)
-                                .is_none_or(|time| {
-                                    time.elapsed()
-                                        >= Duration::from_millis(500)
-                                })
+                            && !runtime.ranked_recently(ident)
                     })
                     .collect();
                 for ident in due {
@@ -1203,18 +1140,7 @@ mod tests {
     }
 
     fn test_runtime(threshold: usize) -> Runtime {
-        let (command_tx, commands) = unbounded_channel();
-        let (input_tx, inputs) = unbounded_channel();
-        Runtime::new(RuntimeParts {
-            commands,
-            command_tx,
-            inputs,
-            input_tx,
-            import_store: ImportStore::default(),
-            blacklist_threshold: threshold,
-            auto_poll: false,
-            simulation_iterations: 10_000,
-        })
+        Runtime::spawn(threshold, false, 10_000).1
     }
 
     fn criteria(ident: AccountIdent, server: ServerID) -> AccountCriteria {

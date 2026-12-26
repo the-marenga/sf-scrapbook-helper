@@ -18,6 +18,7 @@ use crate::{
     domain::{
         crawl_queue::{
             CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
+            FailureOutcome,
         },
         hof::CharacterInfo,
         ids::ServerID,
@@ -171,13 +172,14 @@ type LoginFuture = Pin<
 async fn run_crawler_service(
     server_id: ServerID,
     mut job: CrawlJobState,
-    login: LoginFuture,
+    mut login: LoginFuture,
     mut commands: UnboundedReceiver<CrawlCommand>,
     events_tx: UnboundedSender<CrawlEvent>,
     progress_tx: watch::Sender<Option<CrawlView>>,
     progress_interval: Duration,
     batch_interval: Duration,
 ) {
+    let send_event = |event: CrawlEvent| events_tx.send(event).is_err();
     let (service_tx, mut service_rx) = unbounded_channel::<ServiceEvent>();
     let mut worker: Option<CrawlWorker> = None;
     let mut worker_busy = false;
@@ -185,7 +187,6 @@ async fn run_crawler_service(
     let mut active = true;
     let mut transport: Option<Arc<dyn CrawlTransport>> = None;
     let mut login_active = true;
-    let mut login = login;
 
     let mut progress_tick = interval(progress_interval);
     progress_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -205,9 +206,7 @@ async fn run_crawler_service(
                     break;
                 };
                 match command {
-                    CrawlCommand::SetActive(enabled) => {
-                        active = enabled;
-                    }
+                    CrawlCommand::SetActive(enabled) => active = enabled,
                     CrawlCommand::SetMinMax { min, max } => {
                         job.que.set_min_max(min, max);
                         progress_dirty = true;
@@ -231,8 +230,11 @@ async fn run_crawler_service(
                             crate::domain::backup::ZHofBackup::from_job(&job);
                         let events = service_tx.clone();
                         tokio::spawn(async move {
-                            let result = backup.write(&ident).await;
-                            let error = result.err().map(|e| e.to_string());
+                            let error = backup
+                                .write(&ident)
+                                .await
+                                .err()
+                                .map(|e| e.to_string());
                             let _ =
                                 events.send(ServiceEvent::BackupDone { error });
                         });
@@ -245,13 +247,10 @@ async fn run_crawler_service(
                         progress_dirty = true;
                         let invalid_accounts =
                             job.que.invalid_accounts.clone();
-                        if events_tx
-                            .send(CrawlEvent::HofReset {
-                                server: server_id,
-                                invalid_accounts,
-                            })
-                            .is_err()
-                        {
+                        if send_event(CrawlEvent::HofReset {
+                            server: server_id,
+                            invalid_accounts,
+                        }) {
                             break;
                         }
                     }
@@ -305,16 +304,12 @@ async fn run_crawler_service(
                                         .failure_disposition(&action, &error);
                                     job.que.apply_failure(&action, &error);
                                     progress_dirty = true;
-                                    if outcome
-                                        == crate::domain::crawl_queue::FailureOutcome::RecordFailure
-                                    {
-                                        match &error {
-                                            CrawlerError::NotFound => {}
-                                            CrawlerError::Generic(err) => warn!(
+                                    if outcome == FailureOutcome::RecordFailure {
+                                        if let CrawlerError::Generic(err) = &error {
+                                            warn!(
                                                 "Crawler was unable to complete: '{action}' on {} -> {err}",
                                                 server_id
-                                            ),
-                                            CrawlerError::RateLimit => {}
+                                            );
                                         }
                                         job.recent_failures.push(action);
                                         if job.recent_failures.len() == 10
@@ -347,13 +342,10 @@ async fn run_crawler_service(
                         progress_dirty = true;
                     }
                     ServiceEvent::BackupDone { error } => {
-                        if events_tx
-                            .send(CrawlEvent::BackupDone {
-                                server: server_id,
-                                error,
-                            })
-                            .is_err()
-                        {
+                        if send_event(CrawlEvent::BackupDone {
+                            server: server_id,
+                            error,
+                        }) {
                             break;
                         }
                     }
@@ -380,13 +372,10 @@ async fn run_crawler_service(
                     }
                 }
             }
-            _ = progress_tick.tick() => {
-                if progress_dirty {
-                    progress_dirty = false;
-                    let _ = progress_tx
-                        .send(Some(CrawlView::from_job(&job)));
-                }
-            }
+            _ = progress_tick.tick() => if progress_dirty {
+                progress_dirty = false;
+                let _ = progress_tx.send(Some(CrawlView::from_job(&job)));
+            },
             _ = batch_tick.tick() => {
                 let now_finished =
                     job_is_finished(&job, worker_busy, &transport);
@@ -404,14 +393,11 @@ async fn run_crawler_service(
                     finished_pending = false;
                     let invalid_accounts =
                         job.que.invalid_accounts.clone();
-                    if events_tx
-                        .send(CrawlEvent::HofBatch {
-                            server: server_id,
-                            invalid_accounts,
-                            finished,
-                        })
-                        .is_err()
-                    {
+                    if send_event(CrawlEvent::HofBatch {
+                        server: server_id,
+                        invalid_accounts,
+                        finished,
+                    }) {
                         break;
                     }
                 }
@@ -458,13 +444,12 @@ pub(super) fn spawn_crawler(
         watch::channel::<Option<CrawlView>>(None);
     let (out_tx, mut out_rx) = unbounded_channel::<CrawlEvent>();
 
-    let login = Box::pin(async move {
+    let login: LoginFuture = Box::pin(async move {
         let state = CrawlerState::try_login(base_name, connection)
             .await
             .map_err(|e| e.to_string())?;
-        let transport: Arc<dyn CrawlTransport> =
-            Arc::new(SfTransport::new(Arc::new(state)));
-        Ok(transport)
+        Ok(Arc::new(SfTransport::new(Arc::new(state)))
+            as Arc<dyn CrawlTransport>)
     });
 
     tokio::spawn(run_crawler_service(
@@ -484,36 +469,31 @@ pub(super) fn spawn_crawler(
         while out_open || progress_open {
             tokio::select! {
                 biased;
-                event = out_rx.recv(), if out_open => {
-                    match event {
-                        Some(event) => {
-                            if inputs.send(RuntimeInput::Crawl(event)).is_err() {
-                                break;
-                            }
+                event = out_rx.recv(), if out_open => match event {
+                    Some(event) => {
+                        if inputs.send(RuntimeInput::Crawl(event)).is_err() {
+                            break;
                         }
-                        None => out_open = false,
                     }
-                }
-                changed = progress_rx.changed(), if progress_open => {
-                    match changed {
-                        Ok(()) => {
-                            let view = progress_rx.borrow_and_update().clone();
-                            if let Some(view) = view
-                                && inputs
-                                    .send(RuntimeInput::Ui(Message::Crawling(
-                                        CrawlingMessage::Progress {
-                                            server: server_id,
-                                            view,
-                                        },
-                                    )))
-                                    .is_err()
-                            {
-                                break;
-                            }
+                    None => out_open = false,
+                },
+                changed = progress_rx.changed(), if progress_open => match changed {
+                    Ok(()) => {
+                        if let Some(view) = progress_rx.borrow_and_update().clone()
+                            && inputs
+                                .send(RuntimeInput::Ui(Message::Crawling(
+                                    CrawlingMessage::Progress {
+                                        server: server_id,
+                                        view,
+                                    },
+                                )))
+                                .is_err()
+                        {
+                            break;
                         }
-                        Err(_) => progress_open = false,
                     }
-                }
+                    Err(_) => progress_open = false,
+                },
             }
         }
     });

@@ -1,6 +1,6 @@
 use iced::{
     Background, Border, Color, Shadow, Theme,
-    widget::{button, container, rule, text_input},
+    widget::{button, container, rule, text, text_input},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -422,4 +422,34 @@ pub fn modal_card_style(theme: &Theme) -> container::Style {
         blur_radius: 20.0,
     };
     style
+}
+
+pub fn muted_text_style(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(muted_color(theme)),
+    }
+}
+
+pub fn danger_text_style(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.extended_palette().danger.base.color),
+    }
+}
+
+pub fn success_text_style(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.extended_palette().success.base.color),
+    }
+}
+
+pub fn primary_text_style(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.extended_palette().primary.base.color),
+    }
+}
+
+pub fn warning_text_style(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.extended_palette().warning.base.color),
+    }
 }

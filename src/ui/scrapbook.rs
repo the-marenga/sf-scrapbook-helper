@@ -1,6 +1,5 @@
 use iced::{
-    Alignment, Element, Length, Theme,
-    alignment::Horizontal,
+    Alignment, Element, Length,
     widget::{
         button, checkbox, column, container, row, rule, scrollable, space, text,
     },
@@ -10,8 +9,9 @@ use iced_fonts::lucide;
 use num_format::ToFormattedString;
 
 use super::{
-    account_page_message, class_cell, fixed_cell, help_icon, muted_text,
-    remaining_minutes, stat_row, style, table_action_button,
+    account_page_message, checkbox_help_row, class_cell, control_row,
+    empty_card, fixed_cell, header_tip, muted_text, remaining_minutes,
+    scrollable_card, stat_row, style, table_action_button, table_header,
     table_header_label, tip,
 };
 use crate::{
@@ -49,31 +49,31 @@ pub fn view_scrapbook<'a>(
     };
 
     let aid = player.ident;
-    let mut sidebar = column!().spacing(10).width(Length::Fill);
-
-    sidebar = sidebar.push(super::crawler_panel(server, config));
-    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
-
-    sidebar = sidebar.push(stat_row("Mushrooms", player.mushrooms.to_string()));
-    sidebar = sidebar.push(stat_row(
-        "Items found",
-        si.items_count.to_formatted_string(&config.num_format),
-    ));
-    sidebar = sidebar.push(stat_row(
-        "Total attributes",
-        player
-            .total_attributes
-            .to_formatted_string(&config.num_format),
-    ));
-    sidebar = sidebar.push(stat_row("Level", player.level.to_string()));
     let next_fight = match player.next_free_fight {
         Some(time) if time >= chrono::Local::now() => remaining_minutes(time),
         _ => "Ready".to_string(),
     };
-    sidebar = sidebar.push(stat_row("Next free fight", next_fight));
-
-    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
-    sidebar = sidebar.push(muted_text("Target filters").size(11));
+    let mut sidebar = column!(
+        super::crawler_panel(server, config),
+        rule::horizontal(1).style(style::separator_style),
+        stat_row("Mushrooms", player.mushrooms.to_string()),
+        stat_row(
+            "Items found",
+            si.items_count.to_formatted_string(&config.num_format),
+        ),
+        stat_row(
+            "Total attributes",
+            player
+                .total_attributes
+                .to_formatted_string(&config.num_format),
+        ),
+        stat_row("Level", player.level.to_string()),
+        stat_row("Next free fight", next_fight),
+        rule::horizontal(1).style(style::separator_style),
+        muted_text("Target filters").size(11),
+    )
+    .spacing(10)
+    .width(Length::Fill);
 
     let max_lvl = number_input(&si.max_level, 0..=9999, move |nv| {
         Message::Account(AccountMessage::PlayerSetMaxLvl {
@@ -81,18 +81,10 @@ pub fn view_scrapbook<'a>(
             max: nv,
         })
     });
-    sidebar = sidebar.push(
-        row!(
-            text("Max level").size(12),
-            help_icon(
-                "Only include targets whose level is at most this value."
-            ),
-            space::horizontal(),
-            max_lvl,
-        )
-        .spacing(4)
-        .align_y(Alignment::Center),
-    );
+    sidebar = sidebar.push(control_row(
+        "Max level", "Only include targets whose level is at most this value.",
+        max_lvl,
+    ));
 
     let max_attributes =
         number_input(&si.max_attributes, 0..=9_999_999, move |nv| {
@@ -101,18 +93,11 @@ pub fn view_scrapbook<'a>(
                 max: nv,
             })
         });
-    sidebar = sidebar.push(
-        row!(
-            text("Max attributes").size(12),
-            help_icon(
-                "Only include targets whose total attributes are at most this value."
-            ),
-            space::horizontal(),
-            max_attributes,
-        )
-        .spacing(4)
-        .align_y(Alignment::Center),
-    );
+    sidebar = sidebar.push(control_row(
+        "Max attributes",
+        "Only include targets whose total attributes are at most this value.",
+        max_attributes,
+    ));
 
     let min_winrate = number_input(&si.min_winrate, 0..=100u8, move |value| {
         Message::Account(AccountMessage::PlayerSetMinWinrate {
@@ -121,37 +106,24 @@ pub fn view_scrapbook<'a>(
         })
     })
     .step(5);
-    sidebar = sidebar.push(
-        row!(
-            text("Min winrate %").size(12),
-            help_icon(
-                "Only show and auto-attack targets with at least this winrate."
-            ),
-            space::horizontal(),
-            min_winrate,
-        )
-        .spacing(4)
-        .align_y(Alignment::Center),
-    );
+    sidebar = sidebar.push(control_row(
+        "Min winrate %",
+        "Only show and auto-attack targets with at least this winrate.",
+        min_winrate,
+    ));
 
     sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
-    sidebar = sidebar.push(
-        row!(
-            checkbox(si.auto_battle)
-                .label("Auto-battle")
-                .on_toggle(|state| {
-                    Message::Account(AccountMessage::AutoBattle {
-                        ident: player.ident,
-                        state,
-                    })
-                }),
-            help_icon(
-                "Automatically attacks a fresh target from the list when your arena fight is ready."
-            ),
-        )
-        .spacing(4)
-        .align_y(Alignment::Center),
-    );
+    sidebar = sidebar.push(checkbox_help_row(
+        checkbox(si.auto_battle)
+            .label("Auto-battle")
+            .on_toggle(|state| {
+                Message::Account(AccountMessage::AutoBattle {
+                    ident: player.ident,
+                    state,
+                })
+            }),
+        "Automatically attacks a fresh target from the list when your arena fight is ready.",
+    ));
     sidebar = sidebar.push(tip(
         button(text("Copy optimal battle order").size(12))
             .padding([5, 10])
@@ -170,20 +142,12 @@ pub fn view_scrapbook<'a>(
         for (time, target, won) in si.attack_log.iter().rev() {
             let (icon, tone) = if *won {
                 (
-                    lucide::check().size(12.0).style(|theme: &Theme| {
-                        text::Style {
-                            color: Some(
-                                theme.extended_palette().success.base.color,
-                            ),
-                        }
-                    }),
+                    lucide::check().size(12.0).style(style::success_text_style),
                     format!(" (+{})", target.missing),
                 )
             } else {
                 (
-                    lucide::x().size(12.0).style(|theme: &Theme| text::Style {
-                        color: Some(theme.extended_palette().danger.base.color),
-                    }),
+                    lucide::x().size(12.0).style(style::danger_text_style),
                     String::new(),
                 )
             };
@@ -209,43 +173,31 @@ pub fn view_scrapbook<'a>(
         .align_y(Alignment::Start);
 
     let table: Element<'a, Message> = if si.best.is_empty() {
-        container(muted_text("No targets match the current filters.").size(12))
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(Horizontal::Center)
-            .align_y(Alignment::Center)
-            .style(style::card_style)
-            .into()
+        empty_card(muted_text("No targets match the current filters.").size(12))
     } else {
-        let header = container(
+        let header = table_header(
             row!(
                 fixed_cell(40.0, table_header_label("")),
-                fixed_cell(
-                    38.0,
-                    tip(table_header_label("Class"), "Character class"),
-                ),
+                fixed_cell(38.0, header_tip("Class", "Character class")),
                 fixed_cell(
                     54.0,
-                    tip(
-                        table_header_label("Missing"),
+                    header_tip(
+                        "Missing",
                         "Scrapbook items this target is missing",
                     ),
                 ),
-                fixed_cell(
-                    48.0,
-                    tip(table_header_label("Level"), "Character level"),
-                ),
+                fixed_cell(48.0, header_tip("Level", "Character level")),
                 fixed_cell(
                     78.0,
-                    tip(
-                        table_header_label("Attributes"),
+                    header_tip(
+                        "Attributes",
                         "Total attributes of the target",
                     ),
                 ),
                 fixed_cell(
                     60.0,
-                    tip(
-                        table_header_label("Winrate"),
+                    header_tip(
+                        "Winrate",
                         format!(
                             "Estimated chance to win an arena fight over {} simulated fights.",
                             config
@@ -254,19 +206,13 @@ pub fn view_scrapbook<'a>(
                         ),
                     ),
                 ),
-                container(tip(
-                    table_header_label("Name"),
-                    "Character name",
-                ))
-                .width(Length::Fill),
+                container(header_tip("Name", "Character name"))
+                    .width(Length::Fill),
             )
             .spacing(6)
             .align_y(Alignment::Center)
             .width(Length::Fill),
-        )
-        .padding([8, 10])
-        .style(style::table_header_style)
-        .width(Length::Fill);
+        );
 
         let mut body = column!().width(Length::Fill);
         for (index, target) in si.best.iter().enumerate() {
@@ -326,13 +272,9 @@ pub fn view_scrapbook<'a>(
                 Some(WinrateState::Pending) => fixed_cell(
                     60.0,
                     tip(
-                        lucide::loader_circle().size(13.0).style(
-                            |theme: &Theme| text::Style {
-                                color: Some(
-                                    theme.extended_palette().primary.base.color,
-                                ),
-                            },
-                        ),
+                        lucide::loader_circle()
+                            .size(13.0)
+                            .style(style::primary_text_style),
                         "Simulating fights...",
                     ),
                 ),
@@ -377,19 +319,7 @@ pub fn view_scrapbook<'a>(
             );
         }
 
-        container(
-            column![
-                header,
-                rule::horizontal(1).style(style::separator_style),
-                scrollable(body).height(Length::Fill).width(Length::Fill),
-            ]
-            .height(Length::Fill)
-            .width(Length::Fill),
-        )
-        .style(style::card_style)
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .into()
+        scrollable_card(header, body)
     };
 
     row!(sidebar, table)

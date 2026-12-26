@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -14,48 +15,30 @@ pub const CONFIG_FILE: &str = "helper.toml";
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
     pub accounts: Vec<AccountConfig>,
-    #[serde(with = "theme_serde")]
-    pub theme: Theme,
+    #[serde(with = "theme_serde")] pub theme: Theme,
     pub base_name: String,
     pub auto_fetch_newest: bool,
-    #[serde(default)]
-    pub auto_poll: bool,
-    #[serde(default = "default_simulation_iterations")]
-    pub simulation_iterations: u32,
-    #[serde(default = "default_blacklist_threshhold")]
-    pub blacklist_threshold: usize,
-
-    #[serde(default = "default_locale", skip)]
-    pub num_format: CustomFormat,
+    #[serde(default)] pub auto_poll: bool,
+    #[serde(default = "default_simulation_iterations")] pub simulation_iterations: u32,
+    #[serde(default = "default_blacklist_threshhold")] pub blacklist_threshold: usize,
+    #[serde(default = "default_locale", skip)] pub num_format: CustomFormat,
 }
 
 fn default_locale() -> CustomFormat {
-    let mut cfb = CustomFormat::builder();
-    cfb = cfb.separator(",");
-    cfb.build().unwrap_or_default()
+    CustomFormat::builder().separator(",").build().unwrap_or_default()
 }
 
-fn default_blacklist_threshhold() -> usize {
-    2
-}
-
-fn default_simulation_iterations() -> u32 {
-    10_000
-}
+fn default_blacklist_threshhold() -> usize { 2 }
+fn default_simulation_iterations() -> u32 { 10_000 }
 
 impl Default for Config {
     fn default() -> Self {
         let mut rng = fastrand::Rng::new();
         let mut base_name = rng.alphabetic().to_ascii_uppercase().to_string();
         for _ in 0..rng.u32(6..8) {
-            let c = if rng.bool() {
-                rng.alphabetic()
-            } else {
-                rng.digit(10)
-            };
-            base_name.push(c)
+            let c = if rng.bool() { rng.alphabetic() } else { rng.digit(10) };
+            base_name.push(c);
         }
-
         Self {
             accounts: vec![],
             theme: Theme::Dark,
@@ -70,102 +53,55 @@ impl Default for Config {
 }
 
 impl Config {
-    pub fn get_sso_accounts_mut(
-        &mut self,
-        name: &str,
-    ) -> Option<&mut Vec<SFAccCharacter>> {
-        let lower_name = name.to_lowercase();
-        self.accounts
-            .iter_mut()
-            .flat_map(|a| match a {
-                AccountConfig::SF {
-                    name, characters, ..
-                } if name.to_lowercase().trim() == lower_name.trim() => {
-                    Some(characters)
-                }
-                _ => None,
-            })
-            .next()
-    }
-
-    pub fn get_char_conf(
-        &self,
-        name: &str,
-        og_server: ServerID,
-    ) -> Option<&CharacterConfig> {
-        let lower_name = name.trim().to_lowercase();
-        self.accounts.iter().find_map(|acc| match acc {
-            AccountConfig::Regular {
-                name,
-                server,
-                config,
-                ..
-            } => (ServerIdent::new(server).id == og_server
-                && name.trim().to_lowercase() == lower_name)
-                .then_some(config),
-            AccountConfig::SF { characters, .. } => {
-                characters.iter().find_map(|c| {
-                    (ServerIdent::new(&c.ident.server).id == og_server
-                        && c.ident.name.trim().to_lowercase() == lower_name)
-                        .then_some(&c.config)
-                })
-            }
+    pub fn get_sso_accounts_mut(&mut self, name: &str) -> Option<&mut Vec<SFAccCharacter>> {
+        let lower_name = name_key(name);
+        self.accounts.iter_mut().find_map(|a| match a {
+            AccountConfig::SF { name, characters, .. } if name_key(name) == lower_name => Some(characters),
+            _ => None,
         })
     }
 
-    pub fn get_char_conf_mut(
-        &mut self,
-        name: &str,
-        og_server: ServerID,
-    ) -> Option<&mut CharacterConfig> {
-        let lower_name = name.trim().to_lowercase();
+    pub fn get_char_conf(&self, name: &str, og_server: ServerID) -> Option<&CharacterConfig> {
+        let lower_name = name_key(name);
+        self.accounts.iter().find_map(|acc| match acc {
+            AccountConfig::Regular { name, server, config, .. } =>
+                matches_char(server, name, og_server, &lower_name).then_some(config),
+            AccountConfig::SF { characters, .. } => characters
+                .iter()
+                .find(|c| matches_char(&c.ident.server, &c.ident.name, og_server, &lower_name))
+                .map(|c| &c.config),
+        })
+    }
+
+    pub fn get_char_conf_mut(&mut self, name: &str, og_server: ServerID) -> Option<&mut CharacterConfig> {
+        let lower_name = name_key(name);
         self.accounts.iter_mut().find_map(|acc| match acc {
-            AccountConfig::Regular {
-                name,
-                server,
-                config,
-                ..
-            } => (ServerIdent::new(server).id == og_server
-                && name.trim().to_lowercase() == lower_name)
-                .then_some(config),
-            AccountConfig::SF { characters, .. } => {
-                characters.iter_mut().find_map(|c| {
-                    (ServerIdent::new(&c.ident.server).id == og_server
-                        && c.ident.name.trim().to_lowercase() == lower_name)
-                        .then_some(&mut c.config)
-                })
-            }
+            AccountConfig::Regular { name, server, config, .. } =>
+                matches_char(server, name, og_server, &lower_name).then_some(config),
+            AccountConfig::SF { characters, .. } => characters
+                .iter_mut()
+                .find(|c| matches_char(&c.ident.server, &c.ident.name, og_server, &lower_name))
+                .map(|c| &mut c.config),
         })
     }
 
     /// Remove a saved regular account or SF character by server/name.
     /// Returns true when something was removed.
     pub fn forget_account(&mut self, name: &str, server_id: ServerID) -> bool {
-        let lower_name = name.trim().to_lowercase();
+        let lower_name = name_key(name);
         let mut changed = false;
         self.accounts.retain_mut(|acc| match acc {
-            AccountConfig::Regular {
-                name: stored_name,
-                server,
-                ..
-            } => {
-                let matches = ServerIdent::new(server).id == server_id
-                    && stored_name.trim().to_lowercase() == lower_name;
-                if matches {
-                    changed = true;
-                }
+            AccountConfig::Regular { name: stored_name, server, .. } => {
+                let matches = matches_char(server, stored_name, server_id, &lower_name);
+                changed |= matches;
                 !matches
             }
             AccountConfig::SF { characters, .. } => {
                 let before = characters.len();
-                characters.retain(|character| {
-                    !(ServerIdent::new(&character.ident.server).id == server_id
-                        && character.ident.name.trim().to_lowercase()
-                            == lower_name)
+                characters.retain(|c| {
+                    !matches_char(&c.ident.server, &c.ident.name, server_id, &lower_name)
                 });
-                if characters.len() != before {
-                    changed = true;
-                }
+                changed |= characters.len() != before;
                 !characters.is_empty()
             }
         });
@@ -177,8 +113,7 @@ impl Config {
     }
 
     pub fn write_to(&self, path: &Path) -> Result<()> {
-        let serialized =
-            toml::to_string_pretty(self).context("serialize config")?;
+        let serialized = toml::to_string_pretty(self).context("serialize config")?;
         atomic_write(path, serialized.as_bytes())
             .with_context(|| format!("write config to {}", path.display()))?;
         Ok(())
@@ -208,22 +143,17 @@ impl Config {
         match Self::restore_from(path) {
             Ok(config) => config,
             Err(err) => {
-                let not_found = err
-                    .downcast_ref::<std::io::Error>()
+                let not_found = err.downcast_ref::<std::io::Error>()
                     .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound);
                 if not_found {
                     debug!("No config at {}; using defaults", path.display());
                 } else {
                     error!("Failed to load config {}: {err}", path.display());
                     match preserve_corrupt_file(path) {
-                        Ok(Some(backup)) => error!(
-                            "Preserved unreadable config as {}",
-                            backup.display()
-                        ),
+                        Ok(Some(backup)) => error!("Preserved unreadable config as {}", backup.display()),
                         Ok(None) => {}
                         Err(backup_err) => error!(
-                            "Failed to preserve unreadable config {}: \
-                             {backup_err}",
+                            "Failed to preserve unreadable config {}: {backup_err}",
                             path.display()
                         ),
                     }
@@ -235,38 +165,13 @@ impl Config {
 
     /// Remember/update a regular account without losing its per-character
     /// configuration.
-    pub fn remember_regular_account(
-        &mut self,
-        name: String,
-        pw_hash: PWHash,
-        server: String,
-    ) {
-        let matches = |acc: &AccountConfig| {
-            matches!(
-                acc,
-                AccountConfig::Regular { name: n, server: s, .. }
-                    if n == &name && s == &server
-            )
-        };
-
-        if let Some(idx) = self.accounts.iter().position(matches) {
-            let mut seen = false;
-            self.accounts.retain(|a| {
-                if matches(a) {
-                    if seen {
-                        false
-                    } else {
-                        seen = true;
-                        true
-                    }
-                } else {
-                    true
-                }
-            });
-            if let Some(AccountConfig::Regular {
-                pw_hash: stored, ..
-            }) = self.accounts.get_mut(idx)
-            {
+    pub fn remember_regular_account(&mut self, name: String, pw_hash: PWHash, server: String) {
+        let matches = |acc: &AccountConfig| matches!(
+            acc,
+            AccountConfig::Regular { name: n, server: s, .. } if n == &name && s == &server
+        );
+        if let Some(idx) = retain_first_match(&mut self.accounts, matches) {
+            if let Some(AccountConfig::Regular { pw_hash: stored, .. }) = self.accounts.get_mut(idx) {
                 *stored = pw_hash;
             }
         } else {
@@ -287,84 +192,71 @@ impl Config {
         pw_hash: PWHash,
         mut characters: Vec<SFAccCharacter>,
     ) {
-        if let Some(idx) = self.accounts.iter().position(|acc| {
-            matches!(
-                acc,
-                AccountConfig::SF { name: stored, .. }
-                    if sf_account_name_matches(stored, &name)
-            )
-        }) {
-            let mut seen = false;
-            self.accounts.retain(|acc| match acc {
-                AccountConfig::SF { name: stored, .. }
-                    if sf_account_name_matches(stored, &name) =>
-                {
-                    if seen {
-                        false
-                    } else {
-                        seen = true;
-                        true
-                    }
-                }
-                _ => true,
-            });
-
-            if let Some(AccountConfig::SF {
-                pw_hash: stored,
-                characters: existing,
-                ..
-            }) = self.accounts.get_mut(idx)
+        let matches = |acc: &AccountConfig| matches!(
+            acc,
+            AccountConfig::SF { name: stored, .. } if sf_account_name_matches(stored, &name)
+        );
+        if let Some(idx) = retain_first_match(&mut self.accounts, matches) {
+            if let Some(AccountConfig::SF { pw_hash: stored, characters: existing, .. }) =
+                self.accounts.get_mut(idx)
             {
                 *stored = pw_hash;
-                let existing_configs: std::collections::HashMap<
-                    (ServerID, String),
-                    CharacterConfig,
-                > = existing
+                let existing_configs: HashMap<_, _> = existing
                     .iter()
-                    .map(|c| (sf_char_key(&c.ident), c.config.clone()))
+                    .map(|c| (char_key(&c.ident), c.config.clone()))
                     .collect();
-
                 for character in &mut characters {
-                    if let Some(config) =
-                        existing_configs.get(&sf_char_key(&character.ident))
-                    {
+                    if let Some(config) = existing_configs.get(&char_key(&character.ident)) {
                         character.config = config.clone();
                     }
                 }
                 *existing = characters;
             }
         } else {
-            self.accounts.push(AccountConfig::SF {
-                name,
-                pw_hash,
-                characters,
-            });
+            self.accounts.push(AccountConfig::SF { name, pw_hash, characters });
         }
     }
 }
 
-fn sf_account_name_matches(stored: &str, incoming: &str) -> bool {
-    stored.trim().to_lowercase() == incoming.trim().to_lowercase()
+fn name_key(name: &str) -> String { name.trim().to_lowercase() }
+
+fn matches_char(server: &str, name: &str, server_id: ServerID, lower_name: &str) -> bool {
+    ServerIdent::new(server).id == server_id && name.trim().to_lowercase() == lower_name
 }
 
-fn sf_char_key(ident: &SFCharIdent) -> (ServerID, String) {
-    (
-        ServerIdent::new(&ident.server).id,
-        ident.name.trim().to_lowercase(),
-    )
+fn sf_account_name_matches(stored: &str, incoming: &str) -> bool {
+    name_key(stored) == name_key(incoming)
+}
+
+fn char_key(ident: &SFCharIdent) -> (ServerID, String) {
+    (ServerIdent::new(&ident.server).id, name_key(&ident.name))
+}
+
+/// Remove duplicate entries matching `matches`, keeping the first one, and
+/// return the index of that surviving entry.
+fn retain_first_match(
+    accounts: &mut Vec<AccountConfig>,
+    matches: impl Fn(&AccountConfig) -> bool,
+) -> Option<usize> {
+    let idx = accounts.iter().position(&matches)?;
+    let mut seen = false;
+    accounts.retain(|acc| {
+        if matches(acc) {
+            if seen { return false; }
+            seen = true;
+        }
+        true
+    });
+    Some(idx)
 }
 
 fn preserve_corrupt_file(path: &Path) -> std::io::Result<Option<PathBuf>> {
-    if !path.exists() {
-        return Ok(None);
-    }
-
+    if !path.exists() { return Ok(None); }
     let candidate_path = |suffix: &str| {
         let mut os = path.as_os_str().to_os_string();
         os.push(suffix);
         PathBuf::from(os)
     };
-
     let mut candidate = candidate_path(".corrupt");
     let mut n = 1;
     while candidate.exists() {
@@ -382,14 +274,12 @@ pub enum AccountConfig {
         name: String,
         pw_hash: PWHash,
         server: String,
-        #[serde(flatten)]
-        config: CharacterConfig,
+        #[serde(flatten)] config: CharacterConfig,
     },
     SF {
         name: String,
         pw_hash: PWHash,
-        #[serde(default)]
-        characters: Vec<SFAccCharacter>,
+        #[serde(default)] characters: Vec<SFAccCharacter>,
     },
 }
 
@@ -401,12 +291,9 @@ pub struct SFAccCharacter {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct CharacterConfig {
-    #[serde(default)]
-    pub login: bool,
-    #[serde(default)]
-    pub auto_battle: bool,
-    #[serde(default)]
-    pub auto_lure: bool,
+    #[serde(default)] pub login: bool,
+    #[serde(default)] pub auto_battle: bool,
+    #[serde(default)] pub auto_lure: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Hash, PartialEq, Eq)]
@@ -419,23 +306,14 @@ mod theme_serde {
     use iced::Theme;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S>(theme: &Theme, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
+    pub fn serialize<S: Serializer>(theme: &Theme, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&format!("{theme:?}"))
     }
 
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Theme, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Theme, D::Error> {
         let name = String::deserialize(deserializer)?;
-        Ok(Theme::ALL
-            .iter()
-            .find(|theme| {
-                format!("{theme:?}") == name || theme.to_string() == name
-            })
+        Ok(Theme::ALL.iter()
+            .find(|theme| format!("{theme:?}") == name || theme.to_string() == name)
             .cloned()
             .unwrap_or(Theme::Moonfly))
     }
@@ -445,46 +323,33 @@ mod theme_serde {
 mod tests {
     use super::*;
 
-    fn sf_char(
-        name: &str,
-        server: &str,
-        config: CharacterConfig,
-    ) -> SFAccCharacter {
+    fn sf_char(name: &str, server: &str, config: CharacterConfig) -> SFAccCharacter {
         SFAccCharacter {
-            ident: SFCharIdent {
-                name: name.to_string(),
-                server: server.to_string(),
-            },
+            ident: SFCharIdent { name: name.to_string(), server: server.to_string() },
             config,
         }
+    }
+
+    fn cfg(login: bool, auto_battle: bool, auto_lure: bool) -> CharacterConfig {
+        CharacterConfig { login, auto_battle, auto_lure }
     }
 
     #[test]
     fn config_round_trips_through_atomic_write() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper.toml");
-
-        let mut config = Config {
-            auto_poll: true,
-            blacklist_threshold: 7,
-            ..Default::default()
-        };
+        let mut config = Config { auto_poll: true, blacklist_threshold: 7, ..Default::default() };
         config.remember_regular_account(
             "alice".to_string(),
             PWHash::from_hash("hash-1".to_string()),
             "f1.sfgame.net".to_string(),
         );
         config.write_to(&path).unwrap();
-
         let restored = Config::restore_from(&path).unwrap();
         assert!(restored.auto_poll);
         assert_eq!(restored.blacklist_threshold, 7);
         assert_eq!(restored.accounts.len(), 1);
-
-        let entries: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
+        let entries: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(entries.len(), 1, "temporary file left behind: {entries:?}");
     }
 
@@ -493,20 +358,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper.toml");
         std::fs::write(&path, "this is not valid toml = [").unwrap();
-
         let config = Config::restore_or_default(&path);
         assert!(config.accounts.is_empty());
         assert!(!path.exists());
         let preserved = dir.path().join("helper.toml.corrupt");
-        assert_eq!(
-            std::fs::read_to_string(&preserved).unwrap(),
-            "this is not valid toml = ["
-        );
-
+        assert_eq!(std::fs::read_to_string(&preserved).unwrap(), "this is not valid toml = [");
         std::fs::write(&path, "also not toml = [").unwrap();
         let _ = Config::restore_or_default(&path);
-        let preserved_again = dir.path().join("helper.toml.corrupt.1");
-        assert!(preserved_again.exists());
+        assert!(dir.path().join("helper.toml.corrupt.1").exists());
     }
 
     #[test]
@@ -538,60 +397,36 @@ auto_fetch_newest = true
     #[test]
     fn remember_regular_account_preserves_character_config() {
         let mut config = Config::default();
-        let existing_config = CharacterConfig {
-            login: true,
-            auto_battle: true,
-            auto_lure: true,
+        let existing = cfg(true, true, true);
+        let regular = |name: &str, hash: &str, config: CharacterConfig| AccountConfig::Regular {
+            name: name.to_string(),
+            pw_hash: PWHash::from_hash(hash.to_string()),
+            server: "f1.sfgame.net".to_string(),
+            config,
         };
-        config.accounts.push(AccountConfig::Regular {
-            name: "alice".to_string(),
-            pw_hash: PWHash::from_hash("old".to_string()),
-            server: "f1.sfgame.net".to_string(),
-            config: existing_config.clone(),
-        });
+        config.accounts.push(regular("alice", "old", existing.clone()));
         // Duplicate entry should be collapsed, not amplified.
-        config.accounts.push(AccountConfig::Regular {
-            name: "alice".to_string(),
-            pw_hash: PWHash::from_hash("duplicate".to_string()),
-            server: "f1.sfgame.net".to_string(),
-            config: CharacterConfig::default(),
-        });
-        config.accounts.push(AccountConfig::Regular {
-            name: "bob".to_string(),
-            pw_hash: PWHash::from_hash("bob".to_string()),
-            server: "f1.sfgame.net".to_string(),
-            config: CharacterConfig::default(),
-        });
-
+        config.accounts.push(regular("alice", "duplicate", CharacterConfig::default()));
+        config.accounts.push(regular("bob", "bob", CharacterConfig::default()));
         config.remember_regular_account(
             "alice".to_string(),
             PWHash::from_hash("new".to_string()),
             "f1.sfgame.net".to_string(),
         );
-
         assert_eq!(config.accounts.len(), 2);
-        let AccountConfig::Regular {
-            pw_hash,
-            config: char_config,
-            ..
-        } = &config.accounts[0]
-        else {
+        let AccountConfig::Regular { pw_hash, config: char_config, .. } = &config.accounts[0] else {
             panic!("expected regular account");
         };
         assert_eq!(pw_hash.get(), "new");
-        assert_eq!(char_config.login, existing_config.login);
-        assert_eq!(char_config.auto_battle, existing_config.auto_battle);
-        assert_eq!(char_config.auto_lure, existing_config.auto_lure);
+        assert_eq!(char_config.login, existing.login);
+        assert_eq!(char_config.auto_battle, existing.auto_battle);
+        assert_eq!(char_config.auto_lure, existing.auto_lure);
     }
 
     #[test]
     fn remember_sf_account_preserves_matching_character_config() {
         let mut config = Config::default();
-        let alice_config = CharacterConfig {
-            login: true,
-            auto_battle: true,
-            auto_lure: false,
-        };
+        let alice_config = cfg(true, true, false);
         config.accounts.push(AccountConfig::SF {
             name: "Main".to_string(),
             pw_hash: PWHash::from_hash("old".to_string()),
@@ -600,7 +435,6 @@ auto_fetch_newest = true
                 sf_char("Removed", "f1.sfgame.net", CharacterConfig::default()),
             ],
         });
-
         config.remember_sf_account(
             " main ".to_string(),
             PWHash::from_hash("new".to_string()),
@@ -609,34 +443,21 @@ auto_fetch_newest = true
                 sf_char("Newchar", "f2.sfgame.net", CharacterConfig::default()),
             ],
         );
-
         assert_eq!(config.accounts.len(), 1);
-        let AccountConfig::SF {
-            pw_hash,
-            characters,
-            ..
-        } = &config.accounts[0]
-        else {
+        let AccountConfig::SF { pw_hash, characters, .. } = &config.accounts[0] else {
             panic!("expected SF account");
         };
         assert_eq!(pw_hash.get(), "new");
         assert_eq!(characters.len(), 2);
-
-        let alice = characters
-            .iter()
-            .find(|c| c.ident.name.eq_ignore_ascii_case("alice"))
-            .unwrap();
+        let alice = characters.iter().find(|c| c.ident.name.eq_ignore_ascii_case("alice")).unwrap();
         assert_eq!(alice.config.login, alice_config.login);
         assert_eq!(alice.config.auto_battle, alice_config.auto_battle);
         assert_eq!(alice.config.auto_lure, alice_config.auto_lure);
-
-        let newchar = characters
-            .iter()
-            .find(|c| c.ident.name == "Newchar")
-            .unwrap();
+        let newchar = characters.iter().find(|c| c.ident.name == "Newchar").unwrap();
         assert!(!newchar.config.login);
         assert!(!newchar.config.auto_battle);
     }
+
     #[test]
     fn forget_account_removes_regular_and_sf_characters() {
         let mut config = Config::default();
@@ -649,24 +470,14 @@ auto_fetch_newest = true
             name: "master".to_string(),
             pw_hash: PWHash::from_hash("hash-2".to_string()),
             characters: vec![
-                sf_char(
-                    "bob",
-                    "https://f1.sfgame.net",
-                    CharacterConfig::default(),
-                ),
-                sf_char(
-                    "carol",
-                    "https://f1.sfgame.net",
-                    CharacterConfig::default(),
-                ),
+                sf_char("bob", "https://f1.sfgame.net", CharacterConfig::default()),
+                sf_char("carol", "https://f1.sfgame.net", CharacterConfig::default()),
             ],
         });
         let server_id = ServerIdent::new("f1.sfgame.net").id;
-
         assert!(config.forget_account(" ALICE ", server_id));
         assert!(config.get_char_conf("alice", server_id).is_none());
         assert!(!config.forget_account("alice", server_id));
-
         assert!(config.forget_account("bob", server_id));
         assert!(config.get_char_conf("bob", server_id).is_none());
         assert!(config.get_char_conf("carol", server_id).is_some());

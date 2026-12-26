@@ -79,13 +79,11 @@ pub(super) fn spawn_sso_provider(
 ) {
     tokio::spawn(async move {
         sleep(Duration::from_millis(fastrand::u64(500..=1000))).await;
-        emit_login(
-            &inputs,
-            LoginMessage::SSOStatusUpdated {
-                provider,
-                status: SSOStatus::Initializing,
-            },
-        );
+        let status = |status: SSOStatus| LoginMessage::SSOStatusUpdated {
+            provider,
+            status,
+        };
+        emit_login(&inputs, status(SSOStatus::Initializing));
         let mut auth = match SSOAuth::new(provider).await {
             Ok(auth) => auth,
             Err(e) => {
@@ -95,12 +93,9 @@ pub(super) fn spawn_sso_provider(
         };
         emit_login(
             &inputs,
-            LoginMessage::SSOStatusUpdated {
-                provider,
-                status: SSOStatus::Waiting {
-                    url: auth.auth_url().to_string(),
-                },
-            },
+            status(SSOStatus::Waiting {
+                url: auth.auth_url().to_string(),
+            }),
         );
 
         for _ in 0..50 {
@@ -124,13 +119,7 @@ pub(super) fn spawn_sso_provider(
                         }
                     };
                     let entries = import_store.store_sessions(chars);
-                    emit_login(
-                        &inputs,
-                        LoginMessage::SSOStatusUpdated {
-                            provider,
-                            status: SSOStatus::Authenticated,
-                        },
-                    );
+                    emit_login(&inputs, status(SSOStatus::Authenticated));
                     emit_login(
                         &inputs,
                         LoginMessage::SSOSuccess {
@@ -220,17 +209,15 @@ pub(super) async fn finish_login(
     username: String,
     name: String,
     pw_hash: Option<PWHash>,
-    mut session: Option<Session>,
+    session: Option<Session>,
     auth: PlayerAuth,
     remember: bool,
     char_config: CharacterConfig,
     attempt: Option<AttemptID>,
 ) {
-    let server_url_for_msg = server_url.clone();
-    let name_for_msg = name.clone();
     wait_for_login_slot().await;
     let result = async {
-        let session = match session.take() {
+        let mut session = match session {
             Some(session) => session,
             None => {
                 let connection = ServerConnection::new(&server_url)
@@ -240,7 +227,6 @@ pub(super) async fn finish_login(
                 Session::new_hashed(&username, pw_hash, connection)
             }
         };
-        let mut session = session;
         let resp = session.login().await?;
         let gs = GameState::new(resp)?;
         let total_pages =
@@ -248,8 +234,8 @@ pub(super) async fn finish_login(
         let _ = commands.send(Command::AddAccount(Box::new(AccountInit {
             ident,
             server_id,
-            server_url,
-            name,
+            server_url: server_url.clone(),
+            name: name.clone(),
             auth: auth.clone(),
             session,
             gs,
@@ -267,8 +253,8 @@ pub(super) async fn finish_login(
             total_pages,
             auth,
             remember,
-            server_url: server_url_for_msg,
-            name: name_for_msg,
+            server_url,
+            name,
             attempt,
         },
         Err(error) => LoginMessage::LoggininFailure {

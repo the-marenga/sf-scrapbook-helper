@@ -109,3 +109,46 @@ impl Servers {
             })
     }
 }
+
+pub fn get_server_code(server: &str) -> String {
+    let lower = server.trim().to_ascii_lowercase();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let host = host.split('/').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    let labels: Vec<&str> = host
+        .trim_matches('.')
+        .split('.')
+        .filter(|label| !label.is_empty())
+        .collect();
+    let Some(&label) = labels.first() else {
+        return String::new();
+    };
+    let tld = labels.last().copied().unwrap_or("");
+
+    // Country servers like s10.sfgame.eu -> EU10 (s1.sfgame.de -> DE1).
+    if tld != "net"
+        && tld.len() <= 3
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && let Some(number) = label.strip_prefix('s')
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+    {
+        return format!("{}{number}", tld.to_ascii_uppercase());
+    }
+
+    // Numbered server codes like f21, am1, w54.
+    if label.chars().any(|c| c.is_ascii_digit()) {
+        return label.to_ascii_uppercase();
+    }
+
+    // Named servers get a compact three-letter code: gnarogrim -> GNA.
+    label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase()
+}

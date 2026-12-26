@@ -19,7 +19,7 @@ use sf_api::{
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender},
-    time::{Instant, MissedTickBehavior, interval_at, sleep},
+    time::{Instant, Interval, MissedTickBehavior, interval_at, sleep},
 };
 
 use super::runtime::RuntimeInput;
@@ -42,6 +42,12 @@ fn attack_cooldown_active(last_attack: Option<Instant>, now: Instant) -> bool {
     last_attack.is_some_and(|last| {
         now.saturating_duration_since(last) < MIN_ATTACK_INTERVAL
     })
+}
+
+fn periodic_tick(period: Duration) -> Interval {
+    let mut tick = interval_at(Instant::now() + period, period);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    tick
 }
 
 #[derive(Debug)]
@@ -202,9 +208,7 @@ impl RuntimeScrapbook {
             {
                 continue;
             }
-            if let Some(state) = state {
-                winrates.insert(uid, state);
-            }
+            winrates.extend(state.map(|state| (uid, state)));
             best.push(target.clone());
         }
         ScrapbookInfo {
@@ -231,13 +235,9 @@ struct RuntimeUnderworld {
 impl RuntimeUnderworld {
     fn new(gs: &GameState, config: &CharacterConfig) -> Option<Self> {
         let underworld = gs.underworld.as_ref()?.clone();
-        let avg_lvl = underworld
-            .units
-            .as_array()
-            .iter()
-            .map(|a| a.level as u64)
-            .sum::<u64>() as f32
-            / 3.0;
+        let units = underworld.units.as_array();
+        let avg_lvl =
+            units.iter().map(|a| a.level as u64).sum::<u64>() as f32 / 3.0;
         Some(Self {
             underworld,
             best: Vec::new(),
@@ -256,6 +256,11 @@ impl RuntimeUnderworld {
             auto_lure: self.auto_lure,
         }
     }
+}
+
+enum CommandOutcome {
+    Continue,
+    Logout,
 }
 
 struct AccountActor {
@@ -308,20 +313,13 @@ impl AccountActor {
     }
 
     fn snapshot(&self) -> AccountInfo {
-        let total_attributes = self
-            .gs
-            .character
+        let character = &self.gs.character;
+        let total_attributes = character
             .attribute_basis
             .as_array()
             .iter()
-            .sum::<u32>()
-            + self
-                .gs
-                .character
-                .attribute_additions
-                .as_array()
-                .iter()
-                .sum::<u32>();
+            .chain(character.attribute_additions.as_array())
+            .sum::<u32>();
         AccountInfo {
             name: self.name.clone(),
             ident: self.ident,
@@ -423,32 +421,25 @@ impl AccountActor {
         };
         let iterations = self.simulation_iterations;
         let mut requests = Vec::new();
-        if let Some(si) = &self.scrapbook_info {
-            for target in &si.best {
-                let Some(target_fighter) =
-                    target.info.fighter.as_ref().cloned()
-                else {
-                    continue;
-                };
-                let uid = target.info.uid;
-                let key = SimKey {
-                    own_fp,
-                    target_fp: fighter_fingerprint(&target_fighter),
-                    iterations,
-                };
-                if si
-                    .winrates
-                    .get(&uid)
-                    .is_some_and(|cached| cached.key == key)
-                {
-                    continue;
-                }
-                if let Some(pending) = si.pending_sims.get(&uid)
-                    && pending.key == key
-                    && pending.priority == SimPriority::Focused
-                {
-                    continue;
-                }
+        let Some(si) = &self.scrapbook_info else {
+            return;
+        };
+        for target in &si.best {
+            let Some(target_fighter) = target.info.fighter.as_ref().cloned()
+            else {
+                continue;
+            };
+            let uid = target.info.uid;
+            let key = SimKey {
+                own_fp,
+                target_fp: fighter_fingerprint(&target_fighter),
+                iterations,
+            };
+            let cached = si.winrates.get(&uid).is_some_and(|c| c.key == key);
+            let pending = si.pending_sims.get(&uid).is_some_and(|p| {
+                p.key == key && p.priority == SimPriority::Focused
+            });
+            if !cached && !pending {
                 requests.push((uid, key, target_fighter));
             }
         }
@@ -472,14 +463,10 @@ impl AccountActor {
                 |a| a.is_old(),
             );
         }
-        let total_len = self.scrapbook_info.as_ref()?.best.len();
-        let fresh_len = self
-            .scrapbook_info
-            .as_ref()?
-            .best
-            .iter()
-            .filter(|a| !a.is_old())
-            .count();
+        let (total_len, fresh_len) = {
+            let best = &self.scrapbook_info.as_ref()?.best;
+            (best.len(), best.iter().filter(|a| !a.is_old()).count())
+        };
         if total_len == 0 || (fresh_len as f32 / total_len as f32) < 0.9 {
             return None;
         }
@@ -521,9 +508,6 @@ impl AccountActor {
                 break;
             }
         }
-        if let Some(target) = attack {
-            return Some(target);
-        }
         if let Some((uid, key, target_fighter)) = request {
             self.request_simulation(
                 uid,
@@ -533,7 +517,156 @@ impl AccountActor {
                 SimPriority::Background,
             );
         }
-        None
+        attack
+    }
+
+    fn with_scrapbook(
+        &mut self,
+        emit_criteria: bool,
+        f: impl FnOnce(&mut RuntimeScrapbook),
+    ) -> bool {
+        let Some(si) = &mut self.scrapbook_info else {
+            return false;
+        };
+        f(si);
+        self.emit_snapshot();
+        if emit_criteria {
+            self.emit_criteria();
+        }
+        true
+    }
+
+    fn with_underworld(
+        &mut self,
+        emit_criteria: bool,
+        f: impl FnOnce(&mut RuntimeUnderworld),
+    ) -> bool {
+        let Some(ui) = &mut self.underworld_info else {
+            return false;
+        };
+        f(ui);
+        self.emit_snapshot();
+        if emit_criteria {
+            self.emit_criteria();
+        }
+        true
+    }
+
+    async fn handle_command(
+        &mut self,
+        command: AccountCommand,
+    ) -> CommandOutcome {
+        use AccountCommand as Cmd;
+        match command {
+            Cmd::Attack {
+                target,
+                use_mushroom,
+            } => {
+                self.attack(target, false, use_mushroom).await;
+            }
+            Cmd::Lure(target) => self.lure(target).await,
+            Cmd::SetMaxLevel(level) => {
+                self.with_scrapbook(true, |si| si.max_level = level);
+            }
+            Cmd::SetMaxUndergroundLevel(level) => {
+                self.with_underworld(true, |ui| ui.max_level = level);
+            }
+            Cmd::SetMaxAttributes(max) => {
+                self.with_scrapbook(true, |si| si.max_attributes = max);
+            }
+            Cmd::SetMinWinrate(value) => {
+                self.with_scrapbook(false, |si| {
+                    si.min_winrate = value.clamp(0, 100)
+                });
+            }
+            Cmd::SetAutoBattle(state) => {
+                if self.with_scrapbook(true, |si| si.auto_battle = state) {
+                    let _ = self.events.send(RuntimeInput::PreferenceChanged {
+                        ident: self.ident,
+                        auto_battle: Some(state),
+                        auto_lure: None,
+                    });
+                }
+            }
+            Cmd::SetAutoLure(state) => {
+                if self.with_underworld(true, |ui| ui.auto_lure = state) {
+                    let _ = self.events.send(RuntimeInput::PreferenceChanged {
+                        ident: self.ident,
+                        auto_battle: None,
+                        auto_lure: Some(state),
+                    });
+                }
+            }
+            Cmd::SetBest {
+                scrapbook,
+                underworld,
+            } => {
+                if let Some(si) = &mut self.scrapbook_info {
+                    si.best = scrapbook;
+                }
+                if let Some(ui) = &mut self.underworld_info {
+                    ui.best = underworld;
+                }
+                self.schedule_focused_simulations();
+                self.emit_snapshot();
+            }
+            Cmd::SetAutoPoll(enabled) => self.auto_poll = enabled,
+            Cmd::SetSimulationIterations(iterations) => {
+                self.simulation_iterations = iterations.clamp(1_000, 50_000);
+                if let Some(si) = &mut self.scrapbook_info {
+                    si.pending_sims.clear();
+                    si.winrates.retain(|_, cached| {
+                        cached.key.iterations == self.simulation_iterations
+                    });
+                }
+                self.schedule_focused_simulations();
+                self.emit_snapshot();
+            }
+            Cmd::SetSimulationFocus(focused) => {
+                self.focused = focused;
+                if focused {
+                    if !self.auto_poll
+                        && self.last_gs_refresh.elapsed()
+                            >= Duration::from_secs(300)
+                    {
+                        self.refresh_own_state().await;
+                    }
+                    self.schedule_focused_simulations();
+                } else if let Some(si) = &mut self.scrapbook_info {
+                    si.pending_sims.retain(|_, pending| {
+                        pending.priority == SimPriority::Background
+                    });
+                }
+                self.emit_snapshot();
+            }
+            Cmd::SimulationResult {
+                request_id,
+                target_uid,
+                key,
+                winrate,
+            } => {
+                if let Some(si) = &mut self.scrapbook_info
+                    && let Some(pending) =
+                        si.pending_sims.get(&target_uid).copied()
+                    && pending.request_id == request_id
+                    && pending.key == key
+                {
+                    si.pending_sims.remove(&target_uid);
+                    si.winrates.insert(
+                        target_uid,
+                        CachedWinrate {
+                            key,
+                            value: winrate,
+                        },
+                    );
+                }
+                self.emit_snapshot();
+                self.try_auto_battle().await;
+            }
+            Cmd::SetCrawlActive(active) => self.crawl_active = active,
+            Cmd::Logout => return CommandOutcome::Logout,
+        }
+        CommandOutcome::Continue
     }
 
     fn emit_snapshot(&self) {
@@ -550,6 +683,43 @@ impl AccountActor {
         matches!(self.status, AccountStatus::Idle)
     }
 
+    fn last_fight_won(&self) -> bool {
+        self.gs
+            .last_fight
+            .as_ref()
+            .is_some_and(|last| last.has_player_won)
+    }
+
+    /// Put the account in a busy state, send a game command and fold the
+    /// response into the local game state. Returns `None` when the failure has
+    /// already been handled (relog or fatal error) and the caller should stop.
+    async fn exchange(
+        &mut self,
+        command: Command,
+        busy: &str,
+        send_fail: &str,
+        update_fail: Option<&str>,
+    ) -> Option<()> {
+        self.status = AccountStatus::Busy(busy.to_string());
+        self.emit_snapshot();
+        let Ok(resp) = self.session.send_command(&command).await else {
+            self.relog(send_fail).await;
+            return None;
+        };
+        if let Err(e) = self.gs.update(resp) {
+            if let Some(reason) = update_fail {
+                self.relog(reason).await;
+            } else {
+                self.status = AccountStatus::FatalError(e.to_string());
+                self.emit_snapshot();
+            }
+            return None;
+        }
+        self.last_gs_refresh = Instant::now();
+        self.invalidate_own_fighter();
+        Some(())
+    }
+
     async fn relog(&mut self, reason: &str) {
         self.status = AccountStatus::LoggingInAgain;
         self.emit_snapshot();
@@ -557,35 +727,29 @@ impl AccountActor {
 
         let mut attempt: u64 = 0;
         loop {
-            match self.session.login().await {
-                Ok(resp) => match GameState::new(resp) {
-                    Ok(new_gs) => {
-                        if attempt > 0 {
-                            sleep(Duration::from_secs(attempt)).await;
-                        }
-                        self.gs = new_gs;
-                        self.own_fighter = None;
-                        self.last_gs_refresh = Instant::now();
-                        self.status =
-                            AccountStatus::Busy("Waiting".to_string());
-                        self.emit_snapshot();
-                        // The game does not like sending requests immediately
-                        // after relogging.
-                        sleep(Duration::from_secs(10)).await;
-                        self.status = AccountStatus::Idle;
-                        self.emit_snapshot();
-                        return;
-                    }
-                    Err(_) => {
-                        sleep(Duration::from_secs(5)).await;
-                        attempt += 1;
-                    }
-                },
-                Err(_) => {
-                    sleep(Duration::from_secs(5)).await;
-                    attempt += 1;
-                }
+            let new_gs = match self.session.login().await {
+                Ok(resp) => GameState::new(resp).ok(),
+                Err(_) => None,
+            };
+            let Some(new_gs) = new_gs else {
+                sleep(Duration::from_secs(5)).await;
+                attempt += 1;
+                continue;
+            };
+            if attempt > 0 {
+                sleep(Duration::from_secs(attempt)).await;
             }
+            self.gs = new_gs;
+            self.own_fighter = None;
+            self.last_gs_refresh = Instant::now();
+            self.status = AccountStatus::Busy("Waiting".to_string());
+            self.emit_snapshot();
+            // The game does not like sending requests immediately
+            // after relogging.
+            sleep(Duration::from_secs(10)).await;
+            self.status = AccountStatus::Idle;
+            self.emit_snapshot();
+            return;
         }
     }
 
@@ -617,36 +781,20 @@ impl AccountActor {
             self.last_attack_attempt = Some(now);
         }
 
-        self.status = AccountStatus::Busy(
-            if auto { "A Fighting" } else { "Fighting" }.to_string(),
-        );
-        self.emit_snapshot();
-
         let cmd = Command::Fight {
             name: target.info.name.clone(),
             use_mushroom,
         };
-        let resp = match self.session.send_command(&cmd).await {
-            Ok(resp) => resp,
-            Err(_) => {
-                self.relog("fight request failed").await;
-                return;
-            }
-        };
-        if let Err(e) = self.gs.update(resp) {
-            self.status = AccountStatus::FatalError(e.to_string());
-            self.emit_snapshot();
+        let busy = if auto { "A Fighting" } else { "Fighting" };
+        if self
+            .exchange(cmd, busy, "fight request failed", None)
+            .await
+            .is_none()
+        {
             return;
         }
-        self.last_gs_refresh = Instant::now();
-        self.invalidate_own_fighter();
 
-        let won = self
-            .gs
-            .last_fight
-            .as_ref()
-            .map(|last| last.has_player_won)
-            .unwrap_or(false);
+        let won = self.last_fight_won();
         let target_name = target.info.name.clone();
         let target_uid = target.info.uid;
         let mut criteria_changed = false;
@@ -684,35 +832,19 @@ impl AccountActor {
             return;
         }
 
-        self.status = AccountStatus::Busy("Luring".to_string());
-        self.emit_snapshot();
-
         let cmd = Command::UnderworldAttack {
             player_id: target.uid,
         };
-        let resp = match self.session.send_command(&cmd).await {
-            Ok(resp) => resp,
-            Err(_) => {
-                self.relog("lure request failed").await;
-                return;
-            }
-        };
-        if let Err(e) = self.gs.update(resp) {
-            self.status = AccountStatus::FatalError(e.to_string());
-            self.emit_snapshot();
+        if self
+            .exchange(cmd, "Luring", "lure request failed", None)
+            .await
+            .is_none()
+        {
             return;
         }
-        self.last_gs_refresh = Instant::now();
-        self.invalidate_own_fighter();
 
-        let (won, underworld) = (
-            self.gs
-                .last_fight
-                .as_ref()
-                .map(|last| last.has_player_won)
-                .unwrap_or(false),
-            self.gs.underworld.clone(),
-        );
+        let underworld = self.gs.underworld.clone();
+        let won = self.last_fight_won();
         if let Some(ui) = &mut self.underworld_info {
             ui.attack_log.push((Local::now(), target.name, won));
             trim_log(&mut ui.attack_log);
@@ -729,21 +861,18 @@ impl AccountActor {
         if !self.is_idle() || !self.auto_poll {
             return;
         }
-        self.status = AccountStatus::Busy("Auto Poll".to_string());
-        self.emit_snapshot();
-        let resp = match self.session.send_command(&Command::Update).await {
-            Ok(resp) => resp,
-            Err(_) => {
-                self.relog("poll request failed").await;
-                return;
-            }
-        };
-        if self.gs.update(resp).is_err() {
-            self.relog("poll state update failed").await;
+        if self
+            .exchange(
+                Command::Update,
+                "Auto Poll",
+                "poll request failed",
+                Some("poll state update failed"),
+            )
+            .await
+            .is_none()
+        {
             return;
         }
-        self.last_gs_refresh = Instant::now();
-        self.invalidate_own_fighter();
         let underworld = self.gs.underworld.clone();
         if let (Some(ui), Some(underworld)) =
             (&mut self.underworld_info, underworld)
@@ -758,39 +887,32 @@ impl AccountActor {
         if !self.is_idle() {
             return;
         }
-        self.status = AccountStatus::Busy("Updating".to_string());
-        self.emit_snapshot();
-        let resp = match self.session.send_command(&Command::Update).await {
-            Ok(resp) => resp,
-            Err(_) => {
-                self.relog("winrate refresh failed").await;
-                return;
-            }
-        };
-        if let Err(error) = self.gs.update(resp) {
-            self.status = AccountStatus::FatalError(error.to_string());
-            self.emit_snapshot();
+        if self
+            .exchange(
+                Command::Update,
+                "Updating",
+                "winrate refresh failed",
+                None,
+            )
+            .await
+            .is_none()
+        {
             return;
         }
-        self.last_gs_refresh = Instant::now();
-        self.invalidate_own_fighter();
         self.status = AccountStatus::Idle;
         self.emit_snapshot();
     }
 
     async fn try_auto_battle(&mut self) {
-        if !self.is_idle() || !self.crawl_active {
-            return;
-        }
-        if !self
-            .scrapbook_info
-            .as_ref()
-            .is_some_and(|si| si.auto_battle)
+        if !self.is_idle()
+            || !self.crawl_active
+            || !self
+                .scrapbook_info
+                .as_ref()
+                .is_some_and(|si| si.auto_battle)
+            || self.gs.arena.next_free_fight.unwrap_or_default()
+                > Local::now() + Duration::from_millis(200)
         {
-            return;
-        }
-        let next = self.gs.arena.next_free_fight.unwrap_or_default();
-        if next > Local::now() + Duration::from_millis(200) {
             return;
         }
         let Some(target) = self.pick_auto_battle_target() else {
@@ -855,22 +977,10 @@ pub(super) async fn run_account(
     actor.emit_snapshot();
     actor.emit_criteria();
 
-    let mut auto_battle_tick = interval_at(
-        Instant::now() + Duration::from_secs(2),
-        Duration::from_secs(2),
-    );
-    auto_battle_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut auto_lure_tick = interval_at(
-        Instant::now() + Duration::from_secs(5),
-        Duration::from_secs(5),
-    );
-    auto_lure_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let poll_period = fastrand::u64(5000..=10000);
-    let mut poll_tick = interval_at(
-        Instant::now() + Duration::from_millis(poll_period),
-        Duration::from_millis(poll_period),
-    );
-    poll_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut auto_battle_tick = periodic_tick(Duration::from_secs(2));
+    let mut auto_lure_tick = periodic_tick(Duration::from_secs(5));
+    let poll_period = Duration::from_millis(fastrand::u64(5000..=10000));
+    let mut poll_tick = periodic_tick(poll_period);
 
     loop {
         tokio::select! {
@@ -878,157 +988,19 @@ pub(super) async fn run_account(
                 let Some(command) = command else {
                     break;
                 };
-                match command {
-                    AccountCommand::Attack {
-                        target,
-                        use_mushroom,
-                    } => {
-                        actor.attack(target, false, use_mushroom).await;
+                let outcome = actor.handle_command(command).await;
+                if matches!(outcome, CommandOutcome::Logout) {
+                    if matches!(actor.auth, PlayerAuth::SSO) {
+                        let _ = actor.events.send(RuntimeInput::SessionReleased {
+                            session: Box::new(actor.session),
+                        });
                     }
-                    AccountCommand::Lure(target) => {
-                        actor.lure(target).await;
-                    }
-                    AccountCommand::SetMaxLevel(level) => {
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.max_level = level;
-                            actor.emit_snapshot();
-                            actor.emit_criteria();
-                        }
-                    }
-                    AccountCommand::SetMaxUndergroundLevel(level) => {
-                        if let Some(ui) = &mut actor.underworld_info {
-                            ui.max_level = level;
-                            actor.emit_snapshot();
-                            actor.emit_criteria();
-                        }
-                    }
-                    AccountCommand::SetMaxAttributes(max) => {
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.max_attributes = max;
-                            actor.emit_snapshot();
-                            actor.emit_criteria();
-                        }
-                    }
-                    AccountCommand::SetMinWinrate(value) => {
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.min_winrate = value.clamp(0, 100);
-                            actor.emit_snapshot();
-                        }
-                    }
-                    AccountCommand::SetAutoBattle(state) => {
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.auto_battle = state;
-                            actor.emit_snapshot();
-                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
-                                    ident: actor.ident,
-                                    auto_battle: Some(state),
-                                    auto_lure: None,
-                                },
-                            );
-                        }
-                    }
-                    AccountCommand::SetAutoLure(state) => {
-                        if let Some(ui) = &mut actor.underworld_info {
-                            ui.auto_lure = state;
-                            actor.emit_snapshot();
-                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
-                                    ident: actor.ident,
-                                    auto_battle: None,
-                                    auto_lure: Some(state),
-                                },
-                            );
-                        }
-                    }
-                    AccountCommand::SetBest {
-                        scrapbook,
-                        underworld,
-                    } => {
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.best = scrapbook;
-                        }
-                        if let Some(ui) = &mut actor.underworld_info {
-                            ui.best = underworld;
-                        }
-                        actor.schedule_focused_simulations();
-                        actor.emit_snapshot();
-                    }
-                    AccountCommand::SetAutoPoll(enabled) => {
-                        actor.auto_poll = enabled;
-                    }
-                    AccountCommand::SetSimulationIterations(iterations) => {
-                        actor.simulation_iterations =
-                            iterations.clamp(1_000, 50_000);
-                        if let Some(si) = &mut actor.scrapbook_info {
-                            si.pending_sims.clear();
-                            si.winrates.retain(|_, cached| {
-                                cached.key.iterations
-                                    == actor.simulation_iterations
-                            });
-                        }
-                        actor.schedule_focused_simulations();
-                        actor.emit_snapshot();
-                    }
-                    AccountCommand::SetSimulationFocus(focused) => {
-                        actor.focused = focused;
-                        if focused {
-                            if !actor.auto_poll
-                                && actor.last_gs_refresh.elapsed()
-                                    >= Duration::from_secs(300)
-                            {
-                                actor.refresh_own_state().await;
-                            }
-                            actor.schedule_focused_simulations();
-                        } else if let Some(si) = &mut actor.scrapbook_info {
-                            si.pending_sims.retain(|_, pending| {
-                                pending.priority == SimPriority::Background
-                            });
-                        }
-                        actor.emit_snapshot();
-                    }
-                    AccountCommand::SimulationResult {
-                        request_id,
-                        target_uid,
-                        key,
-                        winrate,
-                    } => {
-                        if let Some(si) = &mut actor.scrapbook_info
-                            && let Some(pending) =
-                                si.pending_sims.get(&target_uid).copied()
-                            && pending.request_id == request_id
-                            && pending.key == key
-                        {
-                            si.pending_sims.remove(&target_uid);
-                            si.winrates.insert(
-                                target_uid,
-                                CachedWinrate { key, value: winrate },
-                            );
-                        }
-                        actor.emit_snapshot();
-                        actor.try_auto_battle().await;
-                    }
-                    AccountCommand::SetCrawlActive(active) => {
-                        actor.crawl_active = active;
-                    }
-                    AccountCommand::Logout => {
-                        if matches!(actor.auth, PlayerAuth::SSO) {
-                            let _ = actor.events.send(RuntimeInput::SessionReleased {
-                                    session: Box::new(actor.session),
-                                },
-                            );
-                        }
-                        break;
-                    }
+                    break;
                 }
             }
-            _ = auto_battle_tick.tick() => {
-                actor.try_auto_battle().await;
-            }
-            _ = auto_lure_tick.tick() => {
-                actor.try_auto_lure().await;
-            }
-            _ = poll_tick.tick() => {
-                actor.poll().await;
-            }
+            _ = auto_battle_tick.tick() => actor.try_auto_battle().await,
+            _ = auto_lure_tick.tick() => actor.try_auto_lure().await,
+            _ = poll_tick.tick() => actor.poll().await,
         }
     }
 }

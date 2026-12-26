@@ -529,9 +529,8 @@ mod tests {
             pending_sf_imports: vec![],
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
-            add_account_open: false,
             selected_sf: None,
-            import_select: None,
+            modal: None,
             imported_entries: Default::default(),
             server_options: vec![],
             server_combo: Default::default(),
@@ -728,5 +727,352 @@ mod tests {
         assert_eq!(compact_count(1_260), "1.3k");
         assert_eq!(compact_count(12_400), "12k");
         assert_eq!(compact_count(1_260_000), "1.3M");
+    }
+}
+
+// --- Message handling -------------------------------------------------------
+
+use iced::Task;
+
+use crate::{
+    App, View,
+    backend::{Command, crawler::CrawlCommand},
+    message::{
+        LoginMessage, Message as AppMessage, OverviewMessage as Message,
+    },
+};
+
+impl App {
+    pub(crate) fn handle_overview(
+        &mut self,
+        message: Message,
+    ) -> Task<AppMessage> {
+        if !self.overview.selected.is_empty() || self.overview.hovered.is_some()
+        {
+            let existing: Vec<RowKey> =
+                self.rows().into_iter().map(|row| row.key).collect();
+            let selected_before = self.overview.selected.len();
+            self.overview.selected.retain(|key| existing.contains(key));
+            if self.overview.selected.len() != selected_before {
+                self.overview.settings_draft = None;
+            }
+            if self
+                .overview
+                .hovered
+                .as_ref()
+                .is_some_and(|key| !existing.contains(key))
+            {
+                self.overview.hovered = None;
+            }
+        }
+        match message {
+            Message::ViewOverview => {
+                self.overview = OverviewState::default();
+                self.current_view = View::Overview;
+                self.runtime.send(Command::SetFocusedAccount(None));
+            }
+            Message::SetOverviewSelected { keys, val } => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                self.overview.confirm_batch_forget = false;
+                self.overview.settings_draft = None;
+                if val {
+                    self.overview.selected.extend(keys);
+                } else {
+                    for key in keys {
+                        self.overview.selected.remove(&key);
+                    }
+                }
+            }
+            Message::ClearSelection => {
+                self.overview.selected.clear();
+                self.overview.confirm_batch_forget = false;
+                self.overview.settings_draft = None;
+            }
+            Message::SearchChanged(query) => {
+                self.overview.search = query;
+                self.overview.confirm_batch_forget = false;
+            }
+            Message::SortBy(column) => {
+                self.overview.sort = match self.overview.sort {
+                    Some(current) if current.column == column => {
+                        match current.order {
+                            SortOrder::Ascending => Some(SortSpec {
+                                column,
+                                order: SortOrder::Descending,
+                            }),
+                            SortOrder::Descending => None,
+                        }
+                    }
+                    _ => Some(SortSpec {
+                        column,
+                        order: SortOrder::Ascending,
+                    }),
+                };
+                self.overview.confirm_batch_forget = false;
+            }
+            Message::SetHovered { key, hovered } => {
+                if hovered {
+                    self.overview.confirm_batch_forget = false;
+                    self.overview.hovered = Some(key);
+                } else if self.overview.hovered.as_ref() == Some(&key) {
+                    self.overview.hovered = None;
+                }
+            }
+            Message::BatchLogin => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                self.overview.confirm_batch_forget = false;
+                self.overview.settings_draft = None;
+
+                let all_rows = self.rows();
+                let targets: Vec<_> = all_rows
+                    .into_iter()
+                    .filter(|row| {
+                        self.overview.selected.contains(&row.key) && !row.online
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    return Task::none();
+                }
+                self.overview.selected.clear();
+                let mut tasks = vec![];
+                for target in targets {
+                    match target.kind {
+                        RowKind::Saved(saved) => {
+                            tasks.push(self.handle_login(
+                                LoginMessage::LoginSaved {
+                                    server_id: saved.server_id,
+                                    name: saved.name,
+                                },
+                            ));
+                        }
+                        RowKind::Pending(pending) => {
+                            tasks.push(self.handle_login(
+                                LoginMessage::SSOImport { id: pending.id },
+                            ));
+                        }
+                        RowKind::Active(_) => {}
+                    }
+                }
+                return Task::batch(tasks);
+            }
+            Message::BatchLogout => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                self.overview.confirm_batch_forget = false;
+                self.overview.settings_draft = None;
+
+                let all_rows = self.rows();
+                let targets: Vec<AccountIdent> = all_rows
+                    .iter()
+                    .filter(|row| {
+                        self.overview.selected.contains(&row.key) && row.online
+                    })
+                    .filter_map(|row| match row.kind {
+                        RowKind::Active(ident) => Some(ident),
+                        _ => None,
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    return Task::none();
+                }
+                self.overview.selected.clear();
+                let mut tasks: Vec<Task<AppMessage>> = vec![];
+                for ident in targets {
+                    tasks.push(
+                        self.handle_overview(Message::RemoveAccount { ident }),
+                    );
+                }
+                return Task::batch(tasks);
+            }
+            Message::BatchForget => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                self.overview.settings_draft = None;
+                let all_rows = self.rows();
+                let selected_rows: Vec<RowKey> = all_rows
+                    .into_iter()
+                    .filter(|row| self.overview.selected.contains(&row.key))
+                    .map(|row| row.key)
+                    .collect();
+                if selected_rows.is_empty() {
+                    self.overview.confirm_batch_forget = false;
+                    return Task::none();
+                }
+                if !self.overview.confirm_batch_forget {
+                    self.overview.confirm_batch_forget = true;
+                    return Task::none();
+                }
+                self.overview.confirm_batch_forget = false;
+                self.overview.selected.clear();
+                let mut tasks = vec![];
+                for key in selected_rows {
+                    match key {
+                        RowKey::Active(ident) => {
+                            tasks.push(self.handle_overview(
+                                Message::ForgetAccount { ident },
+                            ))
+                        }
+                        RowKey::Saved {
+                            server_id, name, ..
+                        } => tasks.push(self.handle_overview(
+                            Message::ForgetSaved { server_id, name },
+                        )),
+                        RowKey::Pending(id) => {
+                            tasks.push(self.handle_login(
+                                LoginMessage::DiscardImport { id },
+                            ))
+                        }
+                    }
+                }
+                return Task::batch(tasks);
+            }
+            Message::OpenAccountSettings => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                self.overview.confirm_batch_forget = false;
+                let rows = self.rows();
+                let has_eligible = rows.iter().any(|row| {
+                    self.overview.selected.contains(&row.key)
+                        && row_config(row, &self.config).is_some()
+                });
+                if has_eligible {
+                    self.overview.settings_draft =
+                        Some(BulkSettingsDraft::default());
+                }
+            }
+            Message::CloseAccountSettings => {
+                self.overview.settings_draft = None;
+            }
+            Message::SetBulkSetting { setting, change } => {
+                if let Some(draft) = &mut self.overview.settings_draft {
+                    draft.choose(setting, change);
+                }
+            }
+            Message::ApplyAccountSettings => {
+                if !matches!(self.current_view, View::Overview) {
+                    return Task::none();
+                }
+                let Some(draft) = self.overview.settings_draft.take() else {
+                    return Task::none();
+                };
+                if !draft.is_dirty() {
+                    self.overview.settings_draft = Some(draft);
+                    return Task::none();
+                }
+                let rows = self.rows();
+                let targets: Vec<(String, ServerID)> = rows
+                    .iter()
+                    .filter(|row| {
+                        self.overview.selected.contains(&row.key)
+                            && row_config(row, &self.config).is_some()
+                    })
+                    .map(|row| {
+                        (row.name.clone(), ServerIdent::new(&row.server_url).id)
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    return Task::none();
+                }
+                let battle = draft.auto_battle.desired();
+                let lure = draft.auto_lure.desired();
+                let login = draft.login.desired();
+                for (name, server_id) in targets {
+                    let Some(char_config) =
+                        self.config.get_char_conf_mut(&name, server_id)
+                    else {
+                        continue;
+                    };
+                    if let Some(value) = login {
+                        char_config.login = value;
+                    }
+                    if let Some(value) = battle {
+                        char_config.auto_battle = value;
+                    }
+                    if let Some(value) = lure {
+                        char_config.auto_lure = value;
+                    }
+                    if battle.is_some() || lure.is_some() {
+                        self.runtime.send(Command::SetPreferenceByName {
+                            server: server_id,
+                            name,
+                            auto_battle: battle,
+                            auto_lure: lure,
+                        });
+                    }
+                }
+                self.config.save();
+                self.overview.selected.clear();
+                self.overview.confirm_batch_forget = false;
+                self.overview.settings_draft = None;
+            }
+            Message::ForgetSaved { server_id, name } => {
+                self.forget_saved(server_id, &name);
+                self.overview.confirm_batch_forget = false;
+            }
+            Message::RemoveAccount { ident } => {
+                self.remove_active_account(ident);
+            }
+            Message::ForgetAccount { ident } => {
+                self.forget_active(ident);
+            }
+        }
+        Task::none()
+    }
+
+    fn rows(&self) -> Vec<OverviewRow> {
+        build_rows(&self.servers, &self.config, &self.login_state)
+    }
+
+    fn forget_saved(&mut self, server_id: ServerID, name: &str) {
+        if self.config.forget_account(name, server_id) {
+            self.config.save();
+        }
+    }
+
+    fn forget_active(&mut self, ident: AccountIdent) {
+        if let Some((server, player)) = self.servers.get_ident(&ident) {
+            let name = player.name.clone();
+            let server_id = server.ident.id;
+            self.forget_saved(server_id, &name);
+        }
+        self.remove_active_account(ident);
+    }
+
+    fn remove_active_account(&mut self, ident: AccountIdent) {
+        let Some(server) = self.servers.get_mut(&ident.server_id) else {
+            return;
+        };
+        let removed = server.accounts.remove(&ident.account).is_some();
+        if removed {
+            self.runtime.send(Command::RemoveAccount(ident));
+        }
+        if server.accounts.is_empty() {
+            match &mut server.crawling {
+                CrawlingStatus::Crawling { .. } => {
+                    self.runtime
+                        .crawl(ident.server_id, CrawlCommand::SetActive(false));
+                }
+                CrawlingStatus::CrawlingFailed(_) => {
+                    server.crawling = CrawlingStatus::Waiting;
+                }
+                _ => {}
+            }
+        }
+
+        self.overview.selected.remove(&RowKey::Active(ident));
+        self.overview.hovered = None;
+        self.overview.confirm_batch_forget = false;
+        if let View::Account { ident: current, .. } = self.current_view
+            && current == ident
+        {
+            self.current_view = View::Overview;
+        }
     }
 }

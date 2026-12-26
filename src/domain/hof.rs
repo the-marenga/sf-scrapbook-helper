@@ -16,7 +16,7 @@ use sf_api::{
 pub const EQ_CUTOFF: usize = 4;
 pub const NAKED_MIN_LEVEL: u16 = 100;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CharacterInfo {
     pub equipment: Vec<EquipmentIdent>,
     pub name: String,
@@ -60,15 +60,11 @@ impl PartialOrd for CharacterInfo {
 
 impl Ord for CharacterInfo {
     fn cmp(&self, other: &Self) -> Ordering {
-        match self.level.cmp(&other.level) {
-            Ordering::Equal => {}
-            ord => return ord.reverse(),
-        }
-        match self.name.cmp(&other.name) {
-            Ordering::Equal => {}
-            ord => return ord,
-        }
-        self.uid.cmp(&other.uid)
+        other
+            .level
+            .cmp(&self.level)
+            .then_with(|| self.name.cmp(&other.name))
+            .then_with(|| self.uid.cmp(&other.uid))
     }
 }
 
@@ -105,8 +101,8 @@ impl HofIndex {
                 players.remove(&old_info.uid);
             }
         }
-        for eq in character.equipment.clone() {
-            self.equipment.entry(eq).or_default().insert(character.uid);
+        for eq in &character.equipment {
+            self.equipment.entry(*eq).or_default().insert(character.uid);
         }
         if is_naked(&character) {
             self.naked
@@ -150,10 +146,7 @@ mod tests {
             name: name.to_string(),
             uid,
             level,
-            stats: None,
-            fetch_date: None,
-            class: None,
-            fighter: None,
+            ..Default::default()
         }
     }
 
