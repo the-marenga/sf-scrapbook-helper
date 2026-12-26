@@ -3,7 +3,6 @@ use std::{collections::HashMap, hash::Hasher};
 use sf_api::session::ServerConnection;
 
 use crate::{
-    backend::crawler::CrawlerHandle,
     domain::{
         ids::{AccountID, AccountIdent, ServerID},
         summary::CrawlView,
@@ -17,11 +16,7 @@ pub enum CrawlingStatus {
     Waiting,
     Restoring,
     CrawlingFailed(String),
-    Crawling {
-        threads: usize,
-        crawler: CrawlerHandle,
-        view: CrawlView,
-    },
+    Crawling { threads: usize, view: CrawlView },
 }
 
 pub struct ServerInfo {

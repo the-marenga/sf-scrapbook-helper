@@ -1,8 +1,13 @@
 use iced::Task;
 
-use crate::{View, backend::BackendHandle, server::Servers, *};
-
 use super::Message as AppMessage;
+use crate::{
+    AccountIdent, AccountPage, AttackTarget, LureTarget, View,
+    backend::{Command, RuntimeHandle, account::AccountCommand},
+    config::Config,
+    player::AccountInfo,
+    server::Servers,
+};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -47,12 +52,20 @@ pub enum Message {
     CopyBestLures {
         ident: AccountIdent,
     },
+    Snapshot(Box<AccountInfo>),
+    PreferenceChanged {
+        ident: AccountIdent,
+        auto_battle: Option<bool>,
+        auto_lure: Option<bool>,
+    },
+    ClipboardText(String),
 }
 
 pub fn update(
-    servers: &Servers,
+    servers: &mut Servers,
     view: &mut View,
-    backend: &BackendHandle,
+    config: &mut Config,
+    rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -70,34 +83,91 @@ pub fn update(
                 ident,
                 page: AccountPage::Scrapbook,
             };
-            backend.refresh_ranking(ident);
+            rt.send(Command::RefreshRanking(ident));
         }
         Message::PlayerSetMaxUndergroundLvl { ident, lvl } => {
-            backend.set_max_underground_level(ident, lvl);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetMaxUndergroundLevel(lvl),
+            });
         }
         Message::PlayerSetMaxLvl { ident, max } => {
-            backend.set_max_level(ident, max);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetMaxLevel(max),
+            });
         }
         Message::PlayerSetMaxAttributes { ident, max } => {
-            backend.set_max_attributes(ident, max);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetMaxAttributes(max),
+            });
         }
         Message::PlayerAttack { ident, target } => {
-            backend.attack(ident, target);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::Attack(target),
+            });
         }
         Message::PlayerLure { ident, target } => {
-            backend.lure(ident, target);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::Lure(target),
+            });
         }
         Message::AutoBattle { ident, state } => {
-            backend.set_auto_battle(ident, state);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetAutoBattle(state),
+            });
         }
         Message::AutoLure { ident, state } => {
-            backend.set_auto_lure(ident, state);
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetAutoLure(state),
+            });
         }
         Message::CopyBattleOrder { ident } => {
-            backend.copy_battle_order(ident);
+            rt.send(Command::CopyBattleOrder(ident));
         }
         Message::CopyBestLures { ident } => {
-            backend.copy_best_lures(ident);
+            rt.send(Command::CopyBestLures(ident));
+        }
+        Message::Snapshot(snapshot) => {
+            let snapshot = *snapshot;
+            let Some(server) = servers.get_mut(&snapshot.ident.server_id)
+            else {
+                return Task::none();
+            };
+            server.accounts.insert(snapshot.ident.account, snapshot);
+        }
+        Message::PreferenceChanged {
+            ident,
+            auto_battle,
+            auto_lure,
+        } => {
+            let Some(server) = servers.get(&ident.server_id) else {
+                return Task::none();
+            };
+            let Some(account) = server.accounts.get(&ident.account) else {
+                return Task::none();
+            };
+            let name = account.name.clone();
+            let Some(char_config) =
+                config.get_char_conf_mut(&name, ident.server_id)
+            else {
+                return Task::none();
+            };
+            if let Some(auto_battle) = auto_battle {
+                char_config.auto_battle = auto_battle;
+            }
+            if let Some(auto_lure) = auto_lure {
+                char_config.auto_lure = auto_lure;
+            }
+            config.save();
+        }
+        Message::ClipboardText(text) => {
+            return iced::clipboard::write(text);
         }
     }
     Task::none()

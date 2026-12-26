@@ -1,10 +1,10 @@
-use iced::Task;
-
-use crate::{
-    Config, ServerID, View, backend::BackendHandle, config::AvailableTheme,
-};
+use iced::{Task, Theme};
 
 use super::Message as AppMessage;
+use crate::{
+    Config, ServerID, View,
+    backend::{Command, RuntimeHandle},
+};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -16,7 +16,7 @@ pub enum Message {
     SetAutoFetch(bool),
     SetAutoPoll(bool),
     ViewSettings,
-    ChangeTheme(AvailableTheme),
+    ChangeTheme(Theme),
     ConfigSetAutoLogin {
         name: String,
         server: ServerID,
@@ -37,7 +37,7 @@ pub enum Message {
 pub fn update(
     config: &mut Config,
     current_view: &mut View,
-    backend: &BackendHandle,
+    rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -62,7 +62,7 @@ pub fn update(
         Message::SetBlacklistThr(nv) => {
             config.blacklist_threshold = nv.max(1);
             config.save();
-            backend.set_blacklist_threshold(config.blacklist_threshold);
+            rt.send(Command::SetBlacklistThreshold(config.blacklist_threshold));
         }
         Message::SetAutoFetch(b) => {
             config.auto_fetch_newest = b;
@@ -71,7 +71,7 @@ pub fn update(
         Message::SetAutoPoll(new_val) => {
             config.auto_poll = new_val;
             config.save();
-            backend.set_auto_poll(new_val);
+            rt.send(Command::SetAutoPoll(new_val));
         }
         Message::ViewSettings => {
             *current_view = View::Settings;
@@ -95,7 +95,12 @@ pub fn update(
             };
             char_config.auto_battle = nv;
             config.save();
-            backend.set_preference_by_name(server, name, Some(nv), None);
+            rt.send(Command::SetPreferenceByName {
+                server,
+                name,
+                auto_battle: Some(nv),
+                auto_lure: None,
+            });
         }
         Message::ConfigSetAutoLure { name, server, nv } => {
             let Some(char_config) = config.get_char_conf_mut(&name, server)
@@ -104,7 +109,12 @@ pub fn update(
             };
             char_config.auto_lure = nv;
             config.save();
-            backend.set_preference_by_name(server, name, None, Some(nv));
+            rt.send(Command::SetPreferenceByName {
+                server,
+                name,
+                auto_battle: None,
+                auto_lure: Some(nv),
+            });
         }
     }
     Task::none()

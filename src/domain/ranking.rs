@@ -143,7 +143,8 @@ mod tests {
         let hof = hof_with(&[
             // Valid: two missing items (models 1, 2).
             character(1, "valid", 100, 500, &[1, 2]),
-            // Has model 3 collected, model 4 is >= 100 (ignored), model 2 missing.
+            // Has model 3 collected, model 4 is >= 100 (ignored), model 2
+            // missing.
             character(2, "partial", 100, 500, &[2, 3, 100]),
             // Too high level.
             character(3, "too-high", 200, 500, &[1, 2]),

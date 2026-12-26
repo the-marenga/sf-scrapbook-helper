@@ -1,15 +1,14 @@
 use iced::Task;
 use log::warn;
 
+use super::Message as AppMessage;
 use crate::{
     Config,
-    backend::{BackendHandle, crawler::start_crawler_service},
+    backend::{Command, RuntimeHandle, crawler::CrawlCommand},
     backup::restore_backup,
     server::{CrawlingStatus, Servers},
     *,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -44,66 +43,59 @@ pub enum Message {
         server: ServerID,
         view: CrawlView,
     },
-    HofBatch {
-        server: ServerID,
-        invalid_accounts: Vec<String>,
-        finished: bool,
-    },
-    HofReset {
-        server: ServerID,
-        invalid_accounts: Vec<String>,
-    },
     CrawlFailed {
         server: ServerID,
         error: String,
+    },
+    ThreadsChanged {
+        server: ServerID,
+        threads: usize,
     },
 }
 
 pub fn update(
     servers: &mut Servers,
     config: &Config,
-    backend: &BackendHandle,
+    rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
         Message::CrawlerSetMinMax { server, min, max } => {
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling {
-                crawler.set_min_max(min, max);
-            }
+            rt.send(Command::Crawl {
+                server,
+                command: CrawlCommand::SetMinMax { min, max },
+            });
         }
         Message::CrawlerSetOnlyInGuild {
             server,
             only_in_guild,
         } => {
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling {
-                crawler.set_only_in_guild(only_in_guild);
-            }
+            rt.send(Command::Crawl {
+                server,
+                command: CrawlCommand::SetOnlyInGuild(only_in_guild),
+            });
         }
         Message::CrawlerSetThreads {
             server: server_id,
             new_count,
         } => {
             let new_count = new_count.clamp(0, config.max_threads);
-            let Some(server) = servers.get_mut(&server_id) else {
-                return Task::none();
-            };
-            let task = server.set_threads(new_count);
-            backend.set_crawl_threads(server_id, new_count);
-            return task;
+            if let Some(server) = servers.get_mut(&server_id)
+                && let CrawlingStatus::Crawling { threads, .. } =
+                    &mut server.crawling
+            {
+                *threads = new_count;
+            }
+            rt.send(Command::Crawl {
+                server: server_id,
+                command: CrawlCommand::SetThreads(new_count),
+            });
         }
         Message::OrderChange { server, new } => {
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            if let CrawlingStatus::Crawling { crawler, .. } = &server.crawling {
-                crawler.set_order(new);
-            }
+            rt.send(Command::Crawl {
+                server,
+                command: CrawlCommand::SetOrder(new),
+            });
         }
         Message::ClearHof(server_id) => {
             let Some(server) = servers.get_mut(&server_id) else {
@@ -140,11 +132,15 @@ pub fn update(
             let Some(server) = servers.get(&server_id) else {
                 return Task::none();
             };
-            let CrawlingStatus::Crawling { crawler, .. } = &server.crawling
-            else {
+            if !matches!(server.crawling, CrawlingStatus::Crawling { .. }) {
                 return Task::none();
-            };
-            crawler.save_backup(server.ident.ident.to_string());
+            }
+            rt.send(Command::Crawl {
+                server: server_id,
+                command: CrawlCommand::SaveBackup(
+                    server.ident.ident.to_string(),
+                ),
+            });
         }
         Message::BackupRes { server, error } => {
             if let Some(error) = error {
@@ -163,38 +159,25 @@ pub fn update(
             match &mut server.crawling {
                 CrawlingStatus::Waiting | CrawlingStatus::Restoring => {
                     let initial_view = CrawlView::from_job(&restored);
-                    let shared_hof = restored.hof.clone();
-                    let invalid_accounts =
-                        restored.que.invalid_accounts.clone();
-                    let server_id = server.ident.id;
-                    let (handle, stream) = start_crawler_service(
-                        server_id,
-                        restored,
-                        server.connection.clone(),
-                        config.base_name.clone(),
-                        config.start_threads,
-                    );
-                    backend.hof_reset(server_id, invalid_accounts);
-                    backend.register_crawler(
-                        server_id,
-                        handle.clone(),
-                        shared_hof,
-                        config.start_threads,
-                    );
                     server.crawling = CrawlingStatus::Crawling {
                         threads: config.start_threads,
-                        crawler: handle,
                         view: initial_view,
                     };
-                    return Task::run(stream, |msg| msg);
+                    rt.send(Command::StartCrawler {
+                        server_id,
+                        job: Box::new(restored),
+                        connection: server.connection.clone(),
+                        base_name: config.base_name.clone(),
+                        threads: config.start_threads,
+                    });
                 }
-                CrawlingStatus::Crawling { crawler, .. } => {
-                    crawler.restore(Box::new(restored));
-                    return Task::none();
+                CrawlingStatus::Crawling { .. } => {
+                    rt.send(Command::Crawl {
+                        server: server_id,
+                        command: CrawlCommand::Restore(Box::new(restored)),
+                    });
                 }
-                CrawlingStatus::CrawlingFailed(_) => {
-                    return Task::none();
-                }
+                CrawlingStatus::CrawlingFailed(_) => {}
             }
         }
         Message::Progress { server, view: new } => {
@@ -206,26 +189,20 @@ pub fn update(
                 *view = new;
             }
         }
-        Message::HofBatch {
-            server,
-            invalid_accounts,
-            finished,
-        } => {
-            backend.hof_batch(server, invalid_accounts, finished);
-        }
-        Message::HofReset {
-            server,
-            invalid_accounts,
-        } => {
-            backend.hof_reset(server, invalid_accounts);
-        }
         Message::CrawlFailed { server, error } => {
             log::error!("Crawler died on {server} - {error}");
-            let Some(server) = servers.get_mut(&server) else {
-                return Task::none();
-            };
-            backend.unregister_crawler(server.ident.id);
-            server.crawling = CrawlingStatus::CrawlingFailed(error);
+            if let Some(server) = servers.get_mut(&server) {
+                server.crawling = CrawlingStatus::CrawlingFailed(error);
+            }
+        }
+        Message::ThreadsChanged { server, threads } => {
+            if let Some(server) = servers.get_mut(&server)
+                && let CrawlingStatus::Crawling {
+                    threads: current, ..
+                } = &mut server.crawling
+            {
+                *current = threads;
+            }
         }
     }
     Task::none()

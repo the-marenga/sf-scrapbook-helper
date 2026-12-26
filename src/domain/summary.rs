@@ -37,13 +37,14 @@ impl CrawlView {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::domain::{
         crawl_queue::WorkerQue,
         hof::{CharacterInfo, HofIndex},
         ids::QueID,
     };
-    use std::collections::BTreeMap;
 
     #[test]
     fn view_projects_progress_and_skip_flags() {

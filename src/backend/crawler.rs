@@ -6,7 +6,6 @@ use std::{
     time::Duration,
 };
 
-use iced::futures::SinkExt;
 use log::{debug, error, info, warn};
 use sf_api::session::ServerConnection;
 use tokio::{
@@ -18,6 +17,7 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
+use super::runtime::RuntimeInput;
 use crate::{
     Message,
     backend::transport::{CrawlTransport, CrawlerState, SfTransport},
@@ -31,45 +31,6 @@ use crate::{
     },
     message::CrawlingMessage,
 };
-
-#[derive(Debug, Clone)]
-pub struct CrawlerHandle {
-    commands: UnboundedSender<CrawlCommand>,
-}
-
-impl CrawlerHandle {
-    pub fn set_threads(&self, threads: usize) {
-        let _ = self.commands.send(CrawlCommand::SetThreads(threads));
-    }
-
-    pub fn set_min_max(&self, min: u32, max: u32) {
-        let _ = self.commands.send(CrawlCommand::SetMinMax { min, max });
-    }
-
-    pub fn set_only_in_guild(&self, only_in_guild: bool) {
-        let _ = self
-            .commands
-            .send(CrawlCommand::SetOnlyInGuild(only_in_guild));
-    }
-
-    pub fn set_order(&self, order: CrawlingOrder) {
-        let _ = self.commands.send(CrawlCommand::SetOrder(order));
-    }
-
-    pub fn enqueue_accounts(&self, names: Vec<String>) {
-        if !names.is_empty() {
-            let _ = self.commands.send(CrawlCommand::EnqueueAccounts(names));
-        }
-    }
-
-    pub fn save_backup(&self, ident: String) {
-        let _ = self.commands.send(CrawlCommand::SaveBackup(ident));
-    }
-
-    pub fn restore(&self, job: Box<CrawlJobState>) {
-        let _ = self.commands.send(CrawlCommand::Restore(job));
-    }
-}
 
 #[derive(Debug)]
 pub enum CrawlCommand {
@@ -596,88 +557,50 @@ async fn run_crawler_service(
     pool.stop_all();
 }
 
-fn event_to_message(event: CrawlEvent) -> Message {
-    match event {
-        CrawlEvent::HofBatch {
-            server,
-            invalid_accounts,
-            finished,
-        } => Message::Crawling(CrawlingMessage::HofBatch {
-            server,
-            invalid_accounts,
-            finished,
-        }),
-        CrawlEvent::HofReset {
-            server,
-            invalid_accounts,
-        } => Message::Crawling(CrawlingMessage::HofReset {
-            server,
-            invalid_accounts,
-        }),
-        CrawlEvent::Failed { server, error } => {
-            Message::Crawling(CrawlingMessage::CrawlFailed { server, error })
-        }
-        CrawlEvent::BackupDone { server, error } => {
-            Message::Crawling(CrawlingMessage::BackupRes { server, error })
-        }
-    }
-}
-
-pub fn start_crawler_service(
+pub(super) fn spawn_crawler(
     server_id: ServerID,
     job: CrawlJobState,
     connection: ServerConnection,
     base_name: String,
     threads: usize,
-) -> (
-    CrawlerHandle,
-    impl iced::futures::Stream<Item = Message> + Send + use<>,
-) {
+    inputs: UnboundedSender<RuntimeInput>,
+) -> UnboundedSender<CrawlCommand> {
     let (commands, command_rx) = unbounded_channel::<CrawlCommand>();
     let (progress_tx, mut progress_rx) =
         watch::channel::<Option<CrawlView>>(None);
     let (out_tx, mut out_rx) = unbounded_channel::<CrawlEvent>();
 
-    let handle = CrawlerHandle { commands };
+    let login = Box::pin(async move {
+        let state = CrawlerState::try_login(base_name, connection)
+            .await
+            .map_err(|e| e.to_string())?;
+        let transport: Arc<dyn CrawlTransport> =
+            Arc::new(SfTransport::new(Arc::new(state)));
+        Ok(transport)
+    });
 
-    let stream = iced::stream::channel(64, async move |mut output| {
-        let login = Box::pin(async move {
-            let state = CrawlerState::try_login(base_name, connection)
-                .await
-                .map_err(|e| e.to_string())?;
-            let transport: Arc<dyn CrawlTransport> =
-                Arc::new(SfTransport::new(Arc::new(state)));
-            Ok(transport)
-        });
+    tokio::spawn(run_crawler_service(
+        server_id,
+        job,
+        threads,
+        login,
+        command_rx,
+        out_tx,
+        progress_tx,
+        Duration::from_millis(50),
+        Duration::from_millis(200),
+    ));
 
-        let service = tokio::spawn(run_crawler_service(
-            server_id,
-            job,
-            threads,
-            login,
-            command_rx,
-            out_tx,
-            progress_tx,
-            Duration::from_millis(50),
-            Duration::from_millis(200),
-        ));
-
+    tokio::spawn(async move {
         let mut out_open = true;
         let mut progress_open = true;
-        loop {
-            if !out_open && !progress_open {
-                break;
-            }
+        while out_open || progress_open {
             tokio::select! {
                 biased;
                 event = out_rx.recv(), if out_open => {
                     match event {
                         Some(event) => {
-                            if output
-                                .send(event_to_message(event))
-                                .await
-                                .is_err()
-                            {
+                            if inputs.send(RuntimeInput::Crawl(event)).is_err() {
                                 break;
                             }
                         }
@@ -687,18 +610,15 @@ pub fn start_crawler_service(
                 changed = progress_rx.changed(), if progress_open => {
                     match changed {
                         Ok(()) => {
-                            let view = progress_rx
-                                .borrow_and_update()
-                                .clone();
+                            let view = progress_rx.borrow_and_update().clone();
                             if let Some(view) = view
-                                && output
-                                    .send(Message::Crawling(
+                                && inputs
+                                    .send(RuntimeInput::Ui(Message::Crawling(
                                         CrawlingMessage::Progress {
                                             server: server_id,
                                             view,
                                         },
-                                    ))
-                                    .await
+                                    )))
                                     .is_err()
                             {
                                 break;
@@ -709,10 +629,9 @@ pub fn start_crawler_service(
                 }
             }
         }
-        service.abort();
     });
 
-    (handle, stream)
+    commands
 }
 
 #[cfg(test)]

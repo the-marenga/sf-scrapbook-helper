@@ -4,20 +4,19 @@ use iced::Task;
 use log::error;
 use sf_api::{session::PWHash, sso::SSOProvider};
 
+use super::Message as AppMessage;
 use crate::{
     View,
-    backend::{AuthHandle, BackendHandle, ImportEntry, ImportID},
+    backend::{Command, ImportEntry, ImportID, RuntimeHandle},
     backup::{get_newest_backup, restore_backup},
     config::{CharacterConfig, Config, SFAccCharacter, SFCharIdent},
     login::{
         LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus,
         prepare_login,
     },
-    server::{ServerIdent, Servers},
+    server::{CrawlingStatus, ServerIdent, Servers},
     *,
 };
-
-use super::Message as AppMessage;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -73,6 +72,7 @@ pub enum Message {
     SSOImportAuto {
         ident: SFCharIdent,
     },
+    ImportEntryAdded(ImportEntry),
 }
 
 fn char_config_for(
@@ -89,7 +89,7 @@ fn char_config_for(
 
 fn start_sf_login(
     login_state: &mut LoginState,
-    auth: &AuthHandle,
+    rt: &RuntimeHandle,
     name: String,
     pwhash: PWHash,
     remember: bool,
@@ -106,7 +106,12 @@ fn start_sf_login(
         ident,
         status: SSOLoginStatus::Loading,
     });
-    auth.login_sf(name, pwhash, remember, auto_login);
+    rt.send(Command::LoginSf {
+        name,
+        pwhash,
+        remember,
+        auto_login,
+    });
 }
 
 pub fn update(
@@ -114,8 +119,7 @@ pub fn update(
     servers: &mut Servers,
     config: &mut Config,
     view: &mut View,
-    backend: &BackendHandle,
-    auth: &AuthHandle,
+    rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -126,7 +130,7 @@ pub fn update(
         Message::LoginSFSubmit => {
             start_sf_login(
                 login_state,
-                auth,
+                rt,
                 login_state.name.clone(),
                 PWHash::new(&login_state.password),
                 login_state.remember_me,
@@ -142,11 +146,16 @@ pub fn update(
             if let Some(target) =
                 prepare_login(login_state, servers, view, &name, &server, false)
             {
-                auth.login_regular(
-                    target.ident, target.server_id, target.server_url,
-                    target.username, target.name, pw_hash,
-                    login_state.remember_me, char_config,
-                );
+                rt.send(Command::LoginRegular {
+                    ident: target.ident,
+                    server_id: target.server_id,
+                    server_url: target.server_url,
+                    username: target.username,
+                    name: target.name,
+                    pw_hash,
+                    remember: login_state.remember_me,
+                    char_config,
+                });
             }
         }
         Message::LoginViewChanged(a) => {
@@ -167,16 +176,21 @@ pub fn update(
                 if let Some(target) = prepare_login(
                     login_state, servers, view, &name, &server, auto_login,
                 ) {
-                    auth.login_regular(
-                        target.ident, target.server_id, target.server_url,
-                        target.username, target.name, pw_hash, false,
+                    rt.send(Command::LoginRegular {
+                        ident: target.ident,
+                        server_id: target.server_id,
+                        server_url: target.server_url,
+                        username: target.username,
+                        name: target.name,
+                        pw_hash,
+                        remember: false,
                         char_config,
-                    );
+                    });
                 }
             }
             AccountConfig::SF { name, pw_hash, .. } => {
                 start_sf_login(
-                    login_state, auth, name, pw_hash, false, auto_login,
+                    login_state, rt, name, pw_hash, false, auto_login,
                 );
             }
         },
@@ -227,7 +241,7 @@ pub fn update(
                     );
                 }
                 CrawlingStatus::Crawling { .. } => {
-                    backend.refresh_ranking(ident);
+                    rt.send(Command::RefreshRanking(ident));
                 }
                 _ => (),
             }
@@ -403,10 +417,23 @@ pub fn update(
                 entry.server(),
                 false,
             ) {
-                auth.login_imported(
-                    id, target.ident, target.server_id, target.server_url,
-                    target.name, char_config,
-                );
+                rt.send(Command::LoginImported {
+                    import_id: id,
+                    ident: target.ident,
+                    server_id: target.server_id,
+                    server_url: target.server_url,
+                    name: target.name,
+                    char_config,
+                });
+            }
+        }
+        Message::ImportEntryAdded(entry) => {
+            if !login_state
+                .import_que
+                .iter()
+                .any(|existing| existing.id == entry.id)
+            {
+                login_state.import_que.push(entry);
             }
         }
         Message::SSOImportAuto { ident } => {
@@ -426,10 +453,14 @@ pub fn update(
                 entry.server(),
                 true,
             ) {
-                auth.login_imported(
-                    id, target.ident, target.server_id, target.server_url,
-                    target.name, char_config,
-                );
+                rt.send(Command::LoginImported {
+                    import_id: id,
+                    ident: target.ident,
+                    server_id: target.server_id,
+                    server_url: target.server_url,
+                    name: target.name,
+                    char_config,
+                });
             }
         }
     }

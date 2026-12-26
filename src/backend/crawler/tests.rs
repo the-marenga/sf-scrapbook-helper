@@ -495,7 +495,7 @@ async fn missing_character_result_is_reported_in_read_model() {
 
 #[tokio::test]
 async fn save_backup_command_emits_result_event() {
-    let dir = crate::fs_util::TempDir::new("crawler-save-backup");
+    let dir = tempfile::tempdir().unwrap();
     let ident = dir
         .path()
         .join("saved")

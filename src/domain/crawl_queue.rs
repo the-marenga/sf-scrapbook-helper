@@ -343,7 +343,8 @@ impl WorkerQue {
     }
 
     /// Re-queues accounts previously skipped for lacking a guild into either
-    /// `todo_accounts` or `lvl_skipped_accounts` based on `min_level..=max_level`.
+    /// `todo_accounts` or `lvl_skipped_accounts` based on
+    /// `min_level..=max_level`.
     pub fn drain_guild_skipped(&mut self) {
         for (lvl, mut names) in std::mem::take(&mut self.guild_skipped_accounts)
         {

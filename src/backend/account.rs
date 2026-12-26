@@ -17,6 +17,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval_at, sleep},
 };
 
+use super::runtime::RuntimeInput;
 use crate::{
     AccountIdent, AttackTarget, CharacterInfo, ServerID,
     config::CharacterConfig,
@@ -62,20 +63,6 @@ pub(super) struct AccountCriteria {
     pub name: String,
     pub scrapbook: Option<ScrapbookCriteria>,
     pub underworld_max_level: Option<u16>,
-}
-
-#[derive(Debug)]
-pub(super) enum AccountEvent {
-    Snapshot(Box<AccountInfo>),
-    Criteria(AccountCriteria),
-    PreferenceChanged {
-        ident: AccountIdent,
-        auto_battle: Option<bool>,
-        auto_lure: Option<bool>,
-    },
-    SessionReleased {
-        session: Box<Session>,
-    },
 }
 
 pub struct AccountInit {
@@ -194,11 +181,11 @@ struct AccountActor {
     underworld_info: Option<RuntimeUnderworld>,
     auto_poll: bool,
     crawl_active: bool,
-    events: UnboundedSender<AccountEvent>,
+    events: UnboundedSender<RuntimeInput>,
 }
 
 impl AccountActor {
-    fn new(init: AccountInit, events: UnboundedSender<AccountEvent>) -> Self {
+    fn new(init: AccountInit, events: UnboundedSender<RuntimeInput>) -> Self {
         let scrapbook_info = RuntimeScrapbook::new(&init.gs, &init.config);
         let underworld_info = RuntimeUnderworld::new(&init.gs, &init.config);
         Self {
@@ -273,11 +260,11 @@ impl AccountActor {
     fn emit_snapshot(&self) {
         let _ = self
             .events
-            .send(AccountEvent::Snapshot(Box::new(self.snapshot())));
+            .send(RuntimeInput::Snapshot(Box::new(self.snapshot())));
     }
 
     fn emit_criteria(&self) {
-        let _ = self.events.send(AccountEvent::Criteria(self.criteria()));
+        let _ = self.events.send(RuntimeInput::Criteria(self.criteria()));
     }
 
     fn is_idle(&self) -> bool {
@@ -533,7 +520,7 @@ fn trim_log<T>(log: &mut Vec<T>) {
 pub(super) async fn run_account(
     init: AccountInit,
     mut commands: UnboundedReceiver<AccountCommand>,
-    events: UnboundedSender<AccountEvent>,
+    events: UnboundedSender<RuntimeInput>,
 ) {
     let mut actor = AccountActor::new(init, events);
     actor.emit_snapshot();
@@ -594,8 +581,7 @@ pub(super) async fn run_account(
                         if let Some(si) = &mut actor.scrapbook_info {
                             si.auto_battle = state;
                             actor.emit_snapshot();
-                            let _ = actor.events.send(
-                                AccountEvent::PreferenceChanged {
+                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
                                     ident: actor.ident,
                                     auto_battle: Some(state),
                                     auto_lure: None,
@@ -607,8 +593,7 @@ pub(super) async fn run_account(
                         if let Some(ui) = &mut actor.underworld_info {
                             ui.auto_lure = state;
                             actor.emit_snapshot();
-                            let _ = actor.events.send(
-                                AccountEvent::PreferenceChanged {
+                            let _ = actor.events.send(RuntimeInput::PreferenceChanged {
                                     ident: actor.ident,
                                     auto_battle: None,
                                     auto_lure: Some(state),
@@ -636,8 +621,7 @@ pub(super) async fn run_account(
                     }
                     AccountCommand::Logout => {
                         if matches!(actor.auth, PlayerAuth::SSO) {
-                            let _ = actor.events.send(
-                                AccountEvent::SessionReleased {
+                            let _ = actor.events.send(RuntimeInput::SessionReleased {
                                     session: Box::new(actor.session),
                                 },
                             );

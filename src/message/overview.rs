@@ -1,12 +1,12 @@
 use iced::Task;
 
-use crate::{
-    AccountIdent, ActionSelection, CrawlingStatus, Servers, View,
-    backend::BackendHandle,
-    overview::{OverviewAction, OverviewState},
-};
-
 use super::Message as AppMessage;
+use crate::{
+    AccountIdent, ActionSelection, Servers, View,
+    backend::{Command, RuntimeHandle, crawler::CrawlCommand},
+    overview::{OverviewAction, OverviewState},
+    server::CrawlingStatus,
+};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -21,7 +21,7 @@ pub fn update(
     state: &mut OverviewState,
     view: &mut View,
     servers: &mut Servers,
-    backend: &BackendHandle,
+    rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
@@ -89,16 +89,16 @@ pub fn update(
             };
             let removed = server.accounts.remove(&ident.account).is_some();
             if removed {
-                backend.remove_account(ident);
+                rt.send(Command::RemoveAccount(ident));
             }
             if server.accounts.is_empty() {
                 match &mut server.crawling {
-                    CrawlingStatus::Crawling {
-                        threads, crawler, ..
-                    } => {
+                    CrawlingStatus::Crawling { threads, .. } => {
                         *threads = 0;
-                        crawler.set_threads(0);
-                        backend.set_crawl_threads(ident.server_id, 0);
+                        rt.send(Command::Crawl {
+                            server: ident.server_id,
+                            command: CrawlCommand::SetThreads(0),
+                        });
                     }
                     CrawlingStatus::CrawlingFailed(_) => {
                         server.crawling = CrawlingStatus::Waiting;

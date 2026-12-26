@@ -1,5 +1,6 @@
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -9,24 +10,34 @@ pub(crate) fn temp_path_for(path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Atomically replaces `path` with `bytes` by writing a temporary file in the
-/// same directory and renaming it into place.
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-
+/// Atomically replaces `path` by streaming through `write` into a temporary
+/// file in the same directory, syncing it, and renaming it into place.
+pub fn atomic_write_with<E>(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<io::Error>,
+{
     let tmp = temp_path_for(path);
-    let result = (|| {
+    let result: Result<(), E> = (|| {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(bytes)?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        Ok(())
     })();
 
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
+}
+
+/// Atomically replaces `path` with `bytes`.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_with(path, |file| file.write_all(bytes))
 }
 
 /// Async version of [`atomic_write`].
@@ -42,37 +53,4 @@ pub async fn atomic_write_async(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     result
-}
-
-#[cfg(test)]
-pub(crate) struct TempDir {
-    path: PathBuf,
-}
-
-#[cfg(test)]
-impl TempDir {
-    pub(crate) fn new(name: &str) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "sf-scrapbook-helper-test-{name}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).expect("create temp dir");
-        Self { path }
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-#[cfg(test)]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
 }

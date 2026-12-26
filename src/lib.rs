@@ -8,21 +8,23 @@ pub mod player;
 pub mod server;
 pub mod ui;
 
-pub use domain::backup;
-pub use domain::config;
-pub use domain::crawl_queue::{
-    CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder, FailureOutcome,
-    PagePlayer, WorkerQue,
-};
-pub use domain::hof::{CharacterInfo, HofIndex};
-pub use domain::ids::{AccountID, AccountIdent, QueID, ServerID};
-pub use domain::ranking::{AttackTarget, calc_per_player_count, find_best};
-pub use domain::summary::CrawlView;
-pub use player::{LureTarget, PlayerAuth};
+mod update;
 
 use std::{collections::HashMap, time::Duration};
 
+
 use domain::config::{AccountConfig, Config};
+pub use domain::{
+    backup, config,
+    crawl_queue::{
+        CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
+        FailureOutcome, PagePlayer, WorkerQue,
+    },
+    hof::{CharacterInfo, HofIndex},
+    ids::{AccountID, AccountIdent, QueID, ServerID},
+    ranking::{AttackTarget, calc_per_player_count, find_best},
+    summary::CrawlView,
+};
 use iced::{
     Alignment, Element, Length, Subscription, Task, Theme,
     futures::{Stream, stream},
@@ -39,8 +41,8 @@ use log4rs::{
 };
 use login::{LoginState, LoginType, SSOStatus};
 use player::{AccountInfo, AccountStatus};
-use serde::Deserialize;
-use server::{CrawlingStatus, ServerInfo, Servers};
+pub use player::{LureTarget, PlayerAuth};
+use server::Servers;
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
@@ -95,10 +97,8 @@ struct App {
     config: Config,
     should_update: bool,
     class_images: ClassImages,
-    backend: backend::BackendHandle,
-    backend_key: backend::BackendKey,
-    auth: backend::AuthHandle,
-    auth_key: backend::AuthKey,
+    runtime: backend::RuntimeHandle,
+    runtime_key: backend::RuntimeKey,
 }
 
 // Disambiguates running subscriptions
@@ -139,45 +139,28 @@ impl std::fmt::Debug for ClassIconData {
 
 const CLASS_ICON_BASE: &str = "https://files.marenga.dev/sfgame/assets/icons/";
 
-const ALL_CLASSES: [Class; 13] = [
-    Class::Warrior,
-    Class::Mage,
-    Class::Scout,
-    Class::Assassin,
-    Class::BattleMage,
-    Class::Berserker,
-    Class::DemonHunter,
-    Class::Druid,
-    Class::Bard,
-    Class::Necromancer,
-    Class::Paladin,
-    Class::PlagueDoctor,
-    Class::BloodWeaver,
+const CLASS_ICONS: [(Class, &str); 13] = [
+    (Class::Warrior, "1_warrior_icon.png"),
+    (Class::Mage, "2_mage_icon.png"),
+    (Class::Scout, "3_scout_icon.png"),
+    (Class::Assassin, "4_assassin_icon.png"),
+    (Class::BattleMage, "5_battlemage_icon.png"),
+    (Class::Berserker, "6_berserker_icon.png"),
+    (Class::DemonHunter, "7_demonhunter_icon.png"),
+    (Class::Druid, "8_druid_icon.png"),
+    (Class::Bard, "9_bard_icon.png"),
+    (Class::Necromancer, "10_necromancer_icon.png"),
+    (Class::Paladin, "11_paladin_icon.png"),
+    (Class::PlagueDoctor, "12_plaguedoctor_icon.png"),
+    (Class::BloodWeaver, "13_bloodweaver_icon.png"),
 ];
-
-fn class_icon_file(class: Class) -> &'static str {
-    match class {
-        Class::Warrior => "1_warrior_icon.png",
-        Class::Mage => "2_mage_icon.png",
-        Class::Scout => "3_scout_icon.png",
-        Class::Assassin => "4_assassin_icon.png",
-        Class::BattleMage => "5_battlemage_icon.png",
-        Class::Berserker => "6_berserker_icon.png",
-        Class::DemonHunter => "7_demonhunter_icon.png",
-        Class::Druid => "8_druid_icon.png",
-        Class::Bard => "9_bard_icon.png",
-        Class::Necromancer => "10_necromancer_icon.png",
-        Class::Paladin => "11_paladin_icon.png",
-        Class::PlagueDoctor => "12_plaguedoctor_icon.png",
-        Class::BloodWeaver => "13_bloodweaver_icon.png",
-    }
-}
 
 async fn fetch_class_icon(
     client: &reqwest::Client,
     class: Class,
+    file: &str,
 ) -> Option<ClassIconData> {
-    let url = format!("{CLASS_ICON_BASE}{}", class_icon_file(class));
+    let url = format!("{CLASS_ICON_BASE}{file}");
     let resp = match client.get(&url).send().await {
         Ok(resp) => resp,
         Err(e) => {
@@ -230,9 +213,9 @@ async fn fetch_class_images() -> Vec<ClassIconData> {
         }
     };
 
-    let tasks = ALL_CLASSES.into_iter().map(|class| {
+    let tasks = CLASS_ICONS.into_iter().map(|(class, file)| {
         let client = client.clone();
-        async move { fetch_class_icon(&client, class).await }
+        async move { fetch_class_icon(&client, class, file).await }
     });
     iced::futures::future::join_all(tasks)
         .await
@@ -311,10 +294,9 @@ fn get_server_code(server: &str) -> String {
 impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
-        let (backend, backend_key) = backend::start_backend(
+        let (runtime, runtime_key) = backend::start_runtime(
             config.blacklist_threshold, config.auto_poll,
         );
-        let (auth, auth_key) = backend::start_auth(backend.clone());
         let mut helper = App {
             servers: Default::default(),
             login_state: LoginState {
@@ -338,17 +320,20 @@ impl App {
             should_update: false,
             class_images: ClassImages::new(),
             config,
-            backend,
-            backend_key,
-            auth,
-            auth_key,
+            runtime,
+            runtime_key,
         };
 
         let fetch_update =
-            Task::perform(async { check_update().await }, |res| {
-                Message::System(SystemMessage::UpdateResult(
-                    res.unwrap_or_default(),
-                ))
+            Task::perform(async { update::check_update().await }, |res| {
+                let update = match res {
+                    Ok(update) => update,
+                    Err(err) => {
+                        debug!("Update check failed: {err:#}");
+                        false
+                    }
+                };
+                Message::System(SystemMessage::UpdateResult(update))
             });
         let fetch_class_images = Task::perform(fetch_class_images(), |icons| {
             Message::System(SystemMessage::ClassImagesLoaded(icons))
@@ -416,7 +401,7 @@ impl App {
     }
 
     fn theme(&self) -> Theme {
-        self.config.theme.theme()
+        self.config.theme.clone()
     }
 
     fn title(&self) -> String {
@@ -463,30 +448,11 @@ impl App {
         }
 
         subs.push(Subscription::run_with(
-            self.backend_key.clone(),
-            backend::backend_stream,
-        ));
-        subs.push(Subscription::run_with(
-            self.auth_key.clone(),
-            backend::auth_stream,
+            self.runtime_key.clone(),
+            backend::runtime_stream,
         ));
 
         Subscription::batch(subs)
-    }
-}
-
-impl ServerInfo {
-    pub fn set_threads(&mut self, new_count: usize) -> Task<Message> {
-        let CrawlingStatus::Crawling {
-            threads, crawler, ..
-        } = &mut self.crawling
-        else {
-            return Task::none();
-        };
-
-        *threads = new_count;
-        crawler.set_threads(new_count);
-        Task::none()
     }
 }
 
@@ -581,33 +547,4 @@ fn get_log_config() -> log4rs::Config {
         )
         .build(root.build(log::LevelFilter::Error))
         .unwrap()
-}
-
-async fn check_update() -> Result<bool, Box<dyn std::error::Error + Send + Sync>>
-{
-    sleep(Duration::from_millis(fastrand::u64(500..=5000))).await;
-    let client = reqwest::ClientBuilder::new()
-        .user_agent("sf-scrapbook-helper")
-        .build()?;
-    let url =
-        "https://api.github.com/repos/the-marenga/sf-scrapbook-helper/tags";
-    let resp = client.get(url).send().await?;
-
-    let text = resp.text().await?;
-
-    #[derive(Debug, Deserialize)]
-    struct GitTag {
-        name: String,
-    }
-
-    let tags: Vec<GitTag> = serde_json::from_str(&text)?;
-
-    let mut should_update = false;
-    if let Some(newest) = tags.first() {
-        let git_version =
-            semver::Version::parse(newest.name.trim_start_matches('v'))?;
-        let own_version = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
-        should_update = own_version < git_version;
-    }
-    Ok(should_update)
 }
