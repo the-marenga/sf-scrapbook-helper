@@ -1189,8 +1189,8 @@ pub fn update(
             }
 
             if !login_state.pending_sf_imports.is_empty() {
-                let pending: Vec<SFCharIdent> =
-                    login_state.pending_sf_imports.drain(..).collect();
+                let pending =
+                    std::mem::take(&mut login_state.pending_sf_imports);
                 for target in pending {
                     if let Some(entry) = take_entry_for(login_state, &target) {
                         start_import_login(
