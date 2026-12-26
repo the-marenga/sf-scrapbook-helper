@@ -611,7 +611,11 @@ impl AccountActor {
         if waiting && (self.gs.character.mushrooms == 0 || !use_mushroom) {
             return;
         }
-        self.last_attack_attempt = Some(now);
+        // A mushroom-paid attack does not reset the game's next-free-fight
+        // timer, so keep the existing safety timer instead of restarting it.
+        if !use_mushroom {
+            self.last_attack_attempt = Some(now);
+        }
 
         self.status = AccountStatus::Busy(
             if auto { "A Fighting" } else { "Fighting" }.to_string(),
