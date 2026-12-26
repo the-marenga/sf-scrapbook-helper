@@ -2099,7 +2099,22 @@ fn login_entry_modal<'a>(
             )
             .spacing(8)
             .width(Length::Fill);
-            sf = sf.push(modal_or_divider());
+            sf = sf.push(
+                row!(
+                    container(
+                        rule::horizontal(1).style(style::separator_style)
+                    )
+                    .width(Length::Fill),
+                    muted_text("or").size(11),
+                    container(
+                        rule::horizontal(1).style(style::separator_style)
+                    )
+                    .width(Length::Fill),
+                )
+                .spacing(8)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
+            );
             sf = sf.push(header_label("Saved accounts")).push(picker);
             if let Some(name) = sf_loading_name(login_state) {
                 sf = sf.push(loader_row(format!("Logging in as {name}...")));

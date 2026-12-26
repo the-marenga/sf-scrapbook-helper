@@ -10,34 +10,22 @@ pub(crate) fn temp_path_for(path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
-/// Atomically replaces `path` by streaming through `write` into a temporary
-/// file in the same directory, syncing it, and renaming it into place.
-pub fn atomic_write_with<E>(
-    path: &Path,
-    write: impl FnOnce(&mut fs::File) -> Result<(), E>,
-) -> Result<(), E>
-where
-    E: From<io::Error>,
-{
+/// Atomically replaces `path` with `bytes` by writing a temporary file in
+/// the same directory, syncing it, and renaming it into place.
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let tmp = temp_path_for(path);
-    let result: Result<(), E> = (|| {
+    let result = (|| {
         let mut file = fs::File::create(&tmp)?;
-        write(&mut file)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&tmp, path)?;
-        Ok(())
+        fs::rename(&tmp, path)
     })();
 
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result
-}
-
-/// Atomically replaces `path` with `bytes`.
-pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_write_with(path, |file| file.write_all(bytes))
 }
 
 /// Async version of [`atomic_write`].

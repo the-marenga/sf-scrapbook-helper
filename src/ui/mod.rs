@@ -14,7 +14,7 @@ use crate::{
         login::{LoginMessage, LoginState, add_account_modal_content},
         overview::{
             OverviewMessage, OverviewState, account_settings_modal_content,
-            app_bar, settings_button, view_overview,
+            app_bar, view_overview,
         },
         settings::{SettingsMessage, settings_modal_content},
     },
@@ -50,7 +50,10 @@ pub(crate) fn subview_header<'a>(
                 back_button("Accounts", back_message),
                 text(title.into()).size(20),
                 space::horizontal(),
-                settings_button(),
+                button(lucide::settings().size(16.0))
+                    .padding([4, 8])
+                    .style(style::toolbar_button_style)
+                    .on_press(Message::Settings(SettingsMessage::OpenSettings)),
             )
             .spacing(15)
             .align_y(Alignment::Center)

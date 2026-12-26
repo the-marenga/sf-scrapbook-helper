@@ -142,17 +142,13 @@ pub(super) fn spawn_sso_provider(
             provider,
             format!(
                 "Timed out waiting for {} authentication.",
-                sso_provider_name(provider)
+                match provider {
+                    SSOProvider::Google => "Google",
+                    SSOProvider::Steam => "Steam",
+                }
             ),
         );
     });
-}
-
-fn sso_provider_name(provider: SSOProvider) -> &'static str {
-    match provider {
-        SSOProvider::Google => "Google",
-        SSOProvider::Steam => "Steam",
-    }
 }
 
 fn emit_sso_error(
