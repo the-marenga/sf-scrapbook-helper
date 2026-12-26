@@ -376,6 +376,7 @@ mod restore_tests {
             stats: Some(123),
             fetch_date: None,
             class: None,
+        fighter: None,
         }
     }
 

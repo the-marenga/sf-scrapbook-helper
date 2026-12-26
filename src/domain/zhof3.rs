@@ -304,6 +304,7 @@ fn from_columnar(wire: ColumnarZhof) -> Result<ZHofBackup> {
             stats: None,
             fetch_date: None,
             class: None,
+        fighter: None,
         });
     }
     if cursor != wire.equipment_deltas.len() {
@@ -402,6 +403,7 @@ mod tests {
                     stats: None,
                     fetch_date: None,
                     class: None,
+                fighter: None,
                 },
                 CharacterInfo {
                     equipment: vec![item(1, EquipmentSlot::Hat)],
@@ -411,6 +413,7 @@ mod tests {
                     stats: None,
                     fetch_date: None,
                     class: None,
+                fighter: None,
                 },
             ],
             lvl_skipped_accounts: Default::default(),

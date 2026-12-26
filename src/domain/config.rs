@@ -20,6 +20,8 @@ pub struct Config {
     pub auto_fetch_newest: bool,
     #[serde(default)]
     pub auto_poll: bool,
+    #[serde(default = "default_simulation_iterations")]
+    pub simulation_iterations: u32,
     #[serde(default = "default_blacklist_threshhold")]
     pub blacklist_threshold: usize,
 
@@ -35,6 +37,10 @@ fn default_locale() -> CustomFormat {
 
 fn default_blacklist_threshhold() -> usize {
     2
+}
+
+fn default_simulation_iterations() -> u32 {
+    10_000
 }
 
 impl Default for Config {
@@ -56,6 +62,7 @@ impl Default for Config {
             base_name,
             auto_fetch_newest: true,
             auto_poll: false,
+            simulation_iterations: default_simulation_iterations(),
             blacklist_threshold: default_blacklist_threshhold(),
             num_format: default_locale(),
         }
@@ -522,6 +529,7 @@ auto_fetch_newest = true
 "#;
         let config: Config = toml::from_str(legacy).unwrap();
         assert!(!config.auto_poll);
+        assert_eq!(config.simulation_iterations, 10_000);
         assert_eq!(config.blacklist_threshold, 2);
         assert_eq!(config.theme, Theme::CatppuccinMocha);
         assert!(config.accounts.is_empty());

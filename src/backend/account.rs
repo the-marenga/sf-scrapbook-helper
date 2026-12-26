@@ -1,4 +1,8 @@
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use chrono::{DateTime, Local};
 use log::{info, warn};
@@ -11,6 +15,7 @@ use sf_api::{
         unlockables::{EquipmentIdent, ScrapBook},
     },
     session::Session,
+    simulate::Fighter,
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender},
@@ -21,9 +26,13 @@ use super::runtime::RuntimeInput;
 use crate::{
     AccountIdent, AttackTarget, CharacterInfo, ServerID,
     config::CharacterConfig,
+    domain::simulation::{
+        SimJob, SimKey, SimPriority, fighter_fingerprint,
+        fighters_fingerprint, own_fighters,
+    },
     player::{
         AccountInfo, AccountStatus, LureTarget, PlayerAuth, ScrapbookInfo,
-        UnderworldInfo,
+        UnderworldInfo, WinrateState,
     },
 };
 
@@ -36,6 +45,7 @@ pub enum AccountCommand {
     SetMaxLevel(u16),
     SetMaxUndergroundLevel(u16),
     SetMaxAttributes(u32),
+    SetMinWinrate(u8),
     SetAutoBattle(bool),
     SetAutoLure(bool),
     SetBest {
@@ -43,6 +53,14 @@ pub enum AccountCommand {
         underworld: Vec<CharacterInfo>,
     },
     SetAutoPoll(bool),
+    SetSimulationIterations(u32),
+    SetSimulationFocus(bool),
+    SimulationResult {
+        request_id: u64,
+        target_uid: u32,
+        key: SimKey,
+        winrate: u8,
+    },
     SetCrawlActive(bool),
     Logout,
 }
@@ -76,6 +94,20 @@ pub struct AccountInit {
     pub config: CharacterConfig,
     pub auto_poll: bool,
     pub crawl_active: bool,
+    pub simulation_iterations: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CachedWinrate {
+    key: SimKey,
+    value: u8,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PendingSim {
+    request_id: u64,
+    key: SimKey,
+    priority: SimPriority,
 }
 
 struct RuntimeScrapbook {
@@ -83,6 +115,9 @@ struct RuntimeScrapbook {
     best: Vec<AttackTarget>,
     max_level: u16,
     max_attributes: u32,
+    min_winrate: u8,
+    winrates: HashMap<u32, CachedWinrate>,
+    pending_sims: HashMap<u32, PendingSim>,
     blacklist: IntMap<u32, (String, usize)>,
     attack_log: Vec<(DateTime<Local>, AttackTarget, bool)>,
     auto_battle: bool,
@@ -103,6 +138,9 @@ impl RuntimeScrapbook {
             best: Vec::new(),
             max_level: gs.character.level,
             max_attributes,
+            min_winrate: 50,
+            winrates: HashMap::new(),
+            pending_sims: HashMap::new(),
             blacklist: IntMap::default(),
             attack_log: Vec::new(),
             auto_battle: config.auto_battle,
@@ -118,12 +156,59 @@ impl RuntimeScrapbook {
         }
     }
 
-    fn snapshot(&self) -> ScrapbookInfo {
+    fn current_key(
+        target: &AttackTarget,
+        own_fp: u64,
+        iterations: u32,
+    ) -> Option<SimKey> {
+        let target_fighter = target.info.fighter.as_ref()?;
+        Some(SimKey {
+            own_fp,
+            target_fp: fighter_fingerprint(target_fighter),
+            iterations,
+        })
+    }
+
+    fn snapshot(
+        &self,
+        own_fp: Option<u64>,
+        iterations: u32,
+    ) -> ScrapbookInfo {
+        let mut best = Vec::new();
+        let mut winrates = HashMap::new();
+        for target in &self.best {
+            let uid = target.info.uid;
+            let state = own_fp.and_then(|own_fp| {
+                let key = Self::current_key(target, own_fp, iterations)?;
+                if let Some(cached) = self.winrates.get(&uid)
+                    && cached.key == key
+                {
+                    return Some(WinrateState::Ready(cached.value));
+                }
+                if let Some(pending) = self.pending_sims.get(&uid)
+                    && pending.key == key
+                {
+                    return Some(WinrateState::Pending);
+                }
+                None
+            });
+            if let Some(WinrateState::Ready(value)) = state
+                && value < self.min_winrate
+            {
+                continue;
+            }
+            if let Some(state) = state {
+                winrates.insert(uid, state);
+            }
+            best.push(target.clone());
+        }
         ScrapbookInfo {
             items_count: self.scrapbook.items.len(),
-            best: self.best.clone(),
+            best,
             max_level: self.max_level,
             max_attributes: self.max_attributes,
+            min_winrate: self.min_winrate,
+            winrates,
             attack_log: self.attack_log.clone(),
             auto_battle: self.auto_battle,
         }
@@ -181,6 +266,11 @@ struct AccountActor {
     underworld_info: Option<RuntimeUnderworld>,
     auto_poll: bool,
     crawl_active: bool,
+    focused: bool,
+    simulation_iterations: u32,
+    next_sim_request: u64,
+    own_fighter: Option<(u64, Arc<Vec<Fighter>>)>,
+    last_gs_refresh: Instant,
     events: UnboundedSender<RuntimeInput>,
 }
 
@@ -201,6 +291,11 @@ impl AccountActor {
             underworld_info,
             auto_poll: init.auto_poll,
             crawl_active: init.crawl_active,
+            focused: false,
+            simulation_iterations: init.simulation_iterations,
+            next_sim_request: 0,
+            own_fighter: None,
+            last_gs_refresh: Instant::now(),
             events,
         }
     }
@@ -229,10 +324,12 @@ impl AccountActor {
             total_attributes,
             total_players: self.gs.hall_of_fames.players_total,
             next_free_fight: self.gs.arena.next_free_fight,
-            scrapbook_info: self
-                .scrapbook_info
-                .as_ref()
-                .map(RuntimeScrapbook::snapshot),
+            scrapbook_info: self.scrapbook_info.as_ref().map(|info| {
+                info.snapshot(
+                    self.own_fighter.as_ref().map(|(fp, _)| *fp),
+                    self.simulation_iterations,
+                )
+            }),
             underworld_info: self
                 .underworld_info
                 .as_ref()
@@ -255,6 +352,173 @@ impl AccountActor {
                 .as_ref()
                 .map(|u| u.max_level),
         }
+    }
+
+    fn ensure_own_fighter(&mut self) -> Option<(u64, Arc<Vec<Fighter>>)> {
+        if self.own_fighter.is_none() {
+            let fighters = own_fighters(&self.gs);
+            let fingerprint = fighters_fingerprint(&fighters);
+            self.own_fighter = Some((fingerprint, Arc::new(fighters)));
+        }
+        self.own_fighter.clone()
+    }
+
+    fn invalidate_own_fighter(&mut self) {
+        self.own_fighter = None;
+        if self.focused {
+            self.schedule_focused_simulations();
+        }
+    }
+
+    fn request_simulation(
+        &mut self,
+        target_uid: u32,
+        key: SimKey,
+        own: Arc<Vec<Fighter>>,
+        target: Arc<Fighter>,
+        priority: SimPriority,
+    ) {
+        self.next_sim_request = self.next_sim_request.wrapping_add(1);
+        let request_id = self.next_sim_request;
+        if let Some(si) = &mut self.scrapbook_info {
+            si.pending_sims.insert(
+                target_uid,
+                PendingSim {
+                    request_id,
+                    key,
+                    priority,
+                },
+            );
+        }
+        let _ = self.events.send(RuntimeInput::SimulationRequest(SimJob {
+            ident: self.ident,
+            request_id,
+            target_uid,
+            key,
+            priority,
+            own,
+            target,
+        }));
+    }
+
+    fn schedule_focused_simulations(&mut self) {
+        if !self.focused {
+            return;
+        }
+        let Some((own_fp, own)) = self.ensure_own_fighter() else {
+            return;
+        };
+        let iterations = self.simulation_iterations;
+        let mut requests = Vec::new();
+        if let Some(si) = &self.scrapbook_info {
+            for target in &si.best {
+                let Some(target_fighter) = target.info.fighter.as_ref().cloned()
+                else {
+                    continue;
+                };
+                let uid = target.info.uid;
+                let key = SimKey {
+                    own_fp,
+                    target_fp: fighter_fingerprint(&target_fighter),
+                    iterations,
+                };
+                if si
+                    .winrates
+                    .get(&uid)
+                    .is_some_and(|cached| cached.key == key)
+                {
+                    continue;
+                }
+                if let Some(pending) = si.pending_sims.get(&uid)
+                    && pending.key == key
+                    && pending.priority == SimPriority::Focused
+                {
+                    continue;
+                }
+                requests.push((uid, key, target_fighter));
+            }
+        }
+        for (uid, key, target_fighter) in requests {
+            self.request_simulation(
+                uid,
+                key,
+                own.clone(),
+                target_fighter,
+                SimPriority::Focused,
+            );
+        }
+    }
+
+    fn pick_auto_battle_target(&mut self) -> Option<AttackTarget> {
+        let min_winrate =
+            self.scrapbook_info.as_ref().map(|si| si.min_winrate)?;
+        if min_winrate == 0 {
+            return ready_fresh_target(
+                &self.scrapbook_info.as_ref()?.best,
+                |a| a.is_old(),
+            );
+        }
+        let total_len = self.scrapbook_info.as_ref()?.best.len();
+        let fresh_len = self
+            .scrapbook_info
+            .as_ref()?
+            .best
+            .iter()
+            .filter(|a| !a.is_old())
+            .count();
+        if total_len == 0 || (fresh_len as f32 / total_len as f32) < 0.9 {
+            return None;
+        }
+        let (own_fp, own) = self.ensure_own_fighter()?;
+        let iterations = self.simulation_iterations;
+        let mut attack = None;
+        let mut request = None;
+        {
+            let Some(si) = &self.scrapbook_info else {
+                return None;
+            };
+            for target in si.best.iter().filter(|a| !a.is_old()) {
+                let uid = target.info.uid;
+                let Some(target_fighter) = target.info.fighter.as_ref().cloned()
+                else {
+                    continue;
+                };
+                let key = SimKey {
+                    own_fp,
+                    target_fp: fighter_fingerprint(&target_fighter),
+                    iterations,
+                };
+                if let Some(cached) = si.winrates.get(&uid)
+                    && cached.key == key
+                {
+                    if cached.value >= min_winrate {
+                        attack = Some(target.clone());
+                        break;
+                    }
+                    continue;
+                }
+                if let Some(pending) = si.pending_sims.get(&uid)
+                    && pending.key == key
+                {
+                    break;
+                }
+                request = Some((uid, key, target_fighter));
+                break;
+            }
+        }
+        if let Some(target) = attack {
+            return Some(target);
+        }
+        if let Some((uid, key, target_fighter)) = request {
+            self.request_simulation(
+                uid,
+                key,
+                own,
+                target_fighter,
+                SimPriority::Background,
+            );
+        }
+        None
     }
 
     fn emit_snapshot(&self) {
@@ -285,6 +549,8 @@ impl AccountActor {
                             sleep(Duration::from_secs(attempt)).await;
                         }
                         self.gs = new_gs;
+                        self.own_fighter = None;
+                        self.last_gs_refresh = Instant::now();
                         self.status =
                             AccountStatus::Busy("Waiting".to_string());
                         self.emit_snapshot();
@@ -340,6 +606,8 @@ impl AccountActor {
             self.emit_snapshot();
             return;
         }
+        self.last_gs_refresh = Instant::now();
+        self.invalidate_own_fighter();
 
         let won = self
             .gs
@@ -402,6 +670,8 @@ impl AccountActor {
             self.emit_snapshot();
             return;
         }
+        self.last_gs_refresh = Instant::now();
+        self.invalidate_own_fighter();
 
         let (won, underworld) = (
             self.gs
@@ -440,6 +710,8 @@ impl AccountActor {
             self.relog("poll state update failed").await;
             return;
         }
+        self.last_gs_refresh = Instant::now();
+        self.invalidate_own_fighter();
         let underworld = self.gs.underworld.clone();
         if let (Some(ui), Some(underworld)) =
             (&mut self.underworld_info, underworld)
@@ -450,21 +722,46 @@ impl AccountActor {
         self.emit_snapshot();
     }
 
+    async fn refresh_own_state(&mut self) {
+        if !self.is_idle() {
+            return;
+        }
+        self.status = AccountStatus::Busy("Updating".to_string());
+        self.emit_snapshot();
+        let resp = match self.session.send_command(&Command::Update).await {
+            Ok(resp) => resp,
+            Err(_) => {
+                self.relog("winrate refresh failed").await;
+                return;
+            }
+        };
+        if let Err(error) = self.gs.update(resp) {
+            self.status = AccountStatus::FatalError(error.to_string());
+            self.emit_snapshot();
+            return;
+        }
+        self.last_gs_refresh = Instant::now();
+        self.invalidate_own_fighter();
+        self.status = AccountStatus::Idle;
+        self.emit_snapshot();
+    }
+
     async fn try_auto_battle(&mut self) {
         if !self.is_idle() || !self.crawl_active {
             return;
         }
-        let Some(si) = &self.scrapbook_info else {
-            return;
-        };
-        if !si.auto_battle {
+        if !self
+            .scrapbook_info
+            .as_ref()
+            .is_some_and(|si| si.auto_battle)
+        {
             return;
         }
         let next = self.gs.arena.next_free_fight.unwrap_or_default();
         if next > Local::now() + Duration::from_millis(200) {
             return;
         }
-        let Some(target) = ready_fresh_target(&si.best, |a| a.is_old()) else {
+        let Some(target) = self.pick_auto_battle_target() else {
             return;
         };
         self.attack(target, true).await;
@@ -577,6 +874,12 @@ pub(super) async fn run_account(
                             actor.emit_criteria();
                         }
                     }
+                    AccountCommand::SetMinWinrate(value) => {
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.min_winrate = value.clamp(0, 100);
+                            actor.emit_snapshot();
+                        }
+                    }
                     AccountCommand::SetAutoBattle(state) => {
                         if let Some(si) = &mut actor.scrapbook_info {
                             si.auto_battle = state;
@@ -611,10 +914,62 @@ pub(super) async fn run_account(
                         if let Some(ui) = &mut actor.underworld_info {
                             ui.best = underworld;
                         }
+                        actor.schedule_focused_simulations();
                         actor.emit_snapshot();
                     }
                     AccountCommand::SetAutoPoll(enabled) => {
                         actor.auto_poll = enabled;
+                    }
+                    AccountCommand::SetSimulationIterations(iterations) => {
+                        actor.simulation_iterations =
+                            iterations.clamp(1_000, 50_000);
+                        if let Some(si) = &mut actor.scrapbook_info {
+                            si.pending_sims.clear();
+                            si.winrates.retain(|_, cached| {
+                                cached.key.iterations
+                                    == actor.simulation_iterations
+                            });
+                        }
+                        actor.schedule_focused_simulations();
+                        actor.emit_snapshot();
+                    }
+                    AccountCommand::SetSimulationFocus(focused) => {
+                        actor.focused = focused;
+                        if focused {
+                            if !actor.auto_poll
+                                && actor.last_gs_refresh.elapsed()
+                                    >= Duration::from_secs(300)
+                            {
+                                actor.refresh_own_state().await;
+                            }
+                            actor.schedule_focused_simulations();
+                        } else if let Some(si) = &mut actor.scrapbook_info {
+                            si.pending_sims.retain(|_, pending| {
+                                pending.priority == SimPriority::Background
+                            });
+                        }
+                        actor.emit_snapshot();
+                    }
+                    AccountCommand::SimulationResult {
+                        request_id,
+                        target_uid,
+                        key,
+                        winrate,
+                    } => {
+                        if let Some(si) = &mut actor.scrapbook_info
+                            && let Some(pending) =
+                                si.pending_sims.get(&target_uid).copied()
+                            && pending.request_id == request_id
+                            && pending.key == key
+                        {
+                            si.pending_sims.remove(&target_uid);
+                            si.winrates.insert(
+                                target_uid,
+                                CachedWinrate { key, value: winrate },
+                            );
+                        }
+                        actor.emit_snapshot();
+                        actor.try_auto_battle().await;
                     }
                     AccountCommand::SetCrawlActive(active) => {
                         actor.crawl_active = active;

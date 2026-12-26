@@ -242,6 +242,7 @@ pub(super) async fn finish_login(
             config: char_config,
             auto_poll: false,
             crawl_active: false,
+            simulation_iterations: 0,
         })));
         Ok::<usize, SFError>(total_pages)
     }

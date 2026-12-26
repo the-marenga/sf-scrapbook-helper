@@ -37,6 +37,10 @@ pub enum Message {
         ident: AccountIdent,
         max: u32,
     },
+    PlayerSetMinWinrate {
+        ident: AccountIdent,
+        value: u8,
+    },
     PlayerAttack {
         ident: AccountIdent,
         target: AttackTarget,
@@ -82,6 +86,7 @@ pub fn update(
                 ident: player,
                 page,
             };
+            rt.send(Command::SetFocusedAccount(Some(player)));
         }
         Message::ShowPlayer { ident } => {
             if servers.get_ident(&ident).is_none() {
@@ -93,6 +98,7 @@ pub fn update(
                 ident,
                 page: AccountPage::Scrapbook,
             };
+            rt.send(Command::SetFocusedAccount(Some(ident)));
             rt.send(Command::RefreshRanking(ident));
         }
         Message::SetCrawlerSettings { open } => {
@@ -117,6 +123,12 @@ pub fn update(
             rt.send(Command::Account {
                 ident,
                 command: AccountCommand::SetMaxAttributes(max),
+            });
+        }
+        Message::PlayerSetMinWinrate { ident, value } => {
+            rt.send(Command::Account {
+                ident,
+                command: AccountCommand::SetMinWinrate(value),
             });
         }
         Message::PlayerAttack { ident, target } => {

@@ -93,9 +93,28 @@ pub fn update(
 
             let tp = (tp as usize).div_ceil(PER_PAGE);
             let id = server.ident.id;
+            let settings = match &server.crawling {
+                CrawlingStatus::Crawling { view } => Some((
+                    view.order,
+                    view.min_level,
+                    view.max_level,
+                    view.only_in_guild,
+                )),
+                _ => None,
+            };
 
             return Task::perform(
-                async move { Box::new(restore_backup(None, tp).await) },
+                async move {
+                    let mut job = restore_backup(None, tp).await;
+                    if let Some((order, min, max, only_in_guild)) = settings {
+                        job.que.order = order;
+                        job.que.min_level = min;
+                        job.que.max_level = max;
+                        job.que.only_in_guild = only_in_guild;
+                        order.apply_order(&mut job.que.todo_pages);
+                    }
+                    Box::new(job)
+                },
                 move |res| {
                     AppMessage::Crawling(Message::ResetCrawling {
                         server: id,

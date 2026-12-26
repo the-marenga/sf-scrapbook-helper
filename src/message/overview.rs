@@ -74,6 +74,7 @@ pub fn update(
         Message::ViewOverview => {
             *state = OverviewState::default();
             *view = View::Overview;
+            rt.send(Command::SetFocusedAccount(None));
         }
         Message::SetOverviewSelected { keys, val } => {
             if !matches!(view, View::Overview) {

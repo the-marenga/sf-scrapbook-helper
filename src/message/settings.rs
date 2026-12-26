@@ -12,6 +12,7 @@ pub enum Message {
     SetBlacklistThr(usize),
     SetAutoFetch(bool),
     SetAutoPoll(bool),
+    SetSimulationIterations(u32),
     OpenSettings,
     CloseSettings,
     ChangeTheme(Theme),
@@ -52,6 +53,13 @@ pub fn update(
             config.auto_poll = new_val;
             config.save();
             rt.send(Command::SetAutoPoll(new_val));
+        }
+        Message::SetSimulationIterations(nv) => {
+            config.simulation_iterations = nv.clamp(1_000, 50_000);
+            config.save();
+            rt.send(Command::SetSimulationIterations(
+                config.simulation_iterations,
+            ));
         }
         Message::OpenSettings => {
             overview.settings_open = true;

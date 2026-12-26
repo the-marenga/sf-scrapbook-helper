@@ -182,7 +182,7 @@ pub fn view_underworld<'a>(
     }
 
     let sidebar = container(sidebar)
-        .width(Length::Fixed(230.0))
+        .width(Length::Fixed(220.0))
         .height(Length::Fill)
         .align_y(Alignment::Start);
 

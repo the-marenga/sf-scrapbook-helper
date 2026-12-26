@@ -1001,6 +1001,24 @@ fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
     .spacing(4)
     .align_y(Alignment::Center);
 
+    let simulation_iterations = number_input(
+        &config.simulation_iterations,
+        1_000..=50_000u32,
+        |v| Message::Settings(SettingsMessage::SetSimulationIterations(v)),
+    )
+    .step(1_000);
+    let simulation_iterations = row!(
+        text("Simulation iterations").size(12),
+        help_icon(
+            "Number of simulated fights per target when estimating winrate. Higher values are more accurate but take longer."
+        ),
+        space::horizontal(),
+        simulation_iterations,
+    )
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+
     let blacklist_threshold =
         number_input(&config.blacklist_threshold, 0..=10, |v| {
             Message::Settings(SettingsMessage::SetBlacklistThr(v))
@@ -1033,6 +1051,7 @@ fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
             theme_row,
             auto_fetch_hof,
             auto_poll,
+            simulation_iterations,
             blacklist_threshold,
         )
         .spacing(12)

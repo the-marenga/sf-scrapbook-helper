@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fmt::Write as _,
     hash::{Hash, Hasher},
     sync::{Arc, Mutex},
@@ -26,6 +26,7 @@ use crate::{
         crawl_queue::CrawlJobState,
         hof::{HofIndex, SharedHof},
         ranking::{calc_per_player_count, find_best},
+        simulation::{SimJob, SimKey, simulate_winrate},
     },
     message::{AccountMessage, CrawlingMessage, LoginMessage},
     player::{AccountInfo, PlayerAuth},
@@ -152,6 +153,8 @@ pub enum Command {
         command: CrawlCommand,
     },
     SetAutoPoll(bool),
+    SetSimulationIterations(u32),
+    SetFocusedAccount(Option<AccountIdent>),
     SetBlacklistThreshold(usize),
     SetPreferenceByName {
         server: ServerID,
@@ -171,6 +174,14 @@ pub(super) enum RuntimeInput {
     },
     SessionReleased {
         session: Box<Session>,
+    },
+    SimulationRequest(SimJob),
+    SimulationDone {
+        ident: AccountIdent,
+        request_id: u64,
+        target_uid: u32,
+        key: SimKey,
+        winrate: u8,
     },
     Crawl(CrawlEvent),
     Ranked(RankedUpdate),
@@ -204,6 +215,7 @@ struct RuntimeParts {
     import_store: ImportStore,
     blacklist_threshold: usize,
     auto_poll: bool,
+    simulation_iterations: u32,
 }
 
 #[derive(Clone)]
@@ -229,6 +241,7 @@ impl Hash for RuntimeKey {
 pub fn start_runtime(
     blacklist_threshold: usize,
     auto_poll: bool,
+    simulation_iterations: u32,
 ) -> (RuntimeHandle, RuntimeKey) {
     let (command_tx, commands) = unbounded_channel();
     let (input_tx, inputs) = unbounded_channel();
@@ -243,6 +256,7 @@ pub fn start_runtime(
         import_store: ImportStore::default(),
         blacklist_threshold,
         auto_poll,
+        simulation_iterations,
     };
     let key = RuntimeKey {
         parts: Arc::new(Mutex::new(Some(parts))),
@@ -419,6 +433,11 @@ struct Runtime {
     import_store: ImportStore,
     blacklist_threshold: usize,
     auto_poll: bool,
+    simulation_iterations: u32,
+    focused_account: Option<AccountIdent>,
+    simulation_high: VecDeque<SimJob>,
+    simulation_low: VecDeque<SimJob>,
+    simulation_active: usize,
     accounts: HashMap<AccountIdent, UnboundedSender<AccountCommand>>,
     account_servers: HashMap<AccountIdent, ServerID>,
     criteria: HashMap<AccountIdent, AccountCriteria>,
@@ -443,6 +462,11 @@ impl Runtime {
             import_store: parts.import_store,
             blacklist_threshold: parts.blacklist_threshold,
             auto_poll: parts.auto_poll,
+            simulation_iterations: parts.simulation_iterations,
+            focused_account: None,
+            simulation_high: VecDeque::new(),
+            simulation_low: VecDeque::new(),
+            simulation_active: 0,
             accounts: HashMap::new(),
             account_servers: HashMap::new(),
             criteria: HashMap::new(),
@@ -529,6 +553,38 @@ impl Runtime {
     fn rank_accounts_on_server(&mut self, server: ServerID, force: bool) {
         for ident in self.accounts_on_server(server) {
             self.rank_account(ident, force);
+        }
+    }
+
+    fn dispatch_simulations(&mut self) {
+        const MAX_SIMULATION_WORKERS: usize = 2;
+        while self.simulation_active < MAX_SIMULATION_WORKERS {
+            let job = self
+                .simulation_high
+                .pop_front()
+                .or_else(|| self.simulation_low.pop_front());
+            let Some(job) = job else {
+                break;
+            };
+            if !self.accounts.contains_key(&job.ident) {
+                continue;
+            }
+            self.simulation_active += 1;
+            let input_tx = self.input_tx.clone();
+            tokio::task::spawn_blocking(move || {
+                let winrate = simulate_winrate(
+                    &job.own,
+                    &job.target,
+                    job.key.iterations,
+                );
+                let _ = input_tx.send(RuntimeInput::SimulationDone {
+                    ident: job.ident,
+                    request_id: job.request_id,
+                    target_uid: job.target_uid,
+                    key: job.key,
+                    winrate,
+                });
+            });
         }
     }
 
@@ -740,13 +796,25 @@ impl Runtime {
                 let mut init = *init;
                 let ident = init.ident;
                 init.auto_poll = self.auto_poll;
+                init.simulation_iterations = self.simulation_iterations;
                 init.crawl_active = self.crawlers.contains_key(&init.server_id);
                 let (tx, rx) = unbounded_channel();
                 self.accounts.insert(ident, tx);
                 self.account_servers.insert(ident, init.server_id);
                 tokio::spawn(run_account(init, rx, self.input_tx.clone()));
+                if self.focused_account == Some(ident) {
+                    self.send_account(
+                        ident,
+                        AccountCommand::SetSimulationFocus(true),
+                    );
+                }
             }
             Command::RemoveAccount(ident) => {
+                if self.focused_account == Some(ident) {
+                    self.focused_account = None;
+                }
+                self.simulation_high.retain(|job| job.ident != ident);
+                self.simulation_low.retain(|job| job.ident != ident);
                 if let Some(tx) = self.accounts.remove(&ident) {
                     let _ = tx.send(AccountCommand::Logout);
                 }
@@ -817,6 +885,36 @@ impl Runtime {
                     self.send_account(
                         ident,
                         AccountCommand::SetAutoPoll(enabled),
+                    );
+                }
+            }
+            Command::SetSimulationIterations(iterations) => {
+                self.simulation_iterations = iterations;
+                self.simulation_high.clear();
+                self.simulation_low.clear();
+                for ident in self.accounts.keys().copied().collect::<Vec<_>>() {
+                    self.send_account(
+                        ident,
+                        AccountCommand::SetSimulationIterations(iterations),
+                    );
+                }
+            }
+            Command::SetFocusedAccount(focused) => {
+                if self.focused_account == focused {
+                    return;
+                }
+                let previous = std::mem::replace(&mut self.focused_account, focused);
+                self.simulation_high.clear();
+                if let Some(previous) = previous {
+                    self.send_account(
+                        previous,
+                        AccountCommand::SetSimulationFocus(false),
+                    );
+                }
+                if let Some(focused) = focused {
+                    self.send_account(
+                        focused,
+                        AccountCommand::SetSimulationFocus(true),
                     );
                 }
             }
@@ -905,6 +1003,45 @@ impl Runtime {
                 messages.push(Message::Login(LoginMessage::ImportEntryAdded(
                     entry,
                 )));
+            }
+            RuntimeInput::SimulationRequest(job) => {
+                if !self.accounts.contains_key(&job.ident) {
+                    return;
+                }
+                if job.priority == crate::domain::simulation::SimPriority::Focused
+                    && self.focused_account != Some(job.ident)
+                {
+                    return;
+                }
+                match job.priority {
+                    crate::domain::simulation::SimPriority::Focused => {
+                        self.simulation_high.push_back(job);
+                    }
+                    crate::domain::simulation::SimPriority::Background => {
+                        self.simulation_low.push_back(job);
+                    }
+                }
+            }
+            RuntimeInput::SimulationDone {
+                ident,
+                request_id,
+                target_uid,
+                key,
+                winrate,
+            } => {
+                self.simulation_active =
+                    self.simulation_active.saturating_sub(1);
+                if self.accounts.contains_key(&ident) {
+                    self.send_account(
+                        ident,
+                        AccountCommand::SimulationResult {
+                            request_id,
+                            target_uid,
+                            key,
+                            winrate,
+                        },
+                    );
+                }
             }
             RuntimeInput::Crawl(event) => match event {
                 CrawlEvent::HofBatch {
@@ -1006,6 +1143,7 @@ where
             }
         }
 
+        runtime.dispatch_simulations();
         for message in messages {
             if output.send(message).await.is_err() {
                 return;
@@ -1065,6 +1203,7 @@ mod tests {
             stats: Some(100),
             fetch_date: fresh.then(|| Utc::now().date_naive()),
             class: Some(Class::Warrior),
+        fighter: None,
         }
     }
 
@@ -1079,6 +1218,7 @@ mod tests {
             import_store: ImportStore::default(),
             blacklist_threshold: threshold,
             auto_poll: false,
+            simulation_iterations: 10_000,
         })
     }
 

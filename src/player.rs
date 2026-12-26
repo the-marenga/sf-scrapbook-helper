@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use chrono::{DateTime, Local};
 use sf_api::{gamestate::underworld::Underworld, session::PWHash};
 
@@ -55,8 +57,16 @@ pub struct ScrapbookInfo {
     pub best: Vec<AttackTarget>,
     pub max_level: u16,
     pub max_attributes: u32,
+    pub min_winrate: u8,
+    pub winrates: HashMap<u32, WinrateState>,
     pub attack_log: Vec<(DateTime<Local>, AttackTarget, bool)>,
     pub auto_battle: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WinrateState {
+    Pending,
+    Ready(u8),
 }
 
 impl AccountInfo {

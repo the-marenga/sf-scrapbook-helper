@@ -127,6 +127,7 @@ mod tests {
             stats: Some(stats),
             fetch_date: None,
             class: None,
+        fighter: None,
         }
     }
 

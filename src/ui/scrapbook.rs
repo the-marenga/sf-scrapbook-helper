@@ -19,7 +19,7 @@ use crate::{
     ClassImages,
     config::Config,
     message::{AccountMessage, Message},
-    player::{AccountInfo, AccountStatus},
+    player::{AccountInfo, AccountStatus, WinrateState},
     server::ServerInfo,
 };
 
@@ -132,6 +132,26 @@ pub fn view_scrapbook<'a>(
         .align_y(Alignment::Center),
     );
 
+    let min_winrate = number_input(&si.min_winrate, 0..=100u8, move |value| {
+        Message::Account(AccountMessage::PlayerSetMinWinrate {
+            ident: aid,
+            value,
+        })
+    })
+    .step(5);
+    sidebar = sidebar.push(
+        row!(
+            text("Min winrate %").size(12),
+            help_icon(
+                "Only show and auto-attack targets with at least this winrate."
+            ),
+            space::horizontal(),
+            min_winrate,
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    );
+
     sidebar = sidebar
         .push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(
@@ -208,12 +228,12 @@ pub fn view_scrapbook<'a>(
     }
 
     let sidebar = container(sidebar)
-        .width(Length::Fixed(230.0))
+        .width(Length::Fixed(220.0))
         .height(Length::Fill)
         .align_y(Alignment::Start);
 
     let table: Element<'a, Message> = if si.best.is_empty() {
-        container(muted_text("No target data yet.").size(12))
+        container(muted_text("No targets match the current filters.").size(12))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(Horizontal::Center)
@@ -223,27 +243,39 @@ pub fn view_scrapbook<'a>(
     } else {
         let header = container(
             row!(
-                centered_cell(44.0, table_header_label("")),
+                centered_cell(40.0, table_header_label("")),
                 centered_cell(
-                    44.0,
+                    38.0,
                     tip(table_header_label("Class"), "Character class"),
                 ),
                 centered_cell(
-                    58.0,
+                    54.0,
                     tip(
                         table_header_label("Missing"),
                         "Scrapbook items this target is missing",
                     ),
                 ),
                 centered_cell(
-                    52.0,
+                    48.0,
                     tip(table_header_label("Level"), "Character level"),
                 ),
                 centered_cell(
-                    84.0,
+                    78.0,
                     tip(
                         table_header_label("Attributes"),
                         "Total attributes of the target",
+                    ),
+                ),
+                centered_cell(
+                    60.0,
+                    tip(
+                        table_header_label("Winrate"),
+                        format!(
+                            "Estimated chance to win an arena fight over {} simulated fights.",
+                            config
+                                .simulation_iterations
+                                .to_formatted_string(&config.num_format)
+                        ),
                     ),
                 ),
                 container(tip(
@@ -281,20 +313,64 @@ pub fn view_scrapbook<'a>(
                 .stats
                 .map(|value| value.to_formatted_string(&config.num_format))
                 .unwrap_or_else(|| "???".to_string());
+            let winrate_cell: Element<'a, Message> =
+                match si.winrates.get(&target.info.uid) {
+                    Some(WinrateState::Ready(value)) => centered_cell(
+                        60.0,
+                        tip(
+                            text(format!("{value}%")).size(12),
+                            format!(
+                                "Estimated winrate: {value}% over {} simulated fights.",
+                                config
+                                    .simulation_iterations
+                                    .to_formatted_string(&config.num_format)
+                            ),
+                        ),
+                    ),
+                    Some(WinrateState::Pending) => centered_cell(
+                        60.0,
+                        tip(
+                            lucide::loader_circle().size(13.0).style(
+                                |theme: &Theme| text::Style {
+                                    color: Some(
+                                        theme
+                                            .extended_palette()
+                                            .primary
+                                            .base
+                                            .color
+                                    ),
+                                }
+                            ),
+                            "Simulating fights...",
+                        ),
+                    ),
+                    None => {
+                        let hint = if target.info.fighter.is_none() {
+                            "Target combat data is not available yet."
+                        } else {
+                            "Winrate not simulated yet."
+                        };
+                        centered_cell(
+                            60.0,
+                            tip(muted_text("—").size(12), hint),
+                        )
+                    }
+                };
             body = body.push(
                 container(
                     row!(
-                        centered_cell(44.0, attack),
-                        class_cell(target.info.class, images, 44.0),
+                        centered_cell(40.0, attack),
+                        class_cell(target.info.class, images, 38.0),
                         centered_cell(
-                            58.0,
+                            54.0,
                             text(target.missing.to_string()).size(12),
                         ),
                         centered_cell(
-                            52.0,
+                            48.0,
                             text(target.info.level.to_string()).size(12),
                         ),
-                        centered_cell(84.0, text(attributes).size(12)),
+                        centered_cell(78.0, text(attributes).size(12)),
+                        winrate_cell,
                         container(text(&target.info.name).size(12))
                             .width(Length::Fill),
                     )

@@ -412,16 +412,17 @@ impl CrawlJobState {
     }
 
     /// Apply restored job data to an existing live job, preserving the live
-    /// queue settings (`min_level`, `max_level`, `only_in_guild`,
-    /// `lvl_skipped_accounts`, `self_init`) and runtime state such as threads
-    /// and the crawler handle, matching the previous ResetCrawling behavior.
+    /// queue settings (`order`, `min_level`, `max_level`, `only_in_guild`,
+    /// `self_init`) and runtime state such as the crawler handle, while
+    /// replacing job data and clearing derived skip/progress state.
     pub fn apply_restore(&mut self, restored: CrawlJobState) {
         self.que.que_id = restored.que.que_id;
         self.que.todo_accounts = restored.que.todo_accounts;
         self.que.todo_pages = restored.que.todo_pages;
         self.que.invalid_accounts = restored.que.invalid_accounts;
         self.que.invalid_pages = restored.que.invalid_pages;
-        self.que.order = restored.que.order;
+        self.que.order.apply_order(&mut self.que.todo_pages);
+        self.que.lvl_skipped_accounts.clear();
         self.que.guild_skipped_accounts.clear();
         self.que.in_flight_pages = Vec::new();
         self.que.in_flight_accounts = Default::default();
@@ -477,6 +478,7 @@ mod tests {
             stats: Some(100),
             fetch_date: None,
             class: None,
+        fighter: None,
         }
     }
 
@@ -766,6 +768,7 @@ mod tests {
     #[test]
     fn apply_restore_preserves_live_settings_and_replaces_job_data() {
         let mut live_que = queue_with(vec![], names(&["live"]));
+        live_que.order = CrawlingOrder::BottomUp;
         live_que.min_level = 30;
         live_que.max_level = 90;
         live_que.only_in_guild = true;
@@ -796,13 +799,13 @@ mod tests {
 
         live.apply_restore(restored);
 
-        // Restored fields.
+        // Restored job data.
         assert_eq!(live.que.que_id, restored_id);
         assert_eq!(live.que.todo_accounts, names(&["restored"]));
         assert_eq!(live.que.todo_pages, vec![4, 5]);
         assert_eq!(live.que.invalid_pages, vec![9]);
         assert_eq!(live.que.invalid_accounts, names(&["bad"]));
-        assert_eq!(live.que.order, CrawlingOrder::TopDown);
+        assert!(live.que.lvl_skipped_accounts.is_empty());
         assert!(live.que.guild_skipped_accounts.is_empty());
         assert!(live.que.in_flight_pages.is_empty());
         assert!(live.que.in_flight_accounts.is_empty());
@@ -812,13 +815,10 @@ mod tests {
         assert!(live.last_update >= old_update);
 
         // Live settings preserved.
+        assert_eq!(live.que.order, CrawlingOrder::BottomUp);
         assert_eq!(live.que.min_level, 30);
         assert_eq!(live.que.max_level, 90);
         assert!(live.que.only_in_guild);
         assert!(live.que.self_init);
-        assert_eq!(
-            live.que.lvl_skipped_accounts.get(&20).unwrap(),
-            &names(&["kept"])
-        );
     }
 }
