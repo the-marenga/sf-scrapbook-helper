@@ -78,6 +78,7 @@ mod tests {
                 stats: None,
                 fetch_date: None,
                 class: None,
+                fighter: None,
             },
         );
         let job = CrawlJobState::new(que, hof);

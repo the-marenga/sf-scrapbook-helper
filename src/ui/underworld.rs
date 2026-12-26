@@ -1,11 +1,17 @@
 use iced::{
-    Alignment, Element, Length,
+    Alignment, Element, Length, Theme,
     alignment::Horizontal,
-    widget::{Image, button, checkbox, column, row, scrollable, space, text},
+    widget::{
+        button, checkbox, column, container, row, rule, scrollable, space, text,
+    },
 };
 use iced_aw::number_input;
+use iced_fonts::lucide;
 
-use super::view_crawling;
+use super::{
+    account_page_message, class_cell, fixed_cell, help_icon, muted_text,
+    stat_row, style, table_action_button, table_header_label, tip,
+};
 use crate::{
     ClassImages,
     config::Config,
@@ -21,178 +27,256 @@ pub fn view_underworld<'a>(
     images: &'a ClassImages,
 ) -> Element<'a, Message> {
     match &player.status {
-        AccountStatus::LoggingIn => return text("Loggin in").size(20).into(),
+        AccountStatus::LoggingIn => {
+            return account_page_message("Logging in...", false);
+        }
         AccountStatus::Idle | AccountStatus::Busy(_) => {}
         AccountStatus::FatalError(err) => {
-            return text(format!("Error: {err}")).size(20).into();
+            return account_page_message(format!("Error: {err}"), true);
         }
         AccountStatus::LoggingInAgain => {
-            return text("Logging in player again".to_string()).size(20).into();
+            return account_page_message("Logging in again...", false);
         }
     }
 
     let Some(info) = &player.underworld_info else {
-        return text("Underworld not unlocked yet".to_string())
-            .size(20)
-            .into();
+        return account_page_message(
+            "Underworld is not unlocked for this account.", false,
+        );
     };
 
-    let mut left_col = column!().align_x(Alignment::Center).spacing(10);
-    left_col = left_col.push(row!(
-        text("Lured Today:").width(Length::FillPortion(1)),
-        text(format!("{}/5", info.underworld.lured_today))
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Right),
-    ));
+    let aid = player.ident;
+    let mut sidebar = column!().spacing(10).width(Length::Fill);
 
+    sidebar = sidebar.push(super::crawler_panel(server, config));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
+
+    sidebar = sidebar.push(stat_row(
+        "Lured today",
+        format!("{}/5", info.underworld.lured_today),
+    ));
     let souls = info.underworld.souls_current;
     let souls_limit = info.underworld.souls_limit;
-
-    left_col = left_col.push(row!(
-        text("Souls Filled:").width(Length::FillPortion(1)),
-        text(format!(
-            "{:.0}%",
-            (souls as f32 / (souls_limit.max(1)) as f32) * 100.0
-        ))
-        .width(Length::FillPortion(1))
-        .align_x(Horizontal::Right),
+    sidebar = sidebar.push(stat_row(
+        "Souls filled",
+        format!("{:.0}%", (souls as f32 / souls_limit.max(1) as f32) * 100.0),
     ));
-
-    let avg_lvl = info
+    let avg_level = info
         .underworld
         .units
         .as_array()
         .iter()
-        .map(|a| a.level as u64)
+        .map(|unit| unit.level as u64)
         .sum::<u64>() as f32
         / 3.0;
-    left_col = left_col.push(row!(
-        text("Avg Unit Level:").width(Length::FillPortion(1)),
-        text(format!("{:.0}", avg_lvl))
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Right),
-    ));
-    let aid = player.ident;
-    let max_lvl = number_input(&info.max_level, 0..=9999, move |nv| {
+    sidebar =
+        sidebar.push(stat_row("Avg unit level", format!("{avg_level:.0}")));
+
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(muted_text("Lure filter").size(11));
+    let max_lvl = number_input(&info.max_level, 0..=9999, move |lvl| {
         Message::Account(AccountMessage::PlayerSetMaxUndergroundLvl {
             ident: aid,
-            lvl: nv,
+            lvl,
         })
     });
-    let max_lvl = row!(text("Max Level:"), space::horizontal(), max_lvl)
-        .align_y(Alignment::Center);
-    left_col = left_col.push(max_lvl);
-    left_col = left_col.push(
-        checkbox(info.auto_lure)
-            .label("Auto Lure")
-            .on_toggle(|a| {
-                Message::Account(AccountMessage::AutoLure {
-                    ident: player.ident,
-                    state: a,
-                })
-            })
-            .size(20),
+    sidebar = sidebar.push(
+        row!(
+            text("Max level").size(12),
+            help_icon(
+                "Only include lure targets whose level is at most this value."
+            ),
+            space::horizontal(),
+            max_lvl,
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
     );
-    left_col = left_col.push(button("Copy Targets").on_press(
-        Message::Account(AccountMessage::CopyBestLures {
-            ident: player.ident,
-        }),
+
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(
+        row!(
+            checkbox(info.auto_lure)
+                .label("Auto-lure")
+                .on_toggle(|state| {
+                    Message::Account(AccountMessage::AutoLure {
+                        ident: player.ident,
+                        state,
+                    })
+                }),
+            help_icon(
+                "Automatically lures a fresh target from the list while daily lures remain."
+            ),
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    );
+    sidebar = sidebar.push(tip(
+        button(text("Copy best lures").size(12))
+            .padding([5, 10])
+            .style(style::toolbar_button_style)
+            .on_press(Message::Account(AccountMessage::CopyBestLures {
+                ident: player.ident,
+            })),
+        "Copy the ranked list of lure targets to the clipboard.",
     ));
 
     if !info.attack_log.is_empty() {
-        let mut log = column!().padding(5).spacing(5);
-
+        sidebar =
+            sidebar.push(rule::horizontal(1).style(style::separator_style));
+        sidebar = sidebar.push(muted_text("Recent lures").size(11));
+        let mut log = column!().spacing(3).width(Length::Fill);
         for (time, target, won) in info.attack_log.iter().rev() {
-            let time = text(format!("{}", time.time().format("%H:%M")));
-            let target = text(target);
-            let row = button(row!(target, space::horizontal(), time)).style(
-                match won {
-                    true => button::success,
-                    false => button::danger,
-                },
+            let icon = if *won {
+                lucide::check()
+                    .size(12.0)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().success.base.color,
+                        ),
+                    })
+            } else {
+                lucide::x().size(12.0).style(|theme: &Theme| text::Style {
+                    color: Some(theme.extended_palette().danger.base.color),
+                })
+            };
+            log = log.push(
+                row!(
+                    icon,
+                    text(target.as_str()).size(12),
+                    space::horizontal(),
+                    muted_text(time.time().format("%H:%M").to_string())
+                        .size(11),
+                )
+                .spacing(6)
+                .align_y(Alignment::Center)
+                .width(Length::Fill),
             );
-            log = log.push(row.padding(5));
         }
-
-        left_col = left_col.push(scrollable(log).height(Length::Fixed(200.0)));
+        sidebar = sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
     }
 
-    left_col = left_col.push(space::vertical());
-    left_col = left_col.push(view_crawling(server, config));
+    let sidebar = container(sidebar)
+        .width(Length::Fixed(220.0))
+        .height(Length::Fill)
+        .align_y(Alignment::Start);
 
-    let mut name_bar = column!();
-    name_bar = name_bar.push(row!(
-        text("")
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Center),
-        text("Level")
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Center),
-        text("Items")
-            .width(Length::FillPortion(1))
-            .align_x(Horizontal::Center),
-        text("Name")
-            .width(Length::FillPortion(3))
-            .align_x(Horizontal::Left),
-    ));
-    let name_bar = scrollable(name_bar);
+    let lure_limit_reached = info.underworld.lured_today >= 5;
+    let table: Element<'a, Message> = if info.best.is_empty() {
+        container(muted_text("No lure targets yet.").size(12))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(Horizontal::Center)
+            .align_y(Alignment::Center)
+            .style(style::card_style)
+            .into()
+    } else {
+        let header = container(
+            row!(
+                fixed_cell(44.0, table_header_label("")),
+                fixed_cell(
+                    44.0,
+                    tip(table_header_label("Class"), "Character class"),
+                ),
+                fixed_cell(
+                    52.0,
+                    tip(table_header_label("Level"), "Character level"),
+                ),
+                fixed_cell(
+                    56.0,
+                    tip(
+                        table_header_label("Items"),
+                        "Equipment items carried by the target",
+                    ),
+                ),
+                container(tip(table_header_label("Name"), "Character name",))
+                    .width(Length::Fill),
+            )
+            .spacing(6)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+        )
+        .padding([8, 10])
+        .style(style::table_header_style)
+        .width(Length::Fill);
 
-    let mut target_list = column!().spacing(10);
-    for v in &info.best {
-        let mut target_ident = row!()
-            .align_y(Alignment::Start)
-            .spacing(5)
-            .width(Length::FillPortion(3));
-
-        if let Some(class) = v.class
-            && config.show_class_icons
-            && let Some(handle) = images.get_handle(class)
-        {
-            let img = Image::new(handle)
-                .width(Length::FillPortion(1))
-                .content_fit(iced::ContentFit::ScaleDown);
-            target_ident = target_ident.push(img);
+        let mut body = column!().width(Length::Fill);
+        for (index, target) in info.best.iter().enumerate() {
+            if index > 0 {
+                body = body
+                    .push(rule::horizontal(1).style(style::separator_style));
+            }
+            let lure_icon = lucide::ghost().size(14.0);
+            let lure = if lure_limit_reached {
+                tip(
+                    button(lure_icon)
+                        .padding([4, 7])
+                        .style(style::table_action_button_style),
+                    "Daily lure limit reached",
+                )
+            } else {
+                tip(
+                    table_action_button(
+                        lure_icon,
+                        Message::Account(AccountMessage::PlayerLure {
+                            ident: player.ident,
+                            target: LureTarget {
+                                uid: target.uid,
+                                name: target.name.clone(),
+                            },
+                        }),
+                    ),
+                    "Lure",
+                )
+            };
+            body = body.push(
+                container(
+                    row!(
+                        fixed_cell(44.0, lure),
+                        class_cell(target.class, images, 44.0),
+                        fixed_cell(
+                            52.0,
+                            text(target.level.to_string()).size(12),
+                        ),
+                        fixed_cell(
+                            56.0,
+                            text(target.equipment.len().to_string()).size(12),
+                        ),
+                        container(text(&target.name).size(12))
+                            .width(Length::Fill),
+                    )
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .padding([6, 10])
+                .width(Length::Fill)
+                .style(style::row_style(
+                    index % 2 == 1,
+                    false,
+                    false,
+                )),
+            );
         }
-        target_ident = target_ident.push(
-            text(&v.name)
-                .width(Length::FillPortion(15))
-                .align_x(Horizontal::Left),
-        );
 
-        target_list = target_list.push(row!(
-            column!(button("Lure").on_press_maybe(
-                if info.underworld.lured_today >= 5 {
-                    None
-                } else {
-                    Some(Message::Account(AccountMessage::PlayerLure {
-                        ident: player.ident,
-                        target: LureTarget {
-                            uid: v.uid,
-                            name: v.name.clone(),
-                        },
-                    }))
-                }
-            ))
-            .align_x(Alignment::Center)
-            .width(Length::FillPortion(1)),
-            text(v.level)
-                .width(Length::FillPortion(1))
-                .align_x(Horizontal::Center),
-            text(v.equipment.len())
-                .width(Length::FillPortion(1))
-                .align_x(Horizontal::Center),
-            target_ident
-        ));
-    }
-    let target_list = scrollable(target_list);
-    let right_col = column!(name_bar, target_list).spacing(10);
+        container(
+            column![
+                header,
+                rule::horizontal(1).style(style::separator_style),
+                scrollable(body).height(Length::Fill).width(Length::Fill),
+            ]
+            .height(Length::Fill)
+            .width(Length::Fill),
+        )
+        .style(style::card_style)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
+    };
 
-    row!(
-        left_col.width(Length::Fixed(200.0)),
-        right_col.width(Length::Fill)
-    )
-    .padding(15)
-    .height(Length::Fill)
-    .align_y(Alignment::Start)
-    .into()
+    row!(sidebar, table)
+        .spacing(16)
+        .height(Length::Fill)
+        .width(Length::Fill)
+        .into()
 }

@@ -45,10 +45,8 @@ async fn fetch_latest_version(
     let resp = github_get(client, RELEASES_LATEST_URL).await?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         let resp = github_get(client, TAGS_URL).await?.error_for_status()?;
-        let tags: Vec<Tag> = resp
-            .json()
-            .await
-            .context("parse GitHub tags response")?;
+        let tags: Vec<Tag> =
+            resp.json().await.context("parse GitHub tags response")?;
         return latest_tag_version(tags.into_iter().map(|tag| tag.name))
             .context("GitHub returned no valid release tags");
     }

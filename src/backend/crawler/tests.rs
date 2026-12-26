@@ -135,33 +135,24 @@ fn character(name: &str, uid: u32) -> CharacterInfo {
         stats: Some(123),
         fetch_date: None,
         class: None,
+        fighter: None,
     }
 }
 
-fn start_service(
-    job: CrawlJobState,
-    threads: usize,
-    transport: Arc<FakeTransport>,
-) -> Harness {
+fn start_service(job: CrawlJobState, transport: Arc<FakeTransport>) -> Harness {
     start_service_with_login(
         job,
-        threads,
         Box::pin(async move { Ok(transport as Arc<dyn CrawlTransport>) }),
     )
 }
 
-fn start_service_with_login(
-    job: CrawlJobState,
-    threads: usize,
-    login: LoginFuture,
-) -> Harness {
+fn start_service_with_login(job: CrawlJobState, login: LoginFuture) -> Harness {
     let (commands, command_rx) = unbounded_channel();
     let (events_tx, events) = unbounded_channel();
     let (progress_tx, progress) = watch::channel(None);
     let join = tokio::spawn(run_crawler_service(
         server_id(),
         job,
-        threads,
         login,
         command_rx,
         events_tx,
@@ -233,7 +224,7 @@ async fn service_crawls_characters_batches_hof_and_reports_progress() {
 
     let job = job_with(&["Alice"], &[]);
     let hof = job.hof.clone();
-    let mut h = start_service(job, 2, transport);
+    let mut h = start_service(job, transport);
     collect_until_finished(&mut h.events).await;
     assert_eq!(hof.read().unwrap().player_info.len(), 1);
     assert!(
@@ -276,7 +267,7 @@ async fn rate_limit_failure_requeues_and_retries_transparently() {
 
     let job = job_with(&["RateLimited"], &[]);
     let hof = job.hof.clone();
-    let mut h = start_service(job, 1, transport);
+    let mut h = start_service(job, transport);
     collect_until_finished(&mut h.events).await;
     assert_eq!(hof.read().unwrap().player_info.len(), 1);
     assert!(
@@ -327,7 +318,7 @@ async fn ten_generic_failures_trigger_relog_and_recover_failed_actions() {
         &[],
     );
     let hof = job.hof.clone();
-    let mut h = start_service(job, 1, transport);
+    let mut h = start_service(job, transport);
     collect_until_finished(&mut h.events).await;
     assert_eq!(hof.read().unwrap().player_info.len(), 10);
     assert_eq!(relog_count.load(Ordering::SeqCst), 1);
@@ -361,7 +352,7 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
         .lvl_skipped_accounts
         .insert(5, vec!["low".to_string()]);
     let job_hof = initial_job.hof.clone();
-    let mut h = start_service(initial_job, 1, transport);
+    let mut h = start_service(initial_job, transport);
 
     h.command()
         .send(CrawlCommand::SetMinMax { min: 20, max: 100 })
@@ -429,7 +420,7 @@ async fn service_initializes_todo_pages_and_crawls_page_players() {
     let mut job = job_with(&[], &[]);
     job.que.self_init = true;
     let hof = job.hof.clone();
-    let mut h = start_service(job, 2, transport);
+    let mut h = start_service(job, transport);
     collect_until_finished(&mut h.events).await;
     assert_eq!(hof.read().unwrap().player_info.len(), 1);
     assert!(
@@ -471,7 +462,7 @@ async fn missing_character_result_is_reported_in_read_model() {
 
     let job = job_with(&["missing", "good"], &[]);
     let hof = job.hof.clone();
-    let mut h = start_service(job, 1, transport);
+    let mut h = start_service(job, transport);
     collect_until_finished(&mut h.events).await;
     assert_eq!(hof.read().unwrap().player_info.len(), 1);
     assert!(
@@ -511,7 +502,7 @@ async fn save_backup_command_emits_result_event() {
         relog_count: Arc::new(AtomicUsize::new(0)),
     });
 
-    let mut h = start_service(job_with(&["saved"], &[]), 1, transport);
+    let mut h = start_service(job_with(&["saved"], &[]), transport);
     h.command()
         .send(CrawlCommand::SaveBackup(ident.clone()))
         .unwrap();
@@ -535,36 +526,6 @@ async fn save_backup_command_emits_result_event() {
 }
 
 #[tokio::test]
-async fn worker_pool_resize_starts_and_retires_idle_workers() {
-    let transport: Arc<dyn CrawlTransport> = Arc::new(FakeTransport {
-        pages: 0,
-        page_handler: FakeTransport::no_pages(),
-        char_handler: Arc::new(|_, _| Ok(None)),
-        page_calls: Arc::new(AtomicUsize::new(0)),
-        char_calls: Arc::new(AtomicUsize::new(0)),
-        relog_count: Arc::new(AtomicUsize::new(0)),
-    });
-    let (events, _rx) = unbounded_channel();
-    let mut pool = WorkerPool::new(0);
-    pool.set_target(3, Some(&transport), Some(&events));
-    assert_eq!(pool.workers.len(), 3);
-    assert_eq!(pool.idle.len(), 3);
-
-    pool.set_target(1, Some(&transport), Some(&events));
-    assert_eq!(pool.workers.len(), 1);
-    assert_eq!(pool.idle.len(), 1);
-
-    pool.set_target(2, Some(&transport), Some(&events));
-    assert_eq!(pool.workers.len(), 2);
-    assert_eq!(pool.idle.len(), 2);
-
-    pool.stop_all();
-    assert!(pool.workers.is_empty());
-    assert!(pool.idle.is_empty());
-    assert!(!pool.has_busy());
-}
-
-#[tokio::test]
 async fn login_failure_emits_failed_event_and_stops() {
     let (commands, command_rx) = unbounded_channel();
     let (events_tx, mut events) = unbounded_channel();
@@ -575,7 +536,6 @@ async fn login_failure_emits_failed_event_and_stops() {
     let join = tokio::spawn(run_crawler_service(
         server_id(),
         job_with(&[], &[]),
-        1,
         login,
         command_rx,
         events_tx,

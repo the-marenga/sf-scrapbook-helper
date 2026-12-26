@@ -2,17 +2,22 @@ use std::collections::HashSet;
 
 use iced::Task;
 use log::error;
-use sf_api::{session::PWHash, sso::SSOProvider};
+use sf_api::{
+    session::{PWHash, ServerConnection},
+    sso::{SSOProvider, ServerLookup},
+};
 
 use super::Message as AppMessage;
 use crate::{
-    View,
+    AttemptID, View,
     backend::{Command, ImportEntry, ImportID, RuntimeHandle},
     backup::{get_newest_backup, restore_backup},
-    config::{CharacterConfig, Config, SFAccCharacter, SFCharIdent},
+    config::{
+        AccountConfig, CharacterConfig, Config, SFAccCharacter, SFCharIdent,
+    },
     login::{
-        LoginState, SSOIdent, SSOLogin, SSOLoginStatus, SSOStatus,
-        prepare_login,
+        ImportAttempt, ImportSelection, LoginState, ModalAttempt, SSOIdent,
+        SSOLogin, SSOLoginStatus, SSOStatus, ServerOption, prepare_login,
     },
     server::{CrawlingStatus, ServerIdent, Servers},
     *,
@@ -20,14 +25,33 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    ViewLogin,
+    ViewAddAccount,
+    CloseAddAccount,
+    SelectSfAccount(String),
+    SelectServer(String),
+    LoadServers,
+    ServersLoaded(Result<Vec<ServerOption>, String>),
+    ToggleImportEntry {
+        id: ImportID,
+        selected: bool,
+    },
+    SetAllImportEntries {
+        selected: bool,
+    },
+    ApplyImportSelection,
+    BackToLogin,
+    LoginSaved {
+        server_id: ServerID,
+        name: String,
+    },
+    DiscardImport {
+        id: ImportID,
+    },
     LoginNameInputChange(String),
     LoginPWInputChange(String),
-    LoginServerChange(String),
     LoginSFSubmit,
     LoginRegularSubmit,
     LoginViewChanged(LoginType),
-    RememberMe(bool),
     Login {
         account: AccountConfig,
         auto_login: bool,
@@ -37,10 +61,14 @@ pub enum Message {
         total_pages: usize,
         auth: PlayerAuth,
         remember: bool,
+        server_url: String,
+        name: String,
+        attempt: Option<AttemptID>,
     },
     LoggininFailure {
         ident: AccountIdent,
         error: String,
+        attempt: Option<AttemptID>,
     },
     SSOLoginSuccess {
         name: String,
@@ -48,10 +76,12 @@ pub enum Message {
         entries: Vec<ImportEntry>,
         remember: bool,
         auto_login: bool,
+        attempt: Option<AttemptID>,
     },
     SSOLoginFailure {
         name: String,
         error: String,
+        attempt: Option<AttemptID>,
     },
     SSOSuccess {
         auth_name: String,
@@ -87,6 +117,7 @@ fn char_config_for(
         .unwrap_or_default()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start_sf_login(
     login_state: &mut LoginState,
     rt: &RuntimeHandle,
@@ -94,24 +125,247 @@ fn start_sf_login(
     pwhash: PWHash,
     remember: bool,
     auto_login: bool,
-) {
+    attempt: Option<AttemptID>,
+) -> bool {
     let ident = SSOIdent::SF(name.clone());
-    login_state.login_typ = LoginType::SSOAccounts;
-    if login_state.active_sso.iter().any(
+    if let Some(existing) = login_state.active_sso.iter_mut().find(
         |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
     ) {
-        return;
+        if matches!(existing.status, SSOLoginStatus::Loading) {
+            return false;
+        }
+        existing.status = SSOLoginStatus::Loading;
+        existing.entries.clear();
+    } else {
+        login_state.active_sso.push(SSOLogin {
+            ident,
+            status: SSOLoginStatus::Loading,
+            entries: vec![],
+        });
     }
-    login_state.active_sso.push(SSOLogin {
-        ident,
-        status: SSOLoginStatus::Loading,
-    });
     rt.send(Command::LoginSf {
         name,
         pwhash,
         remember,
         auto_login,
+        attempt,
     });
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_import_login(
+    entry: ImportEntry,
+    login_state: &mut LoginState,
+    servers: &mut Servers,
+    config: &Config,
+    view: &mut View,
+    rt: &RuntimeHandle,
+    auto_login: bool,
+) {
+    let id = entry.id;
+    login_state.imported_entries.insert(id);
+    let char_config = char_config_for(config, entry.name(), entry.server());
+    if let Some(target) = prepare_login(
+        login_state,
+        servers,
+        view,
+        entry.name(),
+        entry.server(),
+        auto_login,
+    ) {
+        rt.send(Command::LoginImported {
+            import_id: id,
+            ident: target.ident,
+            server_id: target.server_id,
+            server_url: target.server_url,
+            name: target.name,
+            char_config,
+            attempt: None,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_modal_import_login(
+    attempt_id: AttemptID,
+    entry: &ImportEntry,
+    login_state: &mut LoginState,
+    config: &Config,
+    rt: &RuntimeHandle,
+) {
+    let server_ident = ServerIdent::new(entry.server());
+    let ident = AccountIdent {
+        server_id: server_ident.id,
+        account: AccountID::new(),
+    };
+    let name = entry.name().trim().to_lowercase();
+    let char_config = char_config_for(config, &name, &server_ident.url);
+    rt.send(Command::LoginImported {
+        import_id: entry.id,
+        ident,
+        server_id: server_ident.id,
+        server_url: server_ident.url,
+        name,
+        char_config,
+        attempt: Some(attempt_id),
+    });
+    login_state.import_attempts.push(ImportAttempt {
+        id: attempt_id,
+        import_id: entry.id,
+    });
+}
+
+fn focus_first_field() -> Task<AppMessage> {
+    iced::widget::operation::focus(crate::login::ADD_ACCOUNT_USERNAME_ID)
+}
+
+fn start_server_fetch(login_state: &mut LoginState) -> Task<AppMessage> {
+    login_state.server_list_loading = true;
+    login_state.server_list_error = None;
+    Task::perform(
+        async {
+            match ServerLookup::fetch().await {
+                Ok(lookup) => {
+                    let mut options: Vec<ServerOption> = lookup
+                        .all()
+                        .into_iter()
+                        .map(|url| {
+                            let host = url
+                                .host_str()
+                                .map(str::to_string)
+                                .unwrap_or_else(|| url.as_str().to_string());
+                            ServerOption::new(host)
+                        })
+                        .collect();
+                    options.sort_by_key(|option| {
+                        let code = crate::get_server_code(&option.url);
+                        let split = code
+                            .find(|c: char| c.is_ascii_digit())
+                            .unwrap_or(code.len());
+                        (
+                            code[..split].to_string(),
+                            code[split..].parse::<u32>().unwrap_or(0),
+                            code,
+                        )
+                    });
+                    options.dedup_by(|a, b| a.url == b.url);
+                    if options.is_empty() {
+                        Err("No servers returned".to_string())
+                    } else {
+                        Ok(options)
+                    }
+                }
+                Err(err) => Err(err.to_string()),
+            }
+        },
+        |result| AppMessage::Login(Message::ServersLoaded(result)),
+    )
+}
+
+fn cached_entry_for(
+    login_state: &LoginState,
+    ident: &SFCharIdent,
+) -> Option<ImportEntry> {
+    let server_id = ServerIdent::new(&ident.server).id;
+    login_state.active_sso.iter().find_map(|sso| {
+        if !matches!(sso.status, SSOLoginStatus::Success) {
+            return None;
+        }
+        sso.entries
+            .iter()
+            .find(|entry| {
+                !login_state.imported_entries.contains(&entry.id)
+                    && ServerIdent::new(&entry.ident.server).id == server_id
+                    && entry
+                        .ident
+                        .name
+                        .trim()
+                        .eq_ignore_ascii_case(ident.name.trim())
+            })
+            .cloned()
+    })
+}
+
+fn persist_sf_characters(
+    config: &mut Config,
+    sso_name: &str,
+    password: &PWHash,
+    remember: bool,
+    idents: &[SFCharIdent],
+) {
+    let existing_idx = config.accounts.iter().position(|acc| {
+        matches!(
+            acc,
+            AccountConfig::SF { name, .. }
+                if name.trim().eq_ignore_ascii_case(sso_name.trim())
+        )
+    });
+    if !remember && existing_idx.is_none() {
+        return;
+    }
+
+    let mut merged: Vec<SFAccCharacter> = existing_idx
+        .and_then(|idx| match &config.accounts[idx] {
+            AccountConfig::SF { characters, .. } => Some(characters.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+
+    for ident in idents {
+        let server_id = ServerIdent::new(&ident.server).id;
+        if let Some(existing) = merged.iter_mut().find(|character| {
+            ServerIdent::new(&character.ident.server).id == server_id
+                && character
+                    .ident
+                    .name
+                    .trim()
+                    .eq_ignore_ascii_case(ident.name.trim())
+        }) {
+            existing.ident = ident.clone();
+        } else {
+            merged.push(SFAccCharacter {
+                config: CharacterConfig::default(),
+                ident: ident.clone(),
+            });
+        }
+    }
+
+    config.remember_sf_account(sso_name.to_string(), password.clone(), merged);
+    config.save();
+}
+
+fn register_account(
+    servers: &mut Servers,
+    ident: AccountIdent,
+    server_url: &str,
+    name: &str,
+) -> bool {
+    let server_ident = ServerIdent::new(server_url);
+    let Some(connection) = ServerConnection::new(&server_ident.url) else {
+        return false;
+    };
+    let server = servers.get_or_insert_default(server_ident, connection);
+    server
+        .accounts
+        .entry(ident.account)
+        .or_insert_with(|| AccountInfo::new(name, ident));
+    true
+}
+
+fn cancel_modal_attempts(login_state: &mut LoginState) {
+    if let Some(ModalAttempt::Sf { name, .. }) =
+        login_state.add_account_attempt.take()
+    {
+        login_state.active_sso.retain(|sso| {
+            !(matches!(
+                &sso.ident,
+                SSOIdent::SF(s)
+                    if s.trim().eq_ignore_ascii_case(name.trim())
+            ) && matches!(sso.status, SSOLoginStatus::Loading))
+        });
+    }
+    login_state.import_attempts.clear();
 }
 
 pub fn update(
@@ -123,45 +377,380 @@ pub fn update(
     message: Message,
 ) -> Task<AppMessage> {
     match message {
-        Message::ViewLogin => *view = View::Login,
-        Message::LoginNameInputChange(a) => login_state.name = a,
-        Message::LoginPWInputChange(a) => login_state.password = a,
-        Message::LoginServerChange(a) => login_state.server = a,
-        Message::LoginSFSubmit => {
-            start_sf_login(
-                login_state,
-                rt,
-                login_state.name.clone(),
-                PWHash::new(&login_state.password),
-                login_state.remember_me,
-                false,
-            );
-        }
-        Message::LoginRegularSubmit => {
-            let pw_hash = PWHash::new(&login_state.password.clone());
-            let char_config =
-                char_config_for(config, &login_state.name, &login_state.server);
-            let name = login_state.name.clone();
-            let server = login_state.server.clone();
-            if let Some(target) =
-                prepare_login(login_state, servers, view, &name, &server, false)
+        Message::ViewAddAccount => {
+            cancel_modal_attempts(login_state);
+            login_state.add_account_open = true;
+            login_state.login_typ = LoginType::SFAccount;
+            login_state.selected_sf = None;
+            login_state.import_select = None;
+            login_state.error = None;
+            if login_state.server_options.is_empty()
+                && !login_state.server_list_loading
             {
-                rt.send(Command::LoginRegular {
-                    ident: target.ident,
-                    server_id: target.server_id,
-                    server_url: target.server_url,
-                    username: target.username,
-                    name: target.name,
-                    pw_hash,
-                    remember: login_state.remember_me,
-                    char_config,
-                });
+                return Task::batch(vec![
+                    start_server_fetch(login_state),
+                    focus_first_field(),
+                ]);
+            }
+            return focus_first_field();
+        }
+        Message::LoadServers => {
+            return start_server_fetch(login_state);
+        }
+        Message::ServersLoaded(result) => {
+            login_state.server_list_loading = false;
+            match result {
+                Ok(options) => {
+                    login_state.server_combo =
+                        iced::widget::combo_box::State::new(options.clone());
+                    login_state.server_options = options;
+                    login_state.server_list_error = None;
+                }
+                Err(error) => {
+                    login_state.server_list_error = Some(error);
+                }
             }
         }
-        Message::LoginViewChanged(a) => {
-            login_state.login_typ = a;
+        Message::SelectServer(server) => {
+            login_state.server = server;
+            login_state.error = None;
         }
-        Message::RememberMe(val) => login_state.remember_me = val,
+        Message::CloseAddAccount => {
+            cancel_modal_attempts(login_state);
+            login_state.add_account_open = false;
+            login_state.import_select = None;
+            login_state.selected_sf = None;
+            login_state.error = None;
+            login_state.password.clear();
+        }
+        Message::SelectSfAccount(name) => {
+            login_state.login_typ = LoginType::SFAccount;
+            login_state.pending_sf_import = None;
+            login_state.selected_sf = Some(name.clone());
+            login_state.import_select = None;
+            login_state.error = None;
+
+            let Some((account_name, pw_hash)) =
+                config.accounts.iter().find_map(|acc| match acc {
+                    AccountConfig::SF {
+                        name: stored,
+                        pw_hash,
+                        ..
+                    } if stored.trim().eq_ignore_ascii_case(name.trim()) => {
+                        Some((stored.clone(), pw_hash.clone()))
+                    }
+                    _ => None,
+                })
+            else {
+                return Task::none();
+            };
+
+            let existing = login_state
+                .active_sso
+                .iter()
+                .find(|sso| {
+                    matches!(
+                        &sso.ident,
+                        SSOIdent::SF(s)
+                            if s.trim().eq_ignore_ascii_case(account_name.trim())
+                    )
+                })
+                .map(|sso| (sso.status, sso.entries.clone()));
+            if let Some((status, entries)) = existing {
+                match status {
+                    SSOLoginStatus::Loading => return Task::none(),
+                    SSOLoginStatus::Success => {
+                        login_state.import_select = Some(ImportSelection::new(
+                            account_name,
+                            Some(pw_hash),
+                            true,
+                            entries,
+                            &login_state.imported_entries,
+                        ));
+                        return Task::none();
+                    }
+                }
+            }
+
+            let attempt = login_state.next_attempt_id();
+            if start_sf_login(
+                login_state,
+                rt,
+                account_name.clone(),
+                pw_hash,
+                true,
+                false,
+                Some(attempt),
+            ) {
+                login_state.add_account_attempt = Some(ModalAttempt::Sf {
+                    id: attempt,
+                    name: account_name,
+                });
+            } else {
+                login_state.error =
+                    Some("Login already in progress".to_string());
+            }
+        }
+        Message::ToggleImportEntry { id, selected } => {
+            if let Some(selection) = login_state.import_select.as_mut() {
+                selection.toggle(id, selected, &login_state.imported_entries);
+            }
+        }
+        Message::SetAllImportEntries { selected } => {
+            let available: Vec<ImportID> = login_state
+                .import_select
+                .as_ref()
+                .map(|selection| {
+                    selection
+                        .entries
+                        .iter()
+                        .filter(|entry| {
+                            !login_state.imported_entries.contains(&entry.id)
+                                && !selection.pending.contains(&entry.id)
+                                && !selection.errors.contains_key(&entry.id)
+                        })
+                        .map(|entry| entry.id)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(selection) = login_state.import_select.as_mut() {
+                if selected {
+                    selection.selected.extend(available);
+                } else {
+                    for id in available {
+                        selection.selected.remove(&id);
+                    }
+                }
+            }
+        }
+        Message::BackToLogin => {
+            cancel_modal_attempts(login_state);
+            login_state.import_select = None;
+            login_state.error = None;
+            if matches!(
+                login_state.login_typ,
+                LoginType::SFAccount | LoginType::Regular
+            ) {
+                return focus_first_field();
+            }
+        }
+        Message::ApplyImportSelection => {
+            let Some(mut selection) = login_state.import_select.take() else {
+                return Task::none();
+            };
+            let entries_to_start: Vec<ImportEntry> = selection
+                .entries
+                .iter()
+                .filter(|entry| {
+                    selection.selected.contains(&entry.id)
+                        && !selection.pending.contains(&entry.id)
+                        && !login_state.imported_entries.contains(&entry.id)
+                })
+                .cloned()
+                .collect();
+            for entry in entries_to_start {
+                let attempt_id = login_state.next_attempt_id();
+                selection.pending.insert(entry.id);
+                selection.errors.remove(&entry.id);
+                if let Some(pos) = login_state
+                    .import_que
+                    .iter()
+                    .position(|queued| queued.id == entry.id)
+                {
+                    login_state.import_que.remove(pos);
+                }
+                start_modal_import_login(
+                    attempt_id, &entry, login_state, config, rt,
+                );
+            }
+            login_state.import_select = Some(selection);
+        }
+        Message::LoginSaved { server_id, name } => {
+            let lower = name.trim().to_lowercase();
+            let regular = config.accounts.iter().find_map(|acc| match acc {
+                AccountConfig::Regular {
+                    name,
+                    pw_hash,
+                    server,
+                    config: char_config,
+                    ..
+                } if ServerIdent::new(server).id == server_id
+                    && name.trim().to_lowercase() == lower =>
+                {
+                    Some((
+                        name.clone(),
+                        pw_hash.clone(),
+                        server.clone(),
+                        char_config.clone(),
+                    ))
+                }
+                _ => None,
+            });
+            if let Some((name, pw_hash, server, char_config)) = regular {
+                if let Some(target) = prepare_login(
+                    login_state, servers, view, &name, &server, false,
+                ) {
+                    rt.send(Command::LoginRegular {
+                        ident: target.ident,
+                        server_id: target.server_id,
+                        server_url: target.server_url,
+                        username: target.username,
+                        name: target.name,
+                        pw_hash,
+                        remember: false,
+                        char_config,
+                        attempt: None,
+                    });
+                }
+                return Task::none();
+            }
+
+            let sf_char = config.accounts.iter().find_map(|acc| {
+                let AccountConfig::SF {
+                    name: master,
+                    pw_hash,
+                    characters,
+                } = acc
+                else {
+                    return None;
+                };
+                characters.iter().find_map(|character| {
+                    (ServerIdent::new(&character.ident.server).id == server_id
+                        && character.ident.name.trim().to_lowercase() == lower)
+                        .then(|| {
+                            (
+                                master.clone(),
+                                pw_hash.clone(),
+                                character.ident.clone(),
+                            )
+                        })
+                })
+            });
+            if let Some((master, pw_hash, ident)) = sf_char {
+                if let Some(id) = login_state.import_id_for(&ident) {
+                    if let Some(entry) = login_state.take_import_entry(id) {
+                        start_import_login(
+                            entry, login_state, servers, config, view, rt,
+                            false,
+                        );
+                    }
+                } else if let Some(entry) =
+                    cached_entry_for(login_state, &ident)
+                {
+                    start_import_login(
+                        entry, login_state, servers, config, view, rt, false,
+                    );
+                } else {
+                    login_state.pending_sf_import = Some(ident);
+                    let _ = start_sf_login(
+                        login_state, rt, master, pw_hash, false, false, None,
+                    );
+                }
+            }
+        }
+        Message::DiscardImport { id } => {
+            _ = login_state.take_import_entry(id);
+        }
+        Message::LoginNameInputChange(a) => {
+            login_state.name = a;
+            login_state.error = None;
+        }
+        Message::LoginPWInputChange(a) => {
+            login_state.password = a;
+            login_state.error = None;
+        }
+        Message::LoginSFSubmit => {
+            login_state.pending_sf_import = None;
+            login_state.import_select = None;
+            login_state.selected_sf = None;
+            let name = login_state.name.trim().to_string();
+            if name.is_empty() || login_state.password.is_empty() {
+                login_state.error =
+                    Some("Enter username and password".to_string());
+                return Task::none();
+            }
+            login_state.error = None;
+            login_state.name = name.clone();
+            let attempt = login_state.next_attempt_id();
+            if start_sf_login(
+                login_state,
+                rt,
+                name.clone(),
+                PWHash::new(&login_state.password),
+                true,
+                false,
+                Some(attempt),
+            ) {
+                login_state.add_account_attempt =
+                    Some(ModalAttempt::Sf { id: attempt, name });
+            } else {
+                login_state.error =
+                    Some("Login already in progress".to_string());
+            }
+        }
+        Message::LoginRegularSubmit => {
+            login_state.import_select = None;
+            login_state.selected_sf = None;
+            login_state.error = None;
+            let username = login_state.name.trim().to_string();
+            let server = login_state.server.trim().to_string();
+            let password = login_state.password.clone();
+            if username.is_empty() || password.is_empty() {
+                login_state.error =
+                    Some("Enter username and password".to_string());
+                return Task::none();
+            }
+            if server.is_empty() {
+                login_state.error = Some("Select a server".to_string());
+                return Task::none();
+            }
+            if ServerConnection::new(&server).is_none() {
+                login_state.error = Some("Invalid Server URL".to_string());
+                return Task::none();
+            }
+            let server_ident = ServerIdent::new(&server);
+            let name: String =
+                username.chars().map(|c| c.to_ascii_lowercase()).collect();
+            if servers.0.get(&server_ident.id).is_some_and(|entry| {
+                entry.accounts.values().any(|acc| acc.name == name)
+            }) {
+                login_state.error =
+                    Some("Account is already added".to_string());
+                return Task::none();
+            }
+            let pw_hash = PWHash::new(&password);
+            let char_config = char_config_for(config, &name, &server_ident.url);
+            let account_id = AccountID::new();
+            let ident = AccountIdent {
+                server_id: server_ident.id,
+                account: account_id,
+            };
+            let attempt = login_state.next_attempt_id();
+            login_state.add_account_attempt =
+                Some(ModalAttempt::Regular { id: attempt, ident });
+            login_state.name = username.clone();
+            rt.send(Command::LoginRegular {
+                ident,
+                server_id: server_ident.id,
+                server_url: server_ident.url,
+                username,
+                name,
+                pw_hash,
+                remember: true,
+                char_config,
+                attempt: Some(attempt),
+            });
+        }
+        Message::LoginViewChanged(a) => {
+            if login_state.add_account_attempt.is_some() {
+                return Task::none();
+            }
+            login_state.login_typ = a;
+            login_state.error = None;
+            if matches!(a, LoginType::SFAccount | LoginType::Regular) {
+                return focus_first_field();
+            }
+        }
         Message::Login {
             account,
             auto_login,
@@ -185,12 +774,14 @@ pub fn update(
                         pw_hash,
                         remember: false,
                         char_config,
+                        attempt: None,
                     });
                 }
             }
             AccountConfig::SF { name, pw_hash, .. } => {
-                start_sf_login(
-                    login_state, rt, name, pw_hash, false, auto_login,
+                login_state.pending_sf_import = None;
+                let _ = start_sf_login(
+                    login_state, rt, name, pw_hash, false, auto_login, None,
                 );
             }
         },
@@ -199,8 +790,118 @@ pub fn update(
             total_pages,
             auth,
             remember,
+            server_url,
+            name,
+            attempt,
         } => {
             info!("Successfully logged in {ident}",);
+
+            if let Some(attempt_id) = attempt {
+                let matches_regular = matches!(
+                    &login_state.add_account_attempt,
+                    Some(ModalAttempt::Regular {
+                        id,
+                        ident: pending_ident,
+                    }) if *id == attempt_id && *pending_ident == ident
+                );
+                let import_pos = login_state
+                    .import_attempts
+                    .iter()
+                    .position(|pending| pending.id == attempt_id);
+
+                if matches_regular {
+                    if !login_state.add_account_open {
+                        login_state.add_account_attempt = None;
+                        rt.send(Command::RemoveAccount(ident));
+                        return Task::none();
+                    }
+                    if !register_account(servers, ident, &server_url, &name) {
+                        login_state.add_account_attempt = None;
+                        login_state.error =
+                            Some("Failed to register account".to_string());
+                        rt.send(Command::RemoveAccount(ident));
+                        return Task::none();
+                    }
+                    login_state.add_account_attempt = None;
+                    login_state.add_account_open = false;
+                    login_state.import_select = None;
+                    login_state.selected_sf = None;
+                    login_state.error = None;
+                    login_state.password.clear();
+                } else if let Some(pos) = import_pos {
+                    let import_attempt =
+                        login_state.import_attempts.remove(pos);
+                    if !login_state.add_account_open {
+                        rt.send(Command::RemoveAccount(ident));
+                        return Task::none();
+                    }
+                    let registered =
+                        register_account(servers, ident, &server_url, &name);
+                    let mut persist_info = None;
+                    let mut close_candidate = false;
+                    if let Some(selection) = login_state.import_select.as_mut()
+                    {
+                        selection.pending.remove(&import_attempt.import_id);
+                        selection.selected.remove(&import_attempt.import_id);
+                        if registered {
+                            selection.errors.remove(&import_attempt.import_id);
+                            let ident_sf = selection
+                                .entries
+                                .iter()
+                                .find(|entry| {
+                                    entry.id == import_attempt.import_id
+                                })
+                                .map(|entry| entry.ident.clone());
+                            if let (Some(password), Some(ident_sf)) =
+                                (selection.password.clone(), ident_sf)
+                            {
+                                persist_info = Some((
+                                    selection.sso_name.clone(),
+                                    password,
+                                    selection.remember,
+                                    ident_sf,
+                                ));
+                            }
+                            close_candidate = selection.pending.is_empty()
+                                && selection.errors.is_empty();
+                        } else {
+                            selection.errors.insert(
+                                import_attempt.import_id,
+                                "Failed to register account".to_string(),
+                            );
+                        }
+                    }
+                    if registered {
+                        login_state
+                            .imported_entries
+                            .insert(import_attempt.import_id);
+                        if let Some((sso_name, pass, remember_sf, ident_sf)) =
+                            persist_info
+                        {
+                            persist_sf_characters(
+                                config,
+                                &sso_name,
+                                &pass,
+                                remember_sf,
+                                &[ident_sf],
+                            );
+                        }
+                    } else {
+                        rt.send(Command::RemoveAccount(ident));
+                        return Task::none();
+                    }
+                    if close_candidate {
+                        login_state.import_select = None;
+                        login_state.add_account_open = false;
+                        login_state.selected_sf = None;
+                        login_state.error = None;
+                    }
+                } else {
+                    // Stale modal attempt (dialog closed or canceled).
+                    rt.send(Command::RemoveAccount(ident));
+                    return Task::none();
+                }
+            }
 
             let Some(server) = servers.0.get_mut(&ident.server_id) else {
                 return Task::none();
@@ -246,8 +947,46 @@ pub fn update(
                 _ => (),
             }
         }
-        Message::LoggininFailure { error, ident } => {
+        Message::LoggininFailure {
+            error,
+            ident,
+            attempt,
+        } => {
             error!("Error loggin in {ident}: {error}");
+            if let Some(attempt_id) = attempt {
+                if matches!(
+                    &login_state.add_account_attempt,
+                    Some(ModalAttempt::Regular {
+                        id,
+                        ident: pending_ident,
+                    }) if *id == attempt_id && *pending_ident == ident
+                ) {
+                    login_state.add_account_attempt = None;
+                    if login_state.add_account_open {
+                        login_state.error = Some(error);
+                    }
+                    return Task::none();
+                }
+                if let Some(pos) = login_state
+                    .import_attempts
+                    .iter()
+                    .position(|pending| pending.id == attempt_id)
+                {
+                    let import_attempt =
+                        login_state.import_attempts.remove(pos);
+                    if login_state.add_account_open
+                        && let Some(selection) =
+                            login_state.import_select.as_mut()
+                    {
+                        selection.pending.remove(&import_attempt.import_id);
+                        selection.selected.remove(&import_attempt.import_id);
+                        selection
+                            .errors
+                            .insert(import_attempt.import_id, error);
+                    }
+                }
+                return Task::none();
+            }
             let Some(server) = servers.get_mut(&ident.server_id) else {
                 return Task::none();
             };
@@ -262,15 +1001,55 @@ pub fn update(
             entries,
             remember,
             auto_login,
+            attempt,
         } => {
+            if attempt.is_some() {
+                let matches_modal = |login_state: &LoginState| {
+                    matches!(
+                        &login_state.add_account_attempt,
+                        Some(ModalAttempt::Sf { id, name: pending })
+                            if Some(*id) == attempt
+                                && pending
+                                    .trim()
+                                    .eq_ignore_ascii_case(name.trim())
+                    ) && login_state.add_account_open
+                };
+                if !matches_modal(login_state) {
+                    return Task::none();
+                }
+                let ident = SSOIdent::SF(name.clone());
+                let Some(idx) = login_state
+                    .active_sso
+                    .iter()
+                    .position(|a| a.ident == ident)
+                else {
+                    return Task::none();
+                };
+                login_state.active_sso[idx].status = SSOLoginStatus::Success;
+                login_state.active_sso[idx].entries = entries.clone();
+                login_state.add_account_attempt = None;
+                login_state.error = None;
+                login_state.import_select = Some(ImportSelection::new(
+                    name,
+                    Some(pass),
+                    remember,
+                    entries,
+                    &login_state.imported_entries,
+                ));
+                return Task::none();
+            }
+
             let ident = SSOIdent::SF(name.clone());
 
-            let Some(res) =
-                login_state.active_sso.iter_mut().find(|a| a.ident == ident)
+            let Some(idx) =
+                login_state.active_sso.iter().position(|a| a.ident == ident)
             else {
                 // Already logged in
                 return Task::none();
             };
+            login_state.active_sso[idx].status = SSOLoginStatus::Success;
+            login_state.active_sso[idx].entries = entries.clone();
+
             if remember {
                 let new_characters = entries
                     .iter()
@@ -323,7 +1102,16 @@ pub fn update(
 
             login_state.import_que.extend(entries);
 
-            res.status = SSOLoginStatus::Success;
+            if let Some(target) = login_state.pending_sf_import.take() {
+                if let Some(id) = login_state.import_id_for(&target)
+                    && let Some(entry) = login_state.take_import_entry(id)
+                {
+                    start_import_login(
+                        entry, login_state, servers, config, view, rt, false,
+                    );
+                }
+                return Task::none();
+            }
             if auto_login {
                 for acc in &config.accounts {
                     let AccountConfig::SF {
@@ -350,19 +1138,51 @@ pub fn update(
                     return Task::batch(commands);
                 }
             }
-
-            if *view == View::Login
-                && login_state.login_typ == LoginType::SSOAccounts
-            {
-                login_state.login_typ = LoginType::SSOChars;
-            };
         }
-        Message::SSOLoginFailure { name, error } => {
-            login_state
-                .active_sso
-                .retain(|a| !matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()));
-            login_state.login_typ = LoginType::SFAccount;
-            login_state.error = Some(error)
+        Message::SSOLoginFailure {
+            name,
+            error,
+            attempt,
+        } => {
+            if let Some(attempt_id) = attempt {
+                let matches_modal = matches!(
+                    &login_state.add_account_attempt,
+                    Some(ModalAttempt::Sf { id, name: pending })
+                        if *id == attempt_id
+                            && pending
+                                .trim()
+                                .eq_ignore_ascii_case(name.trim())
+                );
+                if !matches_modal {
+                    return Task::none();
+                }
+                login_state.add_account_attempt = None;
+                login_state.active_sso.retain(|a| {
+                    !matches!(
+                        &a.ident,
+                        SSOIdent::SF(s)
+                            if s.trim().eq_ignore_ascii_case(name.trim())
+                                && matches!(
+                                    a.status,
+                                    SSOLoginStatus::Loading
+                                )
+                    )
+                });
+                if login_state.add_account_open {
+                    login_state.error = Some(error);
+                }
+                return Task::none();
+            }
+            login_state.active_sso.retain(|a| {
+                !matches!(
+                    &a.ident,
+                    SSOIdent::SF(s)
+                        if s.trim().eq_ignore_ascii_case(name.trim())
+                )
+            });
+            login_state.pending_sf_import = None;
+            login_state.import_select = None;
+            login_state.error = Some(error);
         }
         Message::SSOSuccess {
             auth_name,
@@ -378,20 +1198,29 @@ pub fn update(
                 return Task::none();
             };
 
+            let relevant_tab = match provider {
+                SSOProvider::Google => LoginType::Google,
+                SSOProvider::Steam => LoginType::Steam,
+            };
             let new_sso = SSOLogin {
                 ident,
                 status: SSOLoginStatus::Success,
+                entries: entries.clone(),
             };
 
             login_state.active_sso.push(new_sso);
-            login_state.import_que.extend(entries);
-
-            if *view == View::Login
-                && login_state.login_typ == LoginType::Google
-                || login_state.login_typ == LoginType::Steam
+            if login_state.add_account_open
+                && login_state.import_select.is_none()
+                && login_state.login_typ == relevant_tab
             {
-                login_state.login_typ = LoginType::SSOChars;
-            };
+                login_state.error = None;
+                login_state.import_select = Some(ImportSelection::new(
+                    auth_name, None, false, entries,
+                    &login_state.imported_entries,
+                ));
+            } else {
+                login_state.import_que.extend(entries);
+            }
         }
         Message::SSORetry => {
             // The subscription will handle this
@@ -407,25 +1236,9 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let char_config =
-                char_config_for(config, entry.name(), entry.server());
-            if let Some(target) = prepare_login(
-                login_state,
-                servers,
-                view,
-                entry.name(),
-                entry.server(),
-                false,
-            ) {
-                rt.send(Command::LoginImported {
-                    import_id: id,
-                    ident: target.ident,
-                    server_id: target.server_id,
-                    server_url: target.server_url,
-                    name: target.name,
-                    char_config,
-                });
-            }
+            start_import_login(
+                entry, login_state, servers, config, view, rt, false,
+            );
         }
         Message::ImportEntryAdded(entry) => {
             if !login_state
@@ -443,25 +1256,9 @@ pub fn update(
             let Some(entry) = login_state.take_import_entry(id) else {
                 return Task::none();
             };
-            let char_config =
-                char_config_for(config, entry.name(), entry.server());
-            if let Some(target) = prepare_login(
-                login_state,
-                servers,
-                view,
-                entry.name(),
-                entry.server(),
-                true,
-            ) {
-                rt.send(Command::LoginImported {
-                    import_id: id,
-                    ident: target.ident,
-                    server_id: target.server_id,
-                    server_url: target.server_url,
-                    name: target.name,
-                    char_config,
-                });
-            }
+            start_import_login(
+                entry, login_state, servers, config, view, rt, true,
+            );
         }
     }
     Task::none()

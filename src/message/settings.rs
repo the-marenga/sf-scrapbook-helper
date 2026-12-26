@@ -2,20 +2,19 @@ use iced::{Task, Theme};
 
 use super::Message as AppMessage;
 use crate::{
-    Config, ServerID, View,
+    Config, ServerID,
     backend::{Command, RuntimeHandle},
+    overview::OverviewState,
 };
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    AdvancedLevelRestrict(bool),
-    ShowClasses(bool),
-    SetMaxThreads(usize),
-    SetStartThreads(usize),
     SetBlacklistThr(usize),
     SetAutoFetch(bool),
     SetAutoPoll(bool),
-    ViewSettings,
+    SetSimulationIterations(u32),
+    OpenSettings,
+    CloseSettings,
     ChangeTheme(Theme),
     ConfigSetAutoLogin {
         name: String,
@@ -36,29 +35,11 @@ pub enum Message {
 
 pub fn update(
     config: &mut Config,
-    current_view: &mut View,
+    overview: &mut OverviewState,
     rt: &RuntimeHandle,
     message: Message,
 ) -> Task<AppMessage> {
     match message {
-        Message::AdvancedLevelRestrict(val) => {
-            config.show_crawling_restrict = val;
-            config.save();
-        }
-        Message::ShowClasses(val) => {
-            config.show_class_icons = val;
-            config.save();
-        }
-        Message::SetMaxThreads(nv) => {
-            config.max_threads = nv.clamp(0, 50);
-            config.start_threads =
-                config.start_threads.clamp(0, 50.min(config.max_threads));
-            config.save();
-        }
-        Message::SetStartThreads(nv) => {
-            config.start_threads = nv.clamp(0, 50.min(config.max_threads));
-            config.save();
-        }
         Message::SetBlacklistThr(nv) => {
             config.blacklist_threshold = nv.max(1);
             config.save();
@@ -73,8 +54,18 @@ pub fn update(
             config.save();
             rt.send(Command::SetAutoPoll(new_val));
         }
-        Message::ViewSettings => {
-            *current_view = View::Settings;
+        Message::SetSimulationIterations(nv) => {
+            config.simulation_iterations = nv.clamp(1_000, 50_000);
+            config.save();
+            rt.send(Command::SetSimulationIterations(
+                config.simulation_iterations,
+            ));
+        }
+        Message::OpenSettings => {
+            overview.settings_open = true;
+        }
+        Message::CloseSettings => {
+            overview.settings_open = false;
         }
         Message::ChangeTheme(theme) => {
             config.theme = theme;

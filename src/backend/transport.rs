@@ -19,6 +19,7 @@ use crate::{
     domain::{
         crawl_queue::{CrawlerError, PagePlayer},
         hof::CharacterInfo,
+        simulation::fighter_from_other_player,
     },
 };
 
@@ -217,6 +218,7 @@ impl CrawlTransport for SfTransport {
                 .collect();
             let stats = player.attribute_basis.as_array().iter().sum::<u32>()
                 + player.attribute_additions.as_array().iter().sum::<u32>();
+            let fighter = fighter_from_other_player(&player);
             Ok(Some(CharacterInfo {
                 equipment,
                 name: player.name,
@@ -225,6 +227,7 @@ impl CrawlTransport for SfTransport {
                 fetch_date: Some(Utc::now().date_naive()),
                 stats: Some(stats),
                 class: Some(player.class),
+                fighter: Some(Arc::new(fighter)),
             }))
         })
     }

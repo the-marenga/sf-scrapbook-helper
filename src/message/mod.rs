@@ -34,17 +34,17 @@ impl App {
             ),
             Message::Overview(msg) => overview::update(
                 &mut self.overview, &mut self.current_view, &mut self.servers,
-                &self.runtime, msg,
+                &mut self.config, &mut self.login_state, &self.runtime, msg,
             ),
             Message::Account(msg) => account::update(
                 &mut self.servers, &mut self.current_view, &mut self.config,
-                &self.runtime, msg,
+                &mut self.overview, &self.runtime, msg,
             ),
             Message::Crawling(msg) => crawling::update(
                 &mut self.servers, &self.config, &self.runtime, msg,
             ),
             Message::Settings(msg) => settings::update(
-                &mut self.config, &mut self.current_view, &self.runtime, msg,
+                &mut self.config, &mut self.overview, &self.runtime, msg,
             ),
             Message::System(msg) => system::update(
                 &mut self.class_images, &mut self.should_update, msg,

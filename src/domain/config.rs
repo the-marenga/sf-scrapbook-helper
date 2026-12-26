@@ -20,27 +20,13 @@ pub struct Config {
     pub auto_fetch_newest: bool,
     #[serde(default)]
     pub auto_poll: bool,
-    #[serde(default = "default_threads")]
-    pub max_threads: usize,
-    #[serde(default = "default_start_threads")]
-    pub start_threads: usize,
-    #[serde(default)]
-    pub show_crawling_restrict: bool,
-    #[serde(default = "default_class_icons")]
-    pub show_class_icons: bool,
+    #[serde(default = "default_simulation_iterations")]
+    pub simulation_iterations: u32,
     #[serde(default = "default_blacklist_threshhold")]
     pub blacklist_threshold: usize,
 
     #[serde(default = "default_locale", skip)]
     pub num_format: CustomFormat,
-}
-
-fn default_threads() -> usize {
-    10
-}
-
-fn default_start_threads() -> usize {
-    1
 }
 
 fn default_locale() -> CustomFormat {
@@ -53,8 +39,8 @@ fn default_blacklist_threshhold() -> usize {
     2
 }
 
-fn default_class_icons() -> bool {
-    true
+fn default_simulation_iterations() -> u32 {
+    10_000
 }
 
 impl Default for Config {
@@ -75,13 +61,10 @@ impl Default for Config {
             theme: Theme::Dark,
             base_name,
             auto_fetch_newest: true,
-            max_threads: default_threads(),
             auto_poll: false,
-            show_crawling_restrict: false,
-            show_class_icons: true,
+            simulation_iterations: default_simulation_iterations(),
             blacklist_threshold: default_blacklist_threshhold(),
             num_format: default_locale(),
-            start_threads: default_start_threads(),
         }
     }
 }
@@ -153,6 +136,40 @@ impl Config {
                 })
             }
         })
+    }
+
+    /// Remove a saved regular account or SF character by server/name.
+    /// Returns true when something was removed.
+    pub fn forget_account(&mut self, name: &str, server_id: ServerID) -> bool {
+        let lower_name = name.trim().to_lowercase();
+        let mut changed = false;
+        self.accounts.retain_mut(|acc| match acc {
+            AccountConfig::Regular {
+                name: stored_name,
+                server,
+                ..
+            } => {
+                let matches = ServerIdent::new(server).id == server_id
+                    && stored_name.trim().to_lowercase() == lower_name;
+                if matches {
+                    changed = true;
+                }
+                !matches
+            }
+            AccountConfig::SF { characters, .. } => {
+                let before = characters.len();
+                characters.retain(|character| {
+                    !(ServerIdent::new(&character.ident.server).id == server_id
+                        && character.ident.name.trim().to_lowercase()
+                            == lower_name)
+                });
+                if characters.len() != before {
+                    changed = true;
+                }
+                !characters.is_empty()
+            }
+        });
+        changed
     }
 
     pub fn write(&self) -> Result<()> {
@@ -420,7 +437,7 @@ mod theme_serde {
                 format!("{theme:?}") == name || theme.to_string() == name
             })
             .cloned()
-            .unwrap_or(Theme::Dark))
+            .unwrap_or(Theme::Moonfly))
     }
 }
 
@@ -449,7 +466,7 @@ mod tests {
 
         let mut config = Config {
             auto_poll: true,
-            max_threads: 7,
+            blacklist_threshold: 7,
             ..Default::default()
         };
         config.remember_regular_account(
@@ -461,7 +478,7 @@ mod tests {
 
         let restored = Config::restore_from(&path).unwrap();
         assert!(restored.auto_poll);
-        assert_eq!(restored.max_threads, 7);
+        assert_eq!(restored.blacklist_threshold, 7);
         assert_eq!(restored.accounts.len(), 1);
 
         let entries: Vec<_> = std::fs::read_dir(dir.path())
@@ -512,10 +529,7 @@ auto_fetch_newest = true
 "#;
         let config: Config = toml::from_str(legacy).unwrap();
         assert!(!config.auto_poll);
-        assert_eq!(config.max_threads, 10);
-        assert_eq!(config.start_threads, 1);
-        assert!(!config.show_crawling_restrict);
-        assert!(config.show_class_icons);
+        assert_eq!(config.simulation_iterations, 10_000);
         assert_eq!(config.blacklist_threshold, 2);
         assert_eq!(config.theme, Theme::CatppuccinMocha);
         assert!(config.accounts.is_empty());
@@ -622,5 +636,41 @@ auto_fetch_newest = true
             .unwrap();
         assert!(!newchar.config.login);
         assert!(!newchar.config.auto_battle);
+    }
+    #[test]
+    fn forget_account_removes_regular_and_sf_characters() {
+        let mut config = Config::default();
+        config.remember_regular_account(
+            "alice".to_string(),
+            PWHash::from_hash("hash-1".to_string()),
+            "f1.sfgame.net".to_string(),
+        );
+        config.accounts.push(AccountConfig::SF {
+            name: "master".to_string(),
+            pw_hash: PWHash::from_hash("hash-2".to_string()),
+            characters: vec![
+                sf_char(
+                    "bob",
+                    "https://f1.sfgame.net",
+                    CharacterConfig::default(),
+                ),
+                sf_char(
+                    "carol",
+                    "https://f1.sfgame.net",
+                    CharacterConfig::default(),
+                ),
+            ],
+        });
+        let server_id = ServerIdent::new("f1.sfgame.net").id;
+
+        assert!(config.forget_account(" ALICE ", server_id));
+        assert!(config.get_char_conf("alice", server_id).is_none());
+        assert!(!config.forget_account("alice", server_id));
+
+        assert!(config.forget_account("bob", server_id));
+        assert!(config.get_char_conf("bob", server_id).is_none());
+        assert!(config.get_char_conf("carol", server_id).is_some());
+        assert!(config.forget_account("carol", server_id));
+        assert!(config.accounts.is_empty());
     }
 }

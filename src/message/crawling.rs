@@ -21,10 +21,6 @@ pub enum Message {
         server: ServerID,
         only_in_guild: bool,
     },
-    CrawlerSetThreads {
-        server: ServerID,
-        new_count: usize,
-    },
     OrderChange {
         server: ServerID,
         new: CrawlingOrder,
@@ -46,10 +42,6 @@ pub enum Message {
     CrawlFailed {
         server: ServerID,
         error: String,
-    },
-    ThreadsChanged {
-        server: ServerID,
-        threads: usize,
     },
 }
 
@@ -73,22 +65,6 @@ pub fn update(
             rt.send(Command::Crawl {
                 server,
                 command: CrawlCommand::SetOnlyInGuild(only_in_guild),
-            });
-        }
-        Message::CrawlerSetThreads {
-            server: server_id,
-            new_count,
-        } => {
-            let new_count = new_count.clamp(0, config.max_threads);
-            if let Some(server) = servers.get_mut(&server_id)
-                && let CrawlingStatus::Crawling { threads, .. } =
-                    &mut server.crawling
-            {
-                *threads = new_count;
-            }
-            rt.send(Command::Crawl {
-                server: server_id,
-                command: CrawlCommand::SetThreads(new_count),
             });
         }
         Message::OrderChange { server, new } => {
@@ -117,9 +93,26 @@ pub fn update(
 
             let tp = (tp as usize).div_ceil(PER_PAGE);
             let id = server.ident.id;
+            let settings = match &server.crawling {
+                CrawlingStatus::Crawling { view } => Some((
+                    view.order, view.min_level, view.max_level,
+                    view.only_in_guild,
+                )),
+                _ => None,
+            };
 
             return Task::perform(
-                async move { Box::new(restore_backup(None, tp).await) },
+                async move {
+                    let mut job = restore_backup(None, tp).await;
+                    if let Some((order, min, max, only_in_guild)) = settings {
+                        job.que.order = order;
+                        job.que.min_level = min;
+                        job.que.max_level = max;
+                        job.que.only_in_guild = only_in_guild;
+                        order.apply_order(&mut job.que.todo_pages);
+                    }
+                    Box::new(job)
+                },
                 move |res| {
                     AppMessage::Crawling(Message::ResetCrawling {
                         server: id,
@@ -159,16 +152,13 @@ pub fn update(
             match &mut server.crawling {
                 CrawlingStatus::Waiting | CrawlingStatus::Restoring => {
                     let initial_view = CrawlView::from_job(&restored);
-                    server.crawling = CrawlingStatus::Crawling {
-                        threads: config.start_threads,
-                        view: initial_view,
-                    };
+                    server.crawling =
+                        CrawlingStatus::Crawling { view: initial_view };
                     rt.send(Command::StartCrawler {
                         server_id,
                         job: Box::new(restored),
                         connection: server.connection.clone(),
                         base_name: config.base_name.clone(),
-                        threads: config.start_threads,
                     });
                 }
                 CrawlingStatus::Crawling { .. } => {
@@ -193,15 +183,6 @@ pub fn update(
             log::error!("Crawler died on {server} - {error}");
             if let Some(server) = servers.get_mut(&server) {
                 server.crawling = CrawlingStatus::CrawlingFailed(error);
-            }
-        }
-        Message::ThreadsChanged { server, threads } => {
-            if let Some(server) = servers.get_mut(&server)
-                && let CrawlingStatus::Crawling {
-                    threads: current, ..
-                } = &mut server.crawling
-            {
-                *current = threads;
             }
         }
     }

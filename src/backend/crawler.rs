@@ -1,10 +1,4 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use log::{debug, error, info, warn};
 use sf_api::session::ServerConnection;
@@ -26,7 +20,7 @@ use crate::{
             CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
         },
         hof::CharacterInfo,
-        ids::{QueID, ServerID},
+        ids::ServerID,
         summary::CrawlView,
     },
     message::CrawlingMessage,
@@ -34,7 +28,7 @@ use crate::{
 
 #[derive(Debug)]
 pub enum CrawlCommand {
-    SetThreads(usize),
+    SetActive(bool),
     SetMinMax { min: u32, max: u32 },
     SetOnlyInGuild(bool),
     SetOrder(CrawlingOrder),
@@ -88,14 +82,9 @@ enum WorkerResult {
 
 #[derive(Debug)]
 enum ServiceEvent {
-    WorkerDone {
-        worker_id: usize,
-        result: WorkerResult,
-    },
+    WorkerDone { result: WorkerResult },
     Revived,
-    BackupDone {
-        error: Option<String>,
-    },
+    BackupDone { error: Option<String> },
 }
 
 async fn execute_action(
@@ -131,152 +120,38 @@ async fn execute_action(
     }
 }
 
-struct WorkerSlot {
+struct CrawlWorker {
     tx: UnboundedSender<CrawlAction>,
     handle: JoinHandle<()>,
 }
 
-struct WorkerPool {
-    next_id: usize,
-    target: usize,
-    workers: HashMap<usize, WorkerSlot>,
-    idle: VecDeque<usize>,
-    busy: HashMap<usize, QueID>,
-}
-
-#[derive(Default)]
-struct DispatchOutcome {
-    worked: bool,
-    progress_changed: bool,
-}
-
-impl WorkerPool {
-    fn new(target: usize) -> Self {
-        Self {
-            next_id: 0,
-            target,
-            workers: HashMap::new(),
-            idle: VecDeque::new(),
-            busy: HashMap::new(),
-        }
-    }
-
-    fn spawn_worker(
-        &mut self,
+impl CrawlWorker {
+    fn spawn(
         transport: Arc<dyn CrawlTransport>,
         events: UnboundedSender<ServiceEvent>,
-    ) {
-        let id = self.next_id;
-        self.next_id += 1;
+    ) -> Self {
         let (tx, mut rx) = unbounded_channel::<CrawlAction>();
         let handle = tokio::spawn(async move {
             while let Some(action) = rx.recv().await {
                 let result = execute_action(&transport, action).await;
-                if events
-                    .send(ServiceEvent::WorkerDone {
-                        worker_id: id,
-                        result,
-                    })
-                    .is_err()
-                {
+                if events.send(ServiceEvent::WorkerDone { result }).is_err() {
                     break;
                 }
             }
         });
-        self.workers.insert(id, WorkerSlot { tx, handle });
-        self.idle.push_back(id);
+        Self { tx, handle }
     }
+}
 
-    fn remove_worker(&mut self, id: usize) {
-        self.idle.retain(|worker| *worker != id);
-        self.busy.remove(&id);
-        if let Some(slot) = self.workers.remove(&id) {
-            slot.handle.abort();
-        }
-    }
-
-    fn set_target(
-        &mut self,
-        target: usize,
-        transport: Option<&Arc<dyn CrawlTransport>>,
-        events: Option<&UnboundedSender<ServiceEvent>>,
-    ) {
-        self.target = target;
-        if let (Some(transport), Some(events)) = (transport, events) {
-            while self.workers.len() < self.target {
-                self.spawn_worker(transport.clone(), events.clone());
-            }
-        }
-        // Shrink idle workers immediately. Busy workers are retired when they
-        // return their result, so no in-flight action is lost.
-        while self.workers.len() > self.target {
-            let Some(id) = self.idle.front().copied() else {
-                break;
-            };
-            self.idle.pop_front();
-            self.remove_worker(id);
-        }
-    }
-
-    fn has_busy(&self) -> bool {
-        !self.busy.is_empty()
-    }
-
-    /// Return the generation the finished worker was executing, and release
-    /// the worker back to the idle pool unless it should retire.
-    fn worker_done(&mut self, id: usize) -> Option<QueID> {
-        let generation = self.busy.remove(&id);
-        if self.workers.len() > self.target {
-            self.remove_worker(id);
-        } else if self.workers.contains_key(&id) {
-            self.idle.push_back(id);
-        } else {
-            self.remove_worker(id);
-        }
-        generation
-    }
-
-    fn dispatch(&mut self, job: &mut CrawlJobState) -> DispatchOutcome {
-        let mut outcome = DispatchOutcome::default();
-        while let Some(&id) = self.idle.front() {
-            let before = job.que.count_remaining();
-            let action = job.que.next_action();
-            if job.que.count_remaining() != before {
-                outcome.progress_changed = true;
-            }
-            if matches!(action, CrawlAction::Wait) {
-                break;
-            }
-            self.idle.pop_front();
-            if !self.workers.contains_key(&id) {
-                continue;
-            }
-            self.busy.insert(id, job.que.que_id);
-            let Some(slot) = self.workers.get(&id) else {
-                self.busy.remove(&id);
-                continue;
-            };
-            if slot.tx.send(action).is_err() {
-                self.remove_worker(id);
-                continue;
-            }
-            outcome.worked = true;
-        }
-        outcome
-    }
-
-    fn stop_all(&mut self) {
-        for (_, slot) in self.workers.drain() {
-            slot.handle.abort();
-        }
-        self.idle.clear();
-        self.busy.clear();
+impl Drop for CrawlWorker {
+    fn drop(&mut self) {
+        self.handle.abort();
     }
 }
 
 fn job_is_finished(
     job: &CrawlJobState,
-    pool: &WorkerPool,
+    worker_busy: bool,
     transport: &Option<Arc<dyn CrawlTransport>>,
 ) -> bool {
     transport.is_some()
@@ -285,7 +160,7 @@ fn job_is_finished(
         && job.que.in_flight_pages.is_empty()
         && job.que.in_flight_accounts.is_empty()
         && !job.que.self_init
-        && !pool.has_busy()
+        && !worker_busy
 }
 
 type LoginFuture = Pin<
@@ -296,7 +171,6 @@ type LoginFuture = Pin<
 async fn run_crawler_service(
     server_id: ServerID,
     mut job: CrawlJobState,
-    initial_threads: usize,
     login: LoginFuture,
     mut commands: UnboundedReceiver<CrawlCommand>,
     events_tx: UnboundedSender<CrawlEvent>,
@@ -305,7 +179,10 @@ async fn run_crawler_service(
     batch_interval: Duration,
 ) {
     let (service_tx, mut service_rx) = unbounded_channel::<ServiceEvent>();
-    let mut pool = WorkerPool::new(initial_threads);
+    let mut worker: Option<CrawlWorker> = None;
+    let mut worker_busy = false;
+    let mut dispatched_que = None;
+    let mut active = true;
     let mut transport: Option<Arc<dyn CrawlTransport>> = None;
     let mut login_active = true;
     let mut login = login;
@@ -328,12 +205,8 @@ async fn run_crawler_service(
                     break;
                 };
                 match command {
-                    CrawlCommand::SetThreads(threads) => {
-                        pool.set_target(
-                            threads,
-                            transport.as_ref(),
-                            Some(&service_tx),
-                        );
+                    CrawlCommand::SetActive(enabled) => {
+                        active = enabled;
                     }
                     CrawlCommand::SetMinMax { min, max } => {
                         job.que.set_min_max(min, max);
@@ -389,75 +262,76 @@ async fn run_crawler_service(
                     break;
                 };
                 match event {
-                    ServiceEvent::WorkerDone { worker_id, result } => {
-                        if let Some(generation) = pool.worker_done(worker_id) {
-                            if generation != job.que.que_id {
-                                debug!(
-                                    "Ignoring stale crawler result on {server_id}"
-                                );
-                            } else {
-                                match result {
-                                    WorkerResult::NoOp => {}
-                                    WorkerResult::PageDone { page, players } => {
-                                        job.que.apply_page(page, players);
-                                        progress_dirty = true;
-                                    }
-                                    WorkerResult::CharacterDone { character } => {
-                                        job.que.finish_character(&character.name);
-                                        job.recent_failures.clear();
-                                        job.last_update = chrono::Local::now();
-                                        job.hof
-                                            .write()
-                                            .unwrap()
-                                            .insert(character);
-                                        hof_dirty = true;
-                                        progress_dirty = true;
-                                    }
-                                    WorkerResult::CharacterMissing { name } => {
-                                        warn!("No player result");
-                                        job.que.mark_missing_character(
-                                            &name, generation,
-                                        );
-                                        progress_dirty = true;
-                                    }
-                                    WorkerResult::InitTodoDone { pages } => {
-                                        job.que.init_todo(pages);
-                                        progress_dirty = true;
-                                    }
-                                    WorkerResult::Failed { action, error } => {
-                                        let outcome = job
-                                            .que
-                                            .failure_disposition(&action, &error);
-                                        job.que.apply_failure(&action, &error);
-                                        progress_dirty = true;
-                                        if outcome
-                                            == crate::domain::crawl_queue::FailureOutcome::RecordFailure
+                    ServiceEvent::WorkerDone { result } => {
+                        worker_busy = false;
+                        let generation = dispatched_que.take();
+                        if generation != Some(job.que.que_id) {
+                            debug!(
+                                "Ignoring stale crawler result on {server_id}"
+                            );
+                        } else {
+                            let generation = job.que.que_id;
+                            match result {
+                                WorkerResult::NoOp => {}
+                                WorkerResult::PageDone { page, players } => {
+                                    job.que.apply_page(page, players);
+                                    progress_dirty = true;
+                                }
+                                WorkerResult::CharacterDone { character } => {
+                                    job.que.finish_character(&character.name);
+                                    job.recent_failures.clear();
+                                    job.last_update = chrono::Local::now();
+                                    job.hof
+                                        .write()
+                                        .unwrap()
+                                        .insert(character);
+                                    hof_dirty = true;
+                                    progress_dirty = true;
+                                }
+                                WorkerResult::CharacterMissing { name } => {
+                                    warn!("No player result");
+                                    job.que.mark_missing_character(
+                                        &name, generation,
+                                    );
+                                    progress_dirty = true;
+                                }
+                                WorkerResult::InitTodoDone { pages } => {
+                                    job.que.init_todo(pages);
+                                    progress_dirty = true;
+                                }
+                                WorkerResult::Failed { action, error } => {
+                                    let outcome = job
+                                        .que
+                                        .failure_disposition(&action, &error);
+                                    job.que.apply_failure(&action, &error);
+                                    progress_dirty = true;
+                                    if outcome
+                                        == crate::domain::crawl_queue::FailureOutcome::RecordFailure
+                                    {
+                                        match &error {
+                                            CrawlerError::NotFound => {}
+                                            CrawlerError::Generic(err) => warn!(
+                                                "Crawler was unable to complete: '{action}' on {} -> {err}",
+                                                server_id
+                                            ),
+                                            CrawlerError::RateLimit => {}
+                                        }
+                                        job.recent_failures.push(action);
+                                        if job.recent_failures.len() == 10
+                                            && !relog_in_progress
+                                            && let Some(transport) =
+                                                transport.clone()
                                         {
-                                            match &error {
-                                                CrawlerError::NotFound => {}
-                                                CrawlerError::Generic(err) => warn!(
-                                                    "Crawler was unable to complete: '{action}' on {} -> {err}",
-                                                    server_id
-                                                ),
-                                                CrawlerError::RateLimit => {}
-                                            }
-                                            job.recent_failures.push(action);
-                                            if job.recent_failures.len() == 10
-                                                && !relog_in_progress
-                                                && let Some(transport) =
-                                                    transport.clone()
-                                            {
-                                                debug!(
-                                                    "Restarting crawler on {server_id}"
-                                                );
-                                                relog_in_progress = true;
-                                                let events = service_tx.clone();
-                                                tokio::spawn(async move {
-                                                    transport.relog().await;
-                                                    let _ = events
-                                                        .send(ServiceEvent::Revived);
-                                                });
-                                            }
+                                            debug!(
+                                                "Restarting crawler on {server_id}"
+                                            );
+                                            relog_in_progress = true;
+                                            let events = service_tx.clone();
+                                            tokio::spawn(async move {
+                                                transport.relog().await;
+                                                let _ = events
+                                                    .send(ServiceEvent::Revived);
+                                            });
                                         }
                                     }
                                 }
@@ -490,11 +364,10 @@ async fn run_crawler_service(
                 match result {
                     Ok(new_transport) => {
                         transport = Some(new_transport.clone());
-                        pool.set_target(
-                            pool.target,
-                            Some(&new_transport),
-                            Some(&service_tx),
-                        );
+                        worker = Some(CrawlWorker::spawn(
+                            new_transport,
+                            service_tx.clone(),
+                        ));
                         progress_dirty = true;
                     }
                     Err(error) => {
@@ -516,7 +389,7 @@ async fn run_crawler_service(
             }
             _ = batch_tick.tick() => {
                 let now_finished =
-                    job_is_finished(&job, &pool, &transport);
+                    job_is_finished(&job, worker_busy, &transport);
                 if now_finished {
                     if !was_finished {
                         was_finished = true;
@@ -545,16 +418,32 @@ async fn run_crawler_service(
             }
         }
 
-        let outcome = pool.dispatch(&mut job);
-        if outcome.progress_changed {
-            progress_dirty = true;
-        }
-        if outcome.worked {
-            was_finished = false;
+        if active
+            && !worker_busy
+            && let Some(worker) = worker.as_ref()
+        {
+            let before = job.que.count_remaining();
+            let action = job.que.next_action();
+            if job.que.count_remaining() != before {
+                progress_dirty = true;
+            }
+            if !matches!(action, CrawlAction::Wait) {
+                let que_id = job.que.que_id;
+                if worker.tx.send(action).is_ok() {
+                    worker_busy = true;
+                    dispatched_que = Some(que_id);
+                    was_finished = false;
+                } else {
+                    error!("Crawler worker stopped on {server_id}");
+                    let _ = events_tx.send(CrawlEvent::Failed {
+                        server: server_id,
+                        error: "crawler worker stopped".to_string(),
+                    });
+                    break;
+                }
+            }
         }
     }
-
-    pool.stop_all();
 }
 
 pub(super) fn spawn_crawler(
@@ -562,7 +451,6 @@ pub(super) fn spawn_crawler(
     job: CrawlJobState,
     connection: ServerConnection,
     base_name: String,
-    threads: usize,
     inputs: UnboundedSender<RuntimeInput>,
 ) -> UnboundedSender<CrawlCommand> {
     let (commands, command_rx) = unbounded_channel::<CrawlCommand>();
@@ -582,7 +470,6 @@ pub(super) fn spawn_crawler(
     tokio::spawn(run_crawler_service(
         server_id,
         job,
-        threads,
         login,
         command_rx,
         out_tx,

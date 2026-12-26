@@ -12,7 +12,6 @@ mod update;
 
 use std::{collections::HashMap, time::Duration};
 
-
 use domain::config::{AccountConfig, Config};
 pub use domain::{
     backup, config,
@@ -21,14 +20,13 @@ pub use domain::{
         FailureOutcome, PagePlayer, WorkerQue,
     },
     hof::{CharacterInfo, HofIndex},
-    ids::{AccountID, AccountIdent, QueID, ServerID},
+    ids::{AccountID, AccountIdent, AttemptID, QueID, ServerID},
     ranking::{AttackTarget, calc_per_player_count, find_best},
     summary::CrawlView,
 };
 use iced::{
-    Alignment, Element, Length, Subscription, Task, Theme,
+    Element, Subscription, Task, Theme,
     futures::{Stream, stream},
-    widget::{button, container, row, space, text},
 };
 use log::{debug, info, warn};
 use log4rs::{
@@ -46,10 +44,7 @@ use server::Servers;
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
 
-use crate::{
-    message::{LoginMessage, Message, SettingsMessage, SystemMessage},
-    overview::ActionSelection,
-};
+use crate::message::{LoginMessage, Message, SystemMessage};
 pub const PER_PAGE: usize = 51;
 
 pub fn run() -> iced::Result {
@@ -256,39 +251,62 @@ impl ClassImages {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub enum View {
     Account {
         ident: AccountIdent,
         page: AccountPage,
     },
     Overview,
-    Login,
-    Settings,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum AccountPage {
     Scrapbook,
     Underworld,
-    Options,
 }
 
 fn get_server_code(server: &str) -> String {
-    let server = server.trim_start_matches("https:");
-    let server = server.trim_start_matches("http:");
-    let server = server.replace('/', "");
-    let mut parts = server.split('.');
-    let a = parts.next();
-    _ = parts.next();
-    let b = parts.next();
+    let lower = server.trim().to_ascii_lowercase();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let host = host.split('/').next().unwrap_or(host);
+    let host = host.split(':').next().unwrap_or(host);
+    let labels: Vec<&str> = host
+        .trim_matches('.')
+        .split('.')
+        .filter(|label| !label.is_empty())
+        .collect();
+    let Some(&label) = labels.first() else {
+        return String::new();
+    };
+    let tld = labels.last().copied().unwrap_or("");
 
-    match (a, b) {
-        (Some(a), Some(b)) => {
-            format!("{a}.{b}")
-        }
-        _ => String::new(),
+    // Country servers like s10.sfgame.eu -> EU10 (s1.sfgame.de -> DE1).
+    if tld != "net"
+        && tld.len() <= 3
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && let Some(number) = label.strip_prefix('s')
+        && !number.is_empty()
+        && number.chars().all(|c| c.is_ascii_digit())
+    {
+        return format!("{}{number}", tld.to_ascii_uppercase());
     }
+
+    // Numbered server codes like f21, am1, w54.
+    if label.chars().any(|c| c.is_ascii_digit()) {
+        return label.to_ascii_uppercase();
+    }
+
+    // Named servers get a compact three-letter code: gnarogrim -> GNA.
+    label
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(3)
+        .collect::<String>()
+        .to_ascii_uppercase()
 }
 
 impl App {
@@ -296,26 +314,34 @@ impl App {
         let config = Config::load();
         let (runtime, runtime_key) = backend::start_runtime(
             config.blacklist_threshold, config.auto_poll,
+            config.simulation_iterations,
         );
-        let mut helper = App {
+        let helper = App {
             servers: Default::default(),
             login_state: LoginState {
-                login_typ: if config.accounts.is_empty() {
-                    LoginType::Regular
-                } else {
-                    LoginType::Saved
-                },
+                login_typ: LoginType::SFAccount,
                 name: String::new(),
                 password: String::new(),
                 server: "f1.sfgame.net".to_string(),
                 error: None,
-                remember_me: true,
                 active_sso: vec![],
                 import_que: vec![],
+                pending_sf_import: None,
                 google_sso: SSOStatus::Initializing,
                 steam_sso: SSOStatus::Initializing,
+                add_account_open: false,
+                selected_sf: None,
+                import_select: None,
+                imported_entries: Default::default(),
+                server_options: vec![],
+                server_combo: Default::default(),
+                server_list_loading: false,
+                server_list_error: None,
+                next_attempt: 0,
+                add_account_attempt: None,
+                import_attempts: vec![],
             },
-            current_view: View::Login,
+            current_view: View::Overview,
             overview: Default::default(),
             should_update: false,
             class_images: ClassImages::new(),
@@ -390,11 +416,6 @@ impl App {
                     }
                 }
             }
-        }
-
-        if loading > 0 {
-            helper.overview = Default::default();
-            helper.current_view = View::Overview;
         }
 
         (helper, Task::batch(commands))
@@ -474,42 +495,6 @@ impl App {
     }
 }
 
-fn top_bar(
-    center: Element<Message>,
-    back: Option<Message>,
-) -> Element<Message> {
-    let back_button: Element<Message> = if let Some(back) = back {
-        button("Back")
-            .padding(4)
-            .style(button::danger)
-            .on_press(back)
-            .into()
-    } else {
-        text("").into()
-    };
-
-    let back_button = container(back_button).width(Length::Fixed(100.0));
-
-    let settings = container(
-        button("Settings")
-            .padding(4)
-            .on_press(Message::Settings(SettingsMessage::ViewSettings)),
-    )
-    .width(Length::Fixed(100.0))
-    .align_x(iced::alignment::Horizontal::Right);
-
-    row!(
-        back_button,
-        space::horizontal(),
-        center,
-        space::horizontal(),
-        settings
-    )
-    .align_y(Alignment::Center)
-    .padding(15)
-    .into()
-}
-
 #[derive(Debug)]
 struct IgnoreUpdateIgnored;
 
@@ -565,4 +550,22 @@ fn get_log_config() -> log4rs::Config {
         )
         .build(root.build(log::LevelFilter::Error))
         .unwrap()
+}
+
+#[cfg(test)]
+mod server_code_tests {
+    use super::get_server_code;
+
+    #[test]
+    fn formats_server_codes() {
+        assert_eq!(get_server_code("https://f21.sfgame.net/"), "F21");
+        assert_eq!(get_server_code("f1.sfgame.net"), "F1");
+        assert_eq!(get_server_code("https://s10.sfgame.eu/"), "EU10");
+        assert_eq!(get_server_code("s16.sfgame.eu"), "EU16");
+        assert_eq!(get_server_code("https://gnarogrim.sfgame.net/"), "GNA");
+        assert_eq!(get_server_code("stumblesteppe.sfgame.net"), "STU");
+        assert_eq!(get_server_code("am1.sfgame.net"), "AM1");
+        assert_eq!(get_server_code("s1.sfgame.de"), "DE1");
+        assert_eq!(get_server_code(""), "");
+    }
 }

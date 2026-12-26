@@ -8,12 +8,15 @@ use ahash::RandomState;
 use chrono::{NaiveDate, Utc};
 use nohash_hasher::{IntMap, IntSet};
 use serde::{Deserialize, Serialize};
-use sf_api::gamestate::{character::Class, unlockables::EquipmentIdent};
+use sf_api::{
+    gamestate::{character::Class, unlockables::EquipmentIdent},
+    simulate::Fighter,
+};
 
 pub const EQ_CUTOFF: usize = 4;
 pub const NAKED_MIN_LEVEL: u16 = 100;
 
-#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CharacterInfo {
     pub equipment: Vec<EquipmentIdent>,
     pub name: String,
@@ -25,7 +28,23 @@ pub struct CharacterInfo {
     pub fetch_date: Option<NaiveDate>,
     #[serde(skip)]
     pub class: Option<Class>,
+    #[serde(skip)]
+    pub fighter: Option<Arc<Fighter>>,
 }
+
+impl PartialEq for CharacterInfo {
+    fn eq(&self, other: &Self) -> bool {
+        self.equipment == other.equipment
+            && self.name == other.name
+            && self.uid == other.uid
+            && self.level == other.level
+            && self.stats == other.stats
+            && self.fetch_date == other.fetch_date
+            && self.class == other.class
+    }
+}
+
+impl Eq for CharacterInfo {}
 
 impl CharacterInfo {
     pub fn is_old(&self) -> bool {
@@ -134,6 +153,7 @@ mod tests {
             stats: None,
             fetch_date: None,
             class: None,
+            fighter: None,
         }
     }
 

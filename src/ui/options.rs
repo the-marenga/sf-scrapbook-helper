@@ -1,72 +1,171 @@
 use iced::{
     Alignment, Element, Length,
-    widget::{checkbox, column, text},
+    alignment::Horizontal,
+    widget::{button, checkbox, column, container, row, rule, space, text},
 };
 
+use super::style;
 use crate::{
+    ServerID,
     config::Config,
-    message::{Message, SettingsMessage},
-    player::AccountInfo,
-    server::ServerInfo,
+    message::{AccountMessage, Message, SettingsMessage},
 };
 
-pub fn view_options<'a>(
-    player: &'a AccountInfo,
-    og_server: &'a ServerInfo,
+fn view_options_rows<'a>(
     config: &'a Config,
-) -> Element<'a, Message> {
-    let config = config.get_char_conf(&player.name, og_server.ident.id);
+    server_id: ServerID,
+    name: &'a str,
+) -> Option<Element<'a, Message>> {
+    let char_config = config.get_char_conf(name, server_id)?;
+    let input_name = name.to_string();
 
-    let Some(config) = config else {
-        return text(
-            "Use 'Remember me' during login to store player configurations",
+    let login_row = container(
+        row!(
+            checkbox(char_config.login).label("Auto-login").on_toggle({
+                let name = input_name.clone();
+                move |nv| {
+                    Message::Settings(SettingsMessage::ConfigSetAutoLogin {
+                        name: name.clone(),
+                        server: server_id,
+                        nv,
+                    })
+                }
+            }),
+            super::help_icon("Log in automatically when the helper starts."),
         )
-        .size(20)
-        .into();
-    };
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
 
-    let mut all = column!().spacing(20).width(Length::Fixed(300.0));
+    let battle_row = container(
+        row!(
+            checkbox(char_config.auto_battle)
+                .label("Auto-battle")
+                .on_toggle({
+                    let name = input_name.clone();
+                    move |nv| {
+                        Message::Settings(SettingsMessage::ConfigSetAutoBattle {
+                            name: name.clone(),
+                            server: server_id,
+                            nv,
+                        })
+                    }
+                }),
+            super::help_icon(
+                "Enables auto-battle for future logins and immediately while the account is online."
+            ),
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
 
-    all = all.push(
-        checkbox(config.login)
-            .label("Automatically login on startup")
-            .on_toggle(|nv| {
-                Message::Settings(SettingsMessage::ConfigSetAutoLogin {
-                    name: player.name.clone(),
-                    server: og_server.ident.id,
-                    nv,
-                })
-            }),
-    );
+    let lure_row = container(
+        row!(
+            checkbox(char_config.auto_lure)
+                .label("Auto-lure")
+                .on_toggle({
+                    let name = input_name;
+                    move |nv| {
+                        Message::Settings(SettingsMessage::ConfigSetAutoLure {
+                            name: name.clone(),
+                            server: server_id,
+                            nv,
+                        })
+                    }
+                }),
+            super::help_icon(
+                "Enables auto-lure for future logins and immediately while the account is online."
+            ),
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
 
-    all = all.push(
-        checkbox(config.auto_battle)
-            .label("Enable auto-battle on login")
-            .on_toggle(|nv| {
-                Message::Settings(SettingsMessage::ConfigSetAutoBattle {
-                    name: player.name.clone(),
-                    server: og_server.ident.id,
-                    nv,
-                })
-            }),
-    );
-
-    all = all.push(
-        checkbox(config.auto_lure)
-            .label("Enable auto-lure on login")
-            .on_toggle(|nv| {
-                Message::Settings(SettingsMessage::ConfigSetAutoLure {
-                    name: player.name.clone(),
-                    server: og_server.ident.id,
-                    nv,
-                })
-            }),
-    );
-
-    column!(all)
-        .padding(20)
-        .height(Length::Fill)
+    Some(
+        column![
+            login_row,
+            rule::horizontal(1).style(style::separator_style),
+            battle_row,
+            rule::horizontal(1).style(style::separator_style),
+            lure_row,
+        ]
         .width(Length::Fill)
-        .align_x(Alignment::Center)
+        .into(),
+    )
+}
+
+pub(super) fn account_config_modal_content<'a>(
+    config: &'a Config,
+    server_id: ServerID,
+    name: &'a str,
+) -> Element<'a, Message> {
+    let header = container(
+        row!(
+            text("Account Configuration").size(14),
+            space::horizontal(),
+            super::muted_text(titlecase::titlecase(name).to_string()).size(12),
+        )
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fill),
+    )
+    .padding([10, 14])
+    .style(style::table_header_style)
+    .width(Length::Fill);
+
+    let body: Element<'a, Message> =
+        if let Some(rows) = view_options_rows(config, server_id, name) {
+            rows
+        } else {
+            container(
+                super::muted_text("This account has no saved configuration.")
+                    .size(12),
+            )
+            .padding([12, 14])
+            .width(Length::Fill)
+            .into()
+        };
+
+    let done = button(text("Done").size(12))
+        .padding([4, 10])
+        .style(button::primary)
+        .on_press(Message::Account(AccountMessage::SetAccountConfig {
+            open: false,
+        }));
+    let footer = container(
+        row!(space::horizontal(), done)
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
+    )
+    .padding([10, 14])
+    .width(Length::Fill);
+
+    let card = container(
+        column![
+            header,
+            rule::horizontal(1).style(style::separator_style),
+            body,
+            rule::horizontal(1).style(style::separator_style),
+            footer,
+        ]
+        .width(Length::Fill),
+    )
+    .style(style::modal_card_style)
+    .width(Length::Fixed(460.0));
+
+    container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Center)
+        .align_y(Alignment::Center)
+        .padding(20)
+        .style(style::modal_scrim_style)
         .into()
 }
