@@ -90,7 +90,9 @@ fn batch_actions<'a>(
     forget_enabled: bool,
 ) -> Element<'a, Message> {
     let mut login = button(
-        row!(lucide::log_in().size(13.0), text("Log in").size(12)).spacing(4),
+        row!(lucide::log_in().size(13.0), text("Log in").size(12))
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([4, 8])
     .style(style::toolbar_success_button_style);
@@ -99,7 +101,9 @@ fn batch_actions<'a>(
     }
 
     let mut logout = button(
-        row!(lucide::log_out().size(13.0), text("Log out").size(12)).spacing(4),
+        row!(lucide::log_out().size(13.0), text("Log out").size(12))
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([4, 8])
     .style(style::toolbar_danger_button_style);
@@ -111,7 +115,8 @@ fn batch_actions<'a>(
     let mut actions = row!(login, logout).spacing(4).align_y(Alignment::Center);
     let settings_button = button(
         row!(lucide::settings().size(13.0), text("Settings").size(12))
-            .spacing(4),
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([4, 8])
     .style(style::toolbar_button_style);
@@ -130,7 +135,8 @@ fn batch_actions<'a>(
     };
     let mut forget = button(
         row!(lucide::trash().size(13.0), text(forget_label).size(12))
-            .spacing(4),
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([4, 8])
     .style(if overview.confirm_batch_forget {
@@ -199,7 +205,9 @@ fn app_bar<'a>(
     let left = tabs;
 
     let global_settings = button(
-        row!(lucide::settings().size(16.0), text("Global Settings")).spacing(4),
+        row!(lucide::settings().size(16.0), text("Global Settings"))
+            .spacing(4)
+            .align_y(Alignment::Center),
     )
     .padding([4, 8])
     .style(if settings_active {
@@ -233,7 +241,8 @@ fn app_bar<'a>(
         bar = bar.push(
             button(
                 row!(lucide::user_plus().size(16.0), text("Add Account"))
-                    .spacing(4),
+                    .spacing(4)
+                    .align_y(Alignment::Center),
             )
             .padding([4, 8])
             .style(style::toolbar_accent_button_style)
@@ -264,11 +273,15 @@ fn back_button(
     label: &'static str,
     message: Message,
 ) -> Element<'static, Message> {
-    button(row!(lucide::arrow_left().size(16.0), text(label)).spacing(4))
-        .padding([4, 8])
-        .style(style::toolbar_button_style)
-        .on_press(message)
-        .into()
+    button(
+        row!(lucide::arrow_left().size(16.0), text(label))
+            .spacing(4)
+            .align_y(Alignment::Center),
+    )
+    .padding([4, 8])
+    .style(style::toolbar_button_style)
+    .on_press(message)
+    .into()
 }
 
 fn subview_header<'a>(
@@ -1041,10 +1054,14 @@ fn view_overview<'a>(
             lucide::users().size(34.0),
             text("No accounts yet").size(20),
             muted_text("Add an account to start using the helper.").size(13),
-            button(row!(lucide::user_plus().size(16.0), text("Add Account")))
-                .padding([6, 10])
-                .style(button::primary)
-                .on_press(Message::Login(LoginMessage::ViewAddAccount)),
+            button(
+                row!(lucide::user_plus().size(16.0), text("Add Account"))
+                    .spacing(4)
+                    .align_y(Alignment::Center),
+            )
+            .padding([6, 10])
+            .style(button::primary)
+            .on_press(Message::Login(LoginMessage::ViewAddAccount)),
         ]
         .spacing(10)
         .align_x(Alignment::Center)
@@ -1437,7 +1454,9 @@ fn add_account_modal_content<'a>(
             };
 
             let back = button(
-                row!(lucide::arrow_left().size(14.0), text("Back")).spacing(4),
+                row!(lucide::arrow_left().size(14.0), text("Back"))
+                    .spacing(4)
+                    .align_y(Alignment::Center),
             )
             .padding([4, 10])
             .style(style::toolbar_button_style)
