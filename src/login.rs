@@ -6,11 +6,12 @@ use sf_api::session::{PWHash, ServerConnection};
 use crate::{
     AccountID, AccountIdent, AccountInfo, AttemptID, View,
     backend::{ImportEntry, ImportID},
-    config::SFCharIdent,
+    config::{Config, SFCharIdent},
     server::{ServerIdent, Servers},
 };
 
 pub const ADD_ACCOUNT_USERNAME_ID: &str = "add-account-username";
+pub const ACTIVE_ACCOUNT_ERROR: &str = "Account is already active";
 
 pub struct LoginState {
     pub login_typ: LoginType,
@@ -93,6 +94,21 @@ pub enum SSOLoginStatus {
     Success,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportUnavailable {
+    Active,
+    Configured,
+}
+
+impl ImportUnavailable {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Active => "Already active",
+            Self::Configured => "Already added",
+        }
+    }
+}
+
 /// The second step of the Add Account dialog: choose which of the freshly
 /// fetched SF account characters should be imported.
 #[derive(Debug)]
@@ -103,6 +119,7 @@ pub struct ImportSelection {
     pub entries: Vec<ImportEntry>,
     pub selected: HashSet<ImportID>,
     pub pending: HashSet<ImportID>,
+    pub unavailable: HashMap<ImportID, ImportUnavailable>,
     pub errors: HashMap<ImportID, String>,
 }
 
@@ -126,6 +143,7 @@ impl ImportSelection {
             entries,
             selected,
             pending: HashSet::new(),
+            unavailable: HashMap::new(),
             errors: HashMap::new(),
         }
     }
@@ -136,7 +154,10 @@ impl ImportSelection {
         selected: bool,
         imported: &HashSet<ImportID>,
     ) {
-        if imported.contains(&id) || self.pending.contains(&id) {
+        if imported.contains(&id)
+            || self.pending.contains(&id)
+            || self.unavailable.contains_key(&id)
+        {
             return;
         }
         self.errors.remove(&id);
@@ -150,8 +171,38 @@ impl ImportSelection {
     pub fn selected_count(&self, imported: &HashSet<ImportID>) -> usize {
         self.selected
             .iter()
-            .filter(|id| !imported.contains(id) && !self.pending.contains(id))
+            .filter(|id| {
+                !imported.contains(id)
+                    && !self.pending.contains(id)
+                    && !self.unavailable.contains_key(id)
+            })
             .count()
+    }
+
+    /// Exclude entries that are already active or configured in the helper.
+    pub fn mark_existing_accounts(
+        &mut self,
+        servers: &Servers,
+        config: &Config,
+    ) {
+        for entry in &self.entries {
+            let server_id = ServerIdent::new(entry.server()).id;
+            let unavailable = if servers
+                .find_account_by_name(&server_id, entry.name())
+                .is_some()
+            {
+                Some(ImportUnavailable::Active)
+            } else if config.get_char_conf(entry.name(), server_id).is_some() {
+                Some(ImportUnavailable::Configured)
+            } else {
+                None
+            };
+            if let Some(reason) = unavailable {
+                self.selected.remove(&entry.id);
+                self.errors.remove(&entry.id);
+                self.unavailable.insert(entry.id, reason);
+            }
+        }
     }
 }
 
@@ -356,6 +407,122 @@ mod tests {
         assert!(!selection.selected.contains(&ImportID(2)));
         selection.toggle(ImportID(1), false, &imported);
         assert_eq!(selection.selected_count(&imported), 0);
+    }
+
+    #[test]
+    fn import_selection_marks_active_and_configured_accounts_unavailable() {
+        use crate::config::{AccountConfig, CharacterConfig, SFAccCharacter};
+
+        let mut servers = Servers::default();
+        let server_ident = ServerIdent::new("https://f1.sfgame.net/");
+        let connection = ServerConnection::new(&server_ident.url).unwrap();
+        let active_ident = AccountIdent {
+            server_id: server_ident.id,
+            account: AccountID::new(),
+        };
+        servers
+            .get_or_insert_default(server_ident.clone(), connection)
+            .accounts
+            .insert(
+                active_ident.account,
+                AccountInfo::new("Alice", active_ident),
+            );
+        let mut config = Config::default();
+        config.accounts.push(AccountConfig::SF {
+            name: "master".to_string(),
+            pw_hash: PWHash::new("pw"),
+            characters: vec![
+                SFAccCharacter {
+                    ident: SFCharIdent {
+                        name: "Alice".to_string(),
+                        server: "f1.sfgame.net".to_string(),
+                    },
+                    config: CharacterConfig::default(),
+                },
+                SFAccCharacter {
+                    ident: SFCharIdent {
+                        name: "Bob".to_string(),
+                        server: "f1.sfgame.net".to_string(),
+                    },
+                    config: CharacterConfig::default(),
+                },
+            ],
+        });
+        let entries = vec![
+            ImportEntry {
+                id: ImportID(10),
+                ident: SFCharIdent {
+                    name: " alice ".to_string(),
+                    server: "f1.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(11),
+                ident: SFCharIdent {
+                    name: "Bob".to_string(),
+                    server: "https://f1.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(12),
+                ident: SFCharIdent {
+                    name: "Alice".to_string(),
+                    server: "f2.sfgame.net".to_string(),
+                },
+            },
+            ImportEntry {
+                id: ImportID(13),
+                ident: SFCharIdent {
+                    name: "Carol".to_string(),
+                    server: "f1.sfgame.net".to_string(),
+                },
+            },
+        ];
+        let imported = HashSet::new();
+        let mut selection = ImportSelection::new(
+            "master".to_string(),
+            None,
+            true,
+            entries,
+            &imported,
+        );
+        selection.mark_existing_accounts(&servers, &config);
+
+        assert_eq!(
+            selection.unavailable.get(&ImportID(10)),
+            Some(&ImportUnavailable::Active)
+        );
+        assert_eq!(
+            selection.unavailable.get(&ImportID(11)),
+            Some(&ImportUnavailable::Configured)
+        );
+        assert!(!selection.unavailable.contains_key(&ImportID(12)));
+        assert!(!selection.unavailable.contains_key(&ImportID(13)));
+        assert!(!selection.selected.contains(&ImportID(10)));
+        assert!(!selection.selected.contains(&ImportID(11)));
+        assert!(selection.selected.contains(&ImportID(12)));
+        assert!(selection.selected.contains(&ImportID(13)));
+        assert!(selection.errors.is_empty());
+        assert_eq!(
+            selection.unavailable[&ImportID(10)].label(),
+            "Already active"
+        );
+        assert_eq!(
+            selection.unavailable[&ImportID(11)].label(),
+            "Already added"
+        );
+        assert_eq!(selection.selected_count(&imported), 2);
+        assert_eq!(
+            servers.find_account_by_name(&server_ident.id, " ALICE "),
+            Some(active_ident)
+        );
+        assert_eq!(
+            servers.find_account_by_name(
+                &ServerIdent::new("f2.sfgame.net").id,
+                "alice"
+            ),
+            None
+        );
     }
 
     #[test]

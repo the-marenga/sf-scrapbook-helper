@@ -1264,6 +1264,27 @@ fn add_account_modal_content<'a>(
                         .spacing(8)
                         .align_y(Alignment::Center)
                         .into()
+                    } else if let Some(reason) =
+                        selection.unavailable.get(&entry.id)
+                    {
+                        row!(
+                            lucide::circle_check().size(14.0).style(
+                                |theme: &Theme| text::Style {
+                                    color: Some(style::muted_color(theme)),
+                                }
+                            ),
+                            text(name).size(12).style(|theme: &Theme| {
+                                text::Style {
+                                    color: Some(style::muted_color(theme)),
+                                }
+                            }),
+                            space::horizontal(),
+                            muted_text(format!("{code} · {}", reason.label()))
+                                .size(11),
+                        )
+                        .spacing(8)
+                        .align_y(Alignment::Center)
+                        .into()
                     } else if selection.pending.contains(&entry.id) {
                         row!(
                             lucide::loader().size(14.0),
@@ -1348,6 +1369,7 @@ fn add_account_modal_content<'a>(
                     .filter(|entry| {
                         !imported.contains(&entry.id)
                             && !selection.pending.contains(&entry.id)
+                            && !selection.unavailable.contains_key(&entry.id)
                             && !selection.errors.contains_key(&entry.id)
                     })
                     .collect();
