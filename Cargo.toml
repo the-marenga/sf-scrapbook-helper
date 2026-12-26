@@ -20,7 +20,7 @@ iced_aw = { version = "0.14", default-features = false, features = [
     "number_input",
     "drop_down",
 ] }
-iced_fonts = { version = "0.3", features = ["bootstrap"] }
+iced_fonts = { version = "0.3", features = ["lucide"] }
 image = { version = "0.25", default-features = false, features = [
     "ico",
     "png",

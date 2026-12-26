@@ -8,7 +8,7 @@ use iced::{
     },
 };
 use iced_aw::{DropDown, number_input};
-use iced_fonts::bootstrap;
+use iced_fonts::lucide;
 use num_format::ToFormattedString;
 use options::view_options;
 
@@ -292,7 +292,7 @@ fn view_overview<'a>(
     let is_acting = currrent_action == &this_action;
 
     let mut action_button =
-        button(bootstrap::three_dots_vertical().size(18.0)).padding(4.0);
+        button(lucide::ellipsis_vertical().size(18.0)).padding(4.0);
 
     if is_acting {
         action_button = action_button
@@ -350,7 +350,7 @@ fn view_overview<'a>(
             let is_acting = currrent_action == &this_action;
 
             let action_button =
-                button(bootstrap::three_dots_vertical().size(18.0))
+                button(lucide::ellipsis_vertical().size(18.0))
                     .on_press(if is_acting {
                         Message::Overview(OverviewMessage::SetAction(None))
                     } else {
@@ -394,7 +394,7 @@ fn overview_actions<'a>() -> Element<'a, Message> {
         button(row!(
             text("Auto Battle"),
             space::horizontal(),
-            bootstrap::check().size(18.0)
+            lucide::check().size(18.0)
         ))
         .on_press(Message::Overview(OverviewMessage::MultiAction {
             action: OverviewAction::AutoBattle(true),
@@ -405,7 +405,7 @@ fn overview_actions<'a>() -> Element<'a, Message> {
         button(row!(
             text("Auto Battle"),
             space::horizontal(),
-            bootstrap::x().size(18.0)
+            lucide::x().size(18.0)
         ))
         .on_press(Message::Overview(OverviewMessage::MultiAction {
             action: OverviewAction::AutoBattle(false),
@@ -472,16 +472,16 @@ fn overview_row<'a>(
         .align_x(Horizontal::Center);
 
     let abs = match acc.scrapbook_info.as_ref() {
-        Some(a) if a.auto_battle => bootstrap::lightning_fill(),
-        Some(_) => bootstrap::lightning(),
-        None => bootstrap::question_lg(),
+        Some(a) if a.auto_battle => lucide::zap(),
+        Some(_) => lucide::zap_off(),
+        None => lucide::circle_help(),
     }
     .size(18.0);
 
     let next_free_fight = match next_free_fight {
-        None => bootstrap::question_lg().size(18.0),
+        None => lucide::circle_help().size(18.0),
         Some(Some(x)) if x >= Local::now() => text(remaining_minutes(x)),
-        Some(_) => bootstrap::check().size(18.0),
+        Some(_) => lucide::check().size(18.0),
     };
 
     let next_free_fight =
@@ -498,15 +498,15 @@ fn overview_row<'a>(
         .as_ref()
         .map(|a| {
             let auto_status = if a.auto_lure {
-                bootstrap::lightning_fill()
+                lucide::zap()
             } else {
-                bootstrap::lightning()
+                lucide::zap_off()
             }
             .size(18.0);
 
             let remaining = 5u16.saturating_sub(a.underworld.lured_today);
             let remaining = if remaining == 0 {
-                bootstrap::check().size(18.0)
+                lucide::check().size(18.0)
             } else {
                 text(remaining.to_string())
             };
@@ -521,7 +521,7 @@ fn overview_row<'a>(
                 .into()
         })
         .unwrap_or(
-            center(bootstrap::x().size(18.0))
+            center(lucide::x().size(18.0))
                 .width(UNDERWORLD_WIDTH)
                 .into(),
         );

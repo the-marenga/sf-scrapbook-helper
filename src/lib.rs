@@ -341,7 +341,7 @@ impl App {
         let mut commands = vec![fetch_update, fetch_class_images];
 
         commands.push(
-            iced::font::load(iced_fonts::BOOTSTRAP_FONT_BYTES)
+            iced::font::load(iced_fonts::LUCIDE_FONT_BYTES)
                 .map(|res| Message::System(SystemMessage::FontLoaded(res))),
         );
 
