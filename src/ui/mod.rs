@@ -303,9 +303,10 @@ pub fn view<'a>(
     should_update: bool,
 ) -> Element<'a, Message> {
     let view: Element<'a, Message> = match current_view {
-        View::Account { ident, page } => {
-            view_account(*ident, *page, servers, config, class_images)
-        }
+        View::Account { ident, page } => view_account(
+            *ident, *page, servers, config, class_images,
+            overview.confirm_paid_attack,
+        ),
         View::Overview => view_overview(servers, overview, config, login_state),
     };
     let view = if overview.settings_open {
@@ -817,6 +818,7 @@ fn view_account<'a>(
     servers: &'a Servers,
     config: &'a Config,
     class_images: &'a ClassImages,
+    confirm_paid_attack: Option<(AccountIdent, u32)>,
 ) -> Element<'a, Message> {
     let Some((server, player)) = servers.get_ident(&ident) else {
         return view_overview_empty_hint();
@@ -875,9 +877,9 @@ fn view_account<'a>(
     let header = container(header_row).padding([8, 16]).width(Length::Fill);
 
     let middle = match page {
-        AccountPage::Scrapbook => {
-            view_scrapbook(server, player, config, class_images)
-        }
+        AccountPage::Scrapbook => view_scrapbook(
+            server, player, config, class_images, confirm_paid_attack,
+        ),
         AccountPage::Underworld => {
             view_underworld(server, player, config, class_images)
         }

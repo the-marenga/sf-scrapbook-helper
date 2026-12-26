@@ -46,7 +46,10 @@ fn attack_cooldown_active(last_attack: Option<Instant>, now: Instant) -> bool {
 
 #[derive(Debug)]
 pub enum AccountCommand {
-    Attack(AttackTarget),
+    Attack {
+        target: AttackTarget,
+        use_mushroom: bool,
+    },
     Lure(LureTarget),
     SetMaxLevel(u16),
     SetMaxUndergroundLevel(u16),
@@ -328,6 +331,12 @@ impl AccountActor {
             total_attributes,
             total_players: self.gs.hall_of_fames.players_total,
             next_free_fight: self.gs.arena.next_free_fight,
+            attack_cooldown_until: self.last_attack_attempt.map(|last| {
+                let remaining = (last + MIN_ATTACK_INTERVAL)
+                    .saturating_duration_since(Instant::now());
+                Local::now()
+                    + chrono::Duration::from_std(remaining).unwrap_or_default()
+            }),
             scrapbook_info: self.scrapbook_info.as_ref().map(|info| {
                 info.snapshot(
                     self.own_fighter.as_ref().map(|(fp, _)| *fp),
@@ -580,18 +589,26 @@ impl AccountActor {
         }
     }
 
-    async fn attack(&mut self, target: AttackTarget, auto: bool) {
+    async fn attack(
+        &mut self,
+        target: AttackTarget,
+        auto: bool,
+        use_mushroom: bool,
+    ) {
         if !self.is_idle() || !self.crawl_active {
             return;
         }
         let now = Instant::now();
-        if attack_cooldown_active(self.last_attack_attempt, now) {
+        let cooling = attack_cooldown_active(self.last_attack_attempt, now);
+        let next = self.gs.arena.next_free_fight.unwrap_or_default();
+        let waiting = next > Local::now() + Duration::from_millis(200);
+        if auto && (cooling || waiting) {
             return;
         }
-        let next = self.gs.arena.next_free_fight.unwrap_or_default();
-        if next > Local::now() + Duration::from_millis(200)
-            && (auto || self.gs.character.mushrooms == 0)
-        {
+        if cooling && !use_mushroom {
+            return;
+        }
+        if waiting && (self.gs.character.mushrooms == 0 || !use_mushroom) {
             return;
         }
         self.last_attack_attempt = Some(now);
@@ -603,7 +620,7 @@ impl AccountActor {
 
         let cmd = Command::Fight {
             name: target.info.name.clone(),
-            use_mushroom: false,
+            use_mushroom,
         };
         let resp = match self.session.send_command(&cmd).await {
             Ok(resp) => resp,
@@ -775,7 +792,7 @@ impl AccountActor {
         let Some(target) = self.pick_auto_battle_target() else {
             return;
         };
-        self.attack(target, true).await;
+        self.attack(target, true, false).await;
     }
 
     async fn try_auto_lure(&mut self) {
@@ -858,8 +875,11 @@ pub(super) async fn run_account(
                     break;
                 };
                 match command {
-                    AccountCommand::Attack(target) => {
-                        actor.attack(target, false).await;
+                    AccountCommand::Attack {
+                        target,
+                        use_mushroom,
+                    } => {
+                        actor.attack(target, false, use_mushroom).await;
                     }
                     AccountCommand::Lure(target) => {
                         actor.lure(target).await;
