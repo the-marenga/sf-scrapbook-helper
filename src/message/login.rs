@@ -513,7 +513,7 @@ pub fn update(
         }
         Message::SelectSfAccount(name) => {
             login_state.login_typ = LoginType::SFAccount;
-            login_state.pending_sf_import = None;
+            login_state.pending_sf_imports.clear();
             login_state.selected_sf = Some(name.clone());
             login_state.import_select = None;
             login_state.error = None;
@@ -733,7 +733,9 @@ pub fn update(
                         entry, login_state, servers, config, view, rt, false,
                     );
                 } else {
-                    login_state.pending_sf_import = Some(ident);
+                    if !login_state.pending_sf_imports.contains(&ident) {
+                        login_state.pending_sf_imports.push(ident);
+                    }
                     let _ = start_sf_login(
                         login_state, rt, master, pw_hash, false, false, None,
                     );
@@ -752,7 +754,7 @@ pub fn update(
             login_state.error = None;
         }
         Message::LoginSFSubmit => {
-            login_state.pending_sf_import = None;
+            login_state.pending_sf_imports.clear();
             login_state.import_select = None;
             login_state.selected_sf = None;
             let name = login_state.name.trim().to_string();
@@ -877,7 +879,7 @@ pub fn update(
                 }
             }
             AccountConfig::SF { name, pw_hash, .. } => {
-                login_state.pending_sf_import = None;
+                login_state.pending_sf_imports.clear();
                 let _ = start_sf_login(
                     login_state, rt, name, pw_hash, false, auto_login, None,
                 );
@@ -1186,11 +1188,16 @@ pub fn update(
                 }
             }
 
-            if let Some(target) = login_state.pending_sf_import.take() {
-                if let Some(entry) = take_entry_for(login_state, &target) {
-                    start_import_login(
-                        entry, login_state, servers, config, view, rt, false,
-                    );
+            if !login_state.pending_sf_imports.is_empty() {
+                let pending =
+                    std::mem::take(&mut login_state.pending_sf_imports);
+                for target in pending {
+                    if let Some(entry) = take_entry_for(login_state, &target) {
+                        start_import_login(
+                            entry, login_state, servers, config, view, rt,
+                            false,
+                        );
+                    }
                 }
                 return Task::none();
             }
@@ -1262,7 +1269,7 @@ pub fn update(
                         if s.trim().eq_ignore_ascii_case(name.trim())
                 )
             });
-            login_state.pending_sf_import = None;
+            login_state.pending_sf_imports.clear();
             login_state.import_select = None;
             login_state.error = Some(error);
         }
@@ -1373,7 +1380,7 @@ mod tests {
             error: None,
             active_sso: vec![],
             import_que: vec![],
-            pending_sf_import: None,
+            pending_sf_imports: vec![],
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
             add_account_open: false,
@@ -1611,7 +1618,7 @@ mod tests {
             status: SSOLoginStatus::Loading,
             entries: vec![],
         });
-        state.pending_sf_import = Some(bob_ident);
+        state.pending_sf_imports = vec![bob_ident];
         let alice = entry(10, "Alice", "f1.sfgame.net");
         let bob = entry(11, "Bob", "https://f1.sfgame.net");
         let mut view = View::Overview;
@@ -1675,6 +1682,70 @@ mod tests {
         );
         assert!(selection.selected.contains(&alice.id));
         assert!(!selection.selected.contains(&bob.id));
+    }
+
+    #[test]
+    fn sf_login_drains_all_pending_shared_characters() {
+        let alice_ident = SFCharIdent {
+            name: "Alice".to_string(),
+            server: "https://f1.sfgame.net".to_string(),
+        };
+        let bob_ident = SFCharIdent {
+            name: "Bob".to_string(),
+            server: "https://f1.sfgame.net".to_string(),
+        };
+        let mut config = Config::default();
+        config.accounts.push(AccountConfig::SF {
+            name: "master".to_string(),
+            pw_hash: PWHash::new("pw"),
+            characters: vec![
+                SFAccCharacter {
+                    ident: alice_ident.clone(),
+                    config: CharacterConfig::default(),
+                },
+                SFAccCharacter {
+                    ident: bob_ident.clone(),
+                    config: CharacterConfig::default(),
+                },
+            ],
+        });
+        let mut servers = Servers::default();
+        let mut state = test_login_state();
+        state.active_sso.push(SSOLogin {
+            ident: SSOIdent::SF("master".to_string()),
+            status: SSOLoginStatus::Loading,
+            entries: vec![],
+        });
+        state.pending_sf_imports = vec![alice_ident, bob_ident];
+        let alice = entry(10, "Alice", "f1.sfgame.net");
+        let bob = entry(11, "Bob", "https://f1.sfgame.net");
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOLoginSuccess {
+                name: "master".to_string(),
+                pass: PWHash::new("pw"),
+                entries: vec![alice.clone(), bob.clone()],
+                remember: false,
+                auto_login: false,
+                attempt: None,
+            },
+        );
+
+        assert!(state.pending_sf_imports.is_empty());
+        assert!(state.imported_entries.contains(&alice.id));
+        assert!(state.imported_entries.contains(&bob.id));
+        let server = servers
+            .0
+            .get(&ServerIdent::new("f1.sfgame.net").id)
+            .expect("server");
+        assert_eq!(server.accounts.len(), 2);
     }
 
     #[test]

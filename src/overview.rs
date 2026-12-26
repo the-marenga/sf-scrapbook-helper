@@ -526,7 +526,7 @@ mod tests {
             error: None,
             active_sso: vec![],
             import_que: vec![],
-            pending_sf_import: None,
+            pending_sf_imports: vec![],
             google_sso: SSOStatus::Initializing,
             steam_sso: SSOStatus::Initializing,
             add_account_open: false,
