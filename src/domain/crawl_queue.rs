@@ -478,7 +478,7 @@ mod tests {
             stats: Some(100),
             fetch_date: None,
             class: None,
-        fighter: None,
+            fighter: None,
         }
     }
 
@@ -752,9 +752,9 @@ mod tests {
     #[test]
     fn enqueue_accounts_preserves_input_priority_order() {
         let mut que = queue_with(vec![], vec![]);
-        assert!(que.enqueue_accounts(names(&[
-            "best", "second", "third", "best",
-        ])));
+        assert!(
+            que.enqueue_accounts(names(&["best", "second", "third", "best",]))
+        );
 
         for expected in ["best", "second", "third"] {
             assert!(matches!(

@@ -245,10 +245,10 @@ async fn fetch_online_hof_mtime(server_ident: &str) -> Result<SystemTime> {
         .await
         .context("request online HoF metadata")?
         .error_for_status()?;
-    let header = resp
-        .headers()
-        .get("last-modified-unix")
-        .with_context(|| format!("missing last-modified-unix header for {url}"))?;
+    let header =
+        resp.headers().get("last-modified-unix").with_context(|| {
+            format!("missing last-modified-unix header for {url}")
+        })?;
     parse_last_modified_unix(header.to_str()?)
 }
 
@@ -319,7 +319,10 @@ mod tests {
         assert_eq!(restored.only_in_guild, expected.only_in_guild);
         assert_eq!(restored.min_level, expected.min_level);
         assert_eq!(restored.max_level, expected.max_level);
-        assert_eq!(restored.lvl_skipped_accounts, expected.lvl_skipped_accounts);
+        assert_eq!(
+            restored.lvl_skipped_accounts,
+            expected.lvl_skipped_accounts
+        );
 
         let entries: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
@@ -376,7 +379,7 @@ mod restore_tests {
             stats: Some(123),
             fetch_date: None,
             class: None,
-        fighter: None,
+            fighter: None,
         }
     }
 
@@ -476,5 +479,4 @@ mod restore_tests {
         assert_eq!(backup.characters[0].uid, 7);
         assert!(backup.export_time.is_some());
     }
-
 }

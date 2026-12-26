@@ -123,10 +123,7 @@ pub fn setting_summary<'a>(
     } else if enabled == 0 {
         Some(SettingSummary::AllDisabled(disabled))
     } else {
-        Some(SettingSummary::Mixed {
-            enabled,
-            disabled,
-        })
+        Some(SettingSummary::Mixed { enabled, disabled })
     }
 }
 
@@ -339,10 +336,8 @@ pub fn build_rows(
     let mut active_keys: HashSet<(ServerID, String)> = HashSet::new();
     for server in servers.0.values() {
         for account in server.accounts.values() {
-            active_keys.insert((
-                server.ident.id,
-                account.name.trim().to_lowercase(),
-            ));
+            active_keys
+                .insert((server.ident.id, account.name.trim().to_lowercase()));
             rows.push(active_row(account, server, config));
         }
     }
@@ -371,10 +366,8 @@ pub fn build_rows(
                 for character in characters {
                     let server_id =
                         ServerIdent::new(&character.ident.server).id;
-                    let key = (
-                        server_id,
-                        character.ident.name.trim().to_lowercase(),
-                    );
+                    let key =
+                        (server_id, character.ident.name.trim().to_lowercase());
                     if !active_keys.contains(&key) && saved_keys.insert(key) {
                         rows.push(saved_row(
                             server_id,
@@ -456,10 +449,7 @@ pub fn row_config<'a>(
     config.get_char_conf(&row.name, server_id)
 }
 
-fn crawling_display(
-    server: &ServerInfo,
-    config: &Config,
-) -> CrawlingDisplay {
+fn crawling_display(server: &ServerInfo, config: &Config) -> CrawlingDisplay {
     match &server.crawling {
         CrawlingStatus::Waiting => CrawlingDisplay {
             kind: CrawlKind::Waiting,
@@ -490,8 +480,7 @@ fn crawling_display(
                     label: compact_count(remaining),
                     tooltip: format!(
                         "Crawler: {} remaining",
-                        remaining
-                            .to_formatted_string(&config.num_format)
+                        remaining.to_formatted_string(&config.num_format)
                     ),
                 }
             }
@@ -723,10 +712,7 @@ mod tests {
         assert!(draft.is_dirty());
         assert_eq!(draft.get(BulkSetting::AutoBattle), TriChange::Enable);
         draft.choose(BulkSetting::AutoBattle, TriChange::Enable);
-        assert_eq!(
-            draft.get(BulkSetting::AutoBattle),
-            TriChange::Unchanged
-        );
+        assert_eq!(draft.get(BulkSetting::AutoBattle), TriChange::Unchanged);
         assert!(!draft.is_dirty());
         draft.choose(BulkSetting::AutoBattle, TriChange::Enable);
         draft.choose(BulkSetting::AutoBattle, TriChange::Disable);
@@ -742,5 +728,4 @@ mod tests {
         assert_eq!(compact_count(12_400), "12k");
         assert_eq!(compact_count(1_260_000), "1.3M");
     }
-
 }

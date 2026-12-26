@@ -128,11 +128,9 @@ fn start_sf_login(
     attempt: Option<AttemptID>,
 ) -> bool {
     let ident = SSOIdent::SF(name.clone());
-    if let Some(existing) = login_state
-        .active_sso
-        .iter_mut()
-        .find(|a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()))
-    {
+    if let Some(existing) = login_state.active_sso.iter_mut().find(
+        |a| matches!(&a.ident, SSOIdent::SF(s) if s.as_str() == name.as_str()),
+    ) {
         if matches!(existing.status, SSOLoginStatus::Loading) {
             return false;
         }
@@ -333,11 +331,7 @@ fn persist_sf_characters(
         }
     }
 
-    config.remember_sf_account(
-        sso_name.to_string(),
-        password.clone(),
-        merged,
-    );
+    config.remember_sf_account(sso_name.to_string(), password.clone(), merged);
     config.save();
 }
 
@@ -438,9 +432,11 @@ pub fn update(
 
             let Some((account_name, pw_hash)) =
                 config.accounts.iter().find_map(|acc| match acc {
-                    AccountConfig::SF { name: stored, pw_hash, .. }
-                        if stored.trim().eq_ignore_ascii_case(name.trim()) =>
-                    {
+                    AccountConfig::SF {
+                        name: stored,
+                        pw_hash,
+                        ..
+                    } if stored.trim().eq_ignore_ascii_case(name.trim()) => {
                         Some((stored.clone(), pw_hash.clone()))
                     }
                     _ => None,
@@ -464,15 +460,13 @@ pub fn update(
                 match status {
                     SSOLoginStatus::Loading => return Task::none(),
                     SSOLoginStatus::Success => {
-                        login_state.import_select = Some(
-                            ImportSelection::new(
-                                account_name,
-                                Some(pw_hash),
-                                true,
-                                entries,
-                                &login_state.imported_entries,
-                            ),
-                        );
+                        login_state.import_select = Some(ImportSelection::new(
+                            account_name,
+                            Some(pw_hash),
+                            true,
+                            entries,
+                            &login_state.imported_entries,
+                        ));
                         return Task::none();
                     }
                 }
@@ -488,11 +482,10 @@ pub fn update(
                 false,
                 Some(attempt),
             ) {
-                login_state.add_account_attempt =
-                    Some(ModalAttempt::Sf {
-                        id: attempt,
-                        name: account_name,
-                    });
+                login_state.add_account_attempt = Some(ModalAttempt::Sf {
+                    id: attempt,
+                    name: account_name,
+                });
             } else {
                 login_state.error =
                     Some("Login already in progress".to_string());
@@ -512,9 +505,7 @@ pub fn update(
                         .entries
                         .iter()
                         .filter(|entry| {
-                            !login_state
-                                .imported_entries
-                                .contains(&entry.id)
+                            !login_state.imported_entries.contains(&entry.id)
                                 && !selection.pending.contains(&entry.id)
                                 && !selection.errors.contains_key(&entry.id)
                         })
@@ -553,9 +544,7 @@ pub fn update(
                 .filter(|entry| {
                     selection.selected.contains(&entry.id)
                         && !selection.pending.contains(&entry.id)
-                        && !login_state
-                            .imported_entries
-                            .contains(&entry.id)
+                        && !login_state.imported_entries.contains(&entry.id)
                 })
                 .cloned()
                 .collect();
@@ -627,8 +616,7 @@ pub fn update(
                 };
                 characters.iter().find_map(|character| {
                     (ServerIdent::new(&character.ident.server).id == server_id
-                        && character.ident.name.trim().to_lowercase()
-                            == lower)
+                        && character.ident.name.trim().to_lowercase() == lower)
                         .then(|| {
                             (
                                 master.clone(),
@@ -721,10 +709,8 @@ pub fn update(
                 return Task::none();
             }
             let server_ident = ServerIdent::new(&server);
-            let name: String = username
-                .chars()
-                .map(|c| c.to_ascii_lowercase())
-                .collect();
+            let name: String =
+                username.chars().map(|c| c.to_ascii_lowercase()).collect();
             if servers.0.get(&server_ident.id).is_some_and(|entry| {
                 entry.accounts.values().any(|acc| acc.name == name)
             }) {
@@ -733,8 +719,7 @@ pub fn update(
                 return Task::none();
             }
             let pw_hash = PWHash::new(&password);
-            let char_config =
-                char_config_for(config, &name, &server_ident.url);
+            let char_config = char_config_for(config, &name, &server_ident.url);
             let account_id = AccountID::new();
             let ident = AccountIdent {
                 server_id: server_ident.id,
@@ -830,13 +815,10 @@ pub fn update(
                         rt.send(Command::RemoveAccount(ident));
                         return Task::none();
                     }
-                    if !register_account(
-                        servers, ident, &server_url, &name,
-                    ) {
+                    if !register_account(servers, ident, &server_url, &name) {
                         login_state.add_account_attempt = None;
-                        login_state.error = Some(
-                            "Failed to register account".to_string(),
-                        );
+                        login_state.error =
+                            Some("Failed to register account".to_string());
                         rt.send(Command::RemoveAccount(ident));
                         return Task::none();
                     }
@@ -857,19 +839,12 @@ pub fn update(
                         register_account(servers, ident, &server_url, &name);
                     let mut persist_info = None;
                     let mut close_candidate = false;
-                    if let Some(selection) =
-                        login_state.import_select.as_mut()
+                    if let Some(selection) = login_state.import_select.as_mut()
                     {
-                        selection
-                            .pending
-                            .remove(&import_attempt.import_id);
-                        selection
-                            .selected
-                            .remove(&import_attempt.import_id);
+                        selection.pending.remove(&import_attempt.import_id);
+                        selection.selected.remove(&import_attempt.import_id);
                         if registered {
-                            selection
-                                .errors
-                                .remove(&import_attempt.import_id);
+                            selection.errors.remove(&import_attempt.import_id);
                             let ident_sf = selection
                                 .entries
                                 .iter()
@@ -1003,12 +978,8 @@ pub fn update(
                         && let Some(selection) =
                             login_state.import_select.as_mut()
                     {
-                        selection
-                            .pending
-                            .remove(&import_attempt.import_id);
-                        selection
-                            .selected
-                            .remove(&import_attempt.import_id);
+                        selection.pending.remove(&import_attempt.import_id);
+                        selection.selected.remove(&import_attempt.import_id);
                         selection
                             .errors
                             .insert(import_attempt.import_id, error);
@@ -1070,10 +1041,8 @@ pub fn update(
 
             let ident = SSOIdent::SF(name.clone());
 
-            let Some(idx) = login_state
-                .active_sso
-                .iter()
-                .position(|a| a.ident == ident)
+            let Some(idx) =
+                login_state.active_sso.iter().position(|a| a.ident == ident)
             else {
                 // Already logged in
                 return Task::none();
@@ -1138,8 +1107,7 @@ pub fn update(
                     && let Some(entry) = login_state.take_import_entry(id)
                 {
                     start_import_login(
-                        entry, login_state, servers, config, view, rt,
-                        false,
+                        entry, login_state, servers, config, view, rt, false,
                     );
                 }
                 return Task::none();
@@ -1247,10 +1215,7 @@ pub fn update(
             {
                 login_state.error = None;
                 login_state.import_select = Some(ImportSelection::new(
-                    auth_name,
-                    None,
-                    false,
-                    entries,
+                    auth_name, None, false, entries,
                     &login_state.imported_entries,
                 ));
             } else {

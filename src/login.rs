@@ -150,9 +150,7 @@ impl ImportSelection {
     pub fn selected_count(&self, imported: &HashSet<ImportID>) -> usize {
         self.selected
             .iter()
-            .filter(|id| {
-                !imported.contains(id) && !self.pending.contains(id)
-            })
+            .filter(|id| !imported.contains(id) && !self.pending.contains(id))
             .count()
     }
 }
@@ -299,9 +297,7 @@ mod tests {
         .expect("new account");
         assert_eq!(target.name, "alice");
         assert_eq!(target.server_url, "f1.sfgame.net");
-        assert!(
-            matches!(view, View::Overview)
-        );
+        assert!(matches!(view, View::Overview));
         assert_eq!(
             servers
                 .get_ident(&target.ident)

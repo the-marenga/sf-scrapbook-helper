@@ -95,9 +95,7 @@ pub fn update(
             let id = server.ident.id;
             let settings = match &server.crawling {
                 CrawlingStatus::Crawling { view } => Some((
-                    view.order,
-                    view.min_level,
-                    view.max_level,
+                    view.order, view.min_level, view.max_level,
                     view.only_in_guild,
                 )),
                 _ => None,

@@ -15,11 +15,17 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum Message {
     ViewOverview,
-    SetOverviewSelected { keys: Vec<RowKey>, val: bool },
+    SetOverviewSelected {
+        keys: Vec<RowKey>,
+        val: bool,
+    },
     ClearSelection,
     SearchChanged(String),
     SortBy(SortColumn),
-    SetHovered { key: RowKey, hovered: bool },
+    SetHovered {
+        key: RowKey,
+        hovered: bool,
+    },
     BatchLogin,
     BatchLogout,
     BatchForget,
@@ -34,8 +40,12 @@ pub enum Message {
         server_id: ServerID,
         name: String,
     },
-    RemoveAccount { ident: AccountIdent },
-    ForgetAccount { ident: AccountIdent },
+    RemoveAccount {
+        ident: AccountIdent,
+    },
+    ForgetAccount {
+        ident: AccountIdent,
+    },
 }
 
 pub fn update(
@@ -130,26 +140,24 @@ pub fn update(
             let all_rows = build_rows(servers, config, login_state);
             let targets: Vec<_> = all_rows
                 .into_iter()
-                .filter(|row| {
-                    state.selected.contains(&row.key) && !row.online
-                })
+                .filter(|row| state.selected.contains(&row.key) && !row.online)
                 .collect();
             if targets.is_empty() {
                 return Task::none();
             }
             state.selected.clear();
             let tasks = targets.into_iter().filter_map(|row| match row.kind {
-                RowKind::Saved(saved) => Some(Task::done(
-                    AppMessage::Login(LoginMessage::LoginSaved {
+                RowKind::Saved(saved) => Some(Task::done(AppMessage::Login(
+                    LoginMessage::LoginSaved {
                         server_id: saved.server_id,
                         name: saved.name,
-                    }),
-                )),
-                RowKind::Pending(pending) => Some(Task::done(
-                    AppMessage::Login(LoginMessage::SSOImport {
-                        id: pending.id,
-                    }),
-                )),
+                    },
+                ))),
+                RowKind::Pending(pending) => {
+                    Some(Task::done(AppMessage::Login(
+                        LoginMessage::SSOImport { id: pending.id },
+                    )))
+                }
                 RowKind::Active(_) => None,
             });
             return Task::batch(tasks);
@@ -164,9 +172,7 @@ pub fn update(
             let all_rows = build_rows(servers, config, login_state);
             let targets: Vec<AccountIdent> = all_rows
                 .iter()
-                .filter(|row| {
-                    state.selected.contains(&row.key) && row.online
-                })
+                .filter(|row| state.selected.contains(&row.key) && row.online)
                 .filter_map(|row| match row.kind {
                     RowKind::Active(ident) => Some(ident),
                     _ => None,
@@ -203,20 +209,23 @@ pub fn update(
             }
             state.confirm_batch_forget = false;
             state.selected.clear();
-            let tasks = selected_rows.into_iter().map(|key| match key {
-                RowKey::Active(ident) => Task::done(
-                    AppMessage::Overview(Message::ForgetAccount { ident }),
-                ),
-                RowKey::Saved { server_id, name, .. } => Task::done(
-                    AppMessage::Overview(Message::ForgetSaved {
-                        server_id,
-                        name,
-                    }),
-                ),
-                RowKey::Pending(id) => Task::done(AppMessage::Login(
-                    LoginMessage::DiscardImport { id },
-                )),
-            });
+            let tasks =
+                selected_rows.into_iter().map(|key| match key {
+                    RowKey::Active(ident) => Task::done(AppMessage::Overview(
+                        Message::ForgetAccount { ident },
+                    )),
+                    RowKey::Saved {
+                        server_id, name, ..
+                    } => {
+                        Task::done(AppMessage::Overview(Message::ForgetSaved {
+                            server_id,
+                            name,
+                        }))
+                    }
+                    RowKey::Pending(id) => Task::done(AppMessage::Login(
+                        LoginMessage::DiscardImport { id },
+                    )),
+                });
             return Task::batch(tasks);
         }
         Message::OpenAccountSettings => {
@@ -230,8 +239,7 @@ pub fn update(
                     && row_config(row, config).is_some()
             });
             if has_eligible {
-                state.settings_draft =
-                    Some(BulkSettingsDraft::default());
+                state.settings_draft = Some(BulkSettingsDraft::default());
             }
         }
         Message::CloseAccountSettings => {
@@ -261,10 +269,7 @@ pub fn update(
                         && row_config(row, config).is_some()
                 })
                 .map(|row| {
-                    (
-                        row.name.clone(),
-                        ServerIdent::new(&row.server_url).id,
-                    )
+                    (row.name.clone(), ServerIdent::new(&row.server_url).id)
                 })
                 .collect();
             if targets.is_empty() {

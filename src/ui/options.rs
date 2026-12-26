@@ -21,21 +21,17 @@ fn view_options_rows<'a>(
 
     let login_row = container(
         row!(
-            checkbox(char_config.login)
-                .label("Auto-login")
-                .on_toggle({
-                    let name = input_name.clone();
-                    move |nv| {
-                        Message::Settings(SettingsMessage::ConfigSetAutoLogin {
-                            name: name.clone(),
-                            server: server_id,
-                            nv,
-                        })
-                    }
-                }),
-            super::help_icon(
-                "Log in automatically when the helper starts."
-            ),
+            checkbox(char_config.login).label("Auto-login").on_toggle({
+                let name = input_name.clone();
+                move |nv| {
+                    Message::Settings(SettingsMessage::ConfigSetAutoLogin {
+                        name: name.clone(),
+                        server: server_id,
+                        nv,
+                    })
+                }
+            }),
+            super::help_icon("Log in automatically when the helper starts."),
         )
         .spacing(4)
         .align_y(Alignment::Center),
@@ -113,8 +109,7 @@ pub(super) fn account_config_modal_content<'a>(
         row!(
             text("Account Configuration").size(14),
             space::horizontal(),
-            super::muted_text(titlecase::titlecase(name).to_string())
-                .size(12),
+            super::muted_text(titlecase::titlecase(name).to_string()).size(12),
         )
         .spacing(10)
         .align_y(Alignment::Center)
@@ -129,10 +124,8 @@ pub(super) fn account_config_modal_content<'a>(
             rows
         } else {
             container(
-                super::muted_text(
-                    "This account has no saved configuration.",
-                )
-                .size(12),
+                super::muted_text("This account has no saved configuration.")
+                    .size(12),
             )
             .padding([12, 14])
             .width(Length::Fill)

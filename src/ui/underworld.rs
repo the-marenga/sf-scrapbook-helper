@@ -2,16 +2,15 @@ use iced::{
     Alignment, Element, Length, Theme,
     alignment::Horizontal,
     widget::{
-        button, checkbox, column, container, row, rule, scrollable, space,
-        text,
+        button, checkbox, column, container, row, rule, scrollable, space, text,
     },
 };
 use iced_aw::number_input;
 use iced_fonts::lucide;
 
 use super::{
-    account_page_message, class_cell, fixed_cell, help_icon, muted_text, stat_row, style,
-    table_action_button, table_header_label, tip,
+    account_page_message, class_cell, fixed_cell, help_icon, muted_text,
+    stat_row, style, table_action_button, table_header_label, tip,
 };
 use crate::{
     ClassImages,
@@ -42,8 +41,7 @@ pub fn view_underworld<'a>(
 
     let Some(info) = &player.underworld_info else {
         return account_page_message(
-            "Underworld is not unlocked for this account.",
-            false,
+            "Underworld is not unlocked for this account.", false,
         );
     };
 
@@ -51,8 +49,7 @@ pub fn view_underworld<'a>(
     let mut sidebar = column!().spacing(10).width(Length::Fill);
 
     sidebar = sidebar.push(super::crawler_panel(server, config));
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
 
     sidebar = sidebar.push(stat_row(
         "Lured today",
@@ -62,10 +59,7 @@ pub fn view_underworld<'a>(
     let souls_limit = info.underworld.souls_limit;
     sidebar = sidebar.push(stat_row(
         "Souls filled",
-        format!(
-            "{:.0}%",
-            (souls as f32 / souls_limit.max(1) as f32) * 100.0
-        ),
+        format!("{:.0}%", (souls as f32 / souls_limit.max(1) as f32) * 100.0),
     ));
     let avg_level = info
         .underworld
@@ -75,13 +69,10 @@ pub fn view_underworld<'a>(
         .map(|unit| unit.level as u64)
         .sum::<u64>() as f32
         / 3.0;
-    sidebar = sidebar.push(stat_row(
-        "Avg unit level",
-        format!("{avg_level:.0}"),
-    ));
+    sidebar =
+        sidebar.push(stat_row("Avg unit level", format!("{avg_level:.0}")));
 
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(muted_text("Lure filter").size(11));
     let max_lvl = number_input(&info.max_level, 0..=9999, move |lvl| {
         Message::Account(AccountMessage::PlayerSetMaxUndergroundLvl {
@@ -102,8 +93,7 @@ pub fn view_underworld<'a>(
         .align_y(Alignment::Center),
     );
 
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(
         row!(
             checkbox(info.auto_lure)
@@ -132,26 +122,22 @@ pub fn view_underworld<'a>(
     ));
 
     if !info.attack_log.is_empty() {
-        sidebar = sidebar
-            .push(rule::horizontal(1).style(style::separator_style));
+        sidebar =
+            sidebar.push(rule::horizontal(1).style(style::separator_style));
         sidebar = sidebar.push(muted_text("Recent lures").size(11));
         let mut log = column!().spacing(3).width(Length::Fill);
         for (time, target, won) in info.attack_log.iter().rev() {
             let icon = if *won {
-                lucide::check().size(12.0).style(|theme: &Theme| {
-                    text::Style {
+                lucide::check()
+                    .size(12.0)
+                    .style(|theme: &Theme| text::Style {
                         color: Some(
                             theme.extended_palette().success.base.color,
                         ),
-                    }
-                })
+                    })
             } else {
-                lucide::x().size(12.0).style(|theme: &Theme| {
-                    text::Style {
-                        color: Some(
-                            theme.extended_palette().danger.base.color,
-                        ),
-                    }
+                lucide::x().size(12.0).style(|theme: &Theme| text::Style {
+                    color: Some(theme.extended_palette().danger.base.color),
                 })
             };
             log = log.push(
@@ -167,8 +153,7 @@ pub fn view_underworld<'a>(
                 .width(Length::Fill),
             );
         }
-        sidebar =
-            sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
+        sidebar = sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
     }
 
     let sidebar = container(sidebar)
@@ -204,11 +189,8 @@ pub fn view_underworld<'a>(
                         "Equipment items carried by the target",
                     ),
                 ),
-                container(tip(
-                    table_header_label("Name"),
-                    "Character name",
-                ))
-                .width(Length::Fill),
+                container(tip(table_header_label("Name"), "Character name",))
+                    .width(Length::Fill),
             )
             .spacing(6)
             .align_y(Alignment::Center)
@@ -269,7 +251,11 @@ pub fn view_underworld<'a>(
                 )
                 .padding([6, 10])
                 .width(Length::Fill)
-                .style(style::row_style(index % 2 == 1, false, false)),
+                .style(style::row_style(
+                    index % 2 == 1,
+                    false,
+                    false,
+                )),
             );
         }
 
@@ -277,9 +263,7 @@ pub fn view_underworld<'a>(
             column![
                 header,
                 rule::horizontal(1).style(style::separator_style),
-                scrollable(body)
-                    .height(Length::Fill)
-                    .width(Length::Fill),
+                scrollable(body).height(Length::Fill).width(Length::Fill),
             ]
             .height(Length::Fill)
             .width(Length::Fill),

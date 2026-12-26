@@ -135,7 +135,7 @@ fn character(name: &str, uid: u32) -> CharacterInfo {
         stats: Some(123),
         fetch_date: None,
         class: None,
-    fighter: None,
+        fighter: None,
     }
 }
 

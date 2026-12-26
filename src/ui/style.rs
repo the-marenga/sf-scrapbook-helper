@@ -13,7 +13,12 @@ pub enum BadgeTone {
 }
 
 pub fn muted_color(theme: &Theme) -> Color {
-    theme.extended_palette().background.base.text.scale_alpha(0.6)
+    theme
+        .extended_palette()
+        .background
+        .base
+        .text
+        .scale_alpha(0.6)
 }
 
 pub fn card_style(theme: &Theme) -> container::Style {
@@ -193,10 +198,9 @@ fn toolbar_tinted_button_style(
 ) -> button::Style {
     let palette = theme.extended_palette();
     let (background, text_color) = match status {
-        button::Status::Hovered | button::Status::Pressed => (
-            Some(Background::Color(hover_background)),
-            accent,
-        ),
+        button::Status::Hovered | button::Status::Pressed => {
+            (Some(Background::Color(hover_background)), accent)
+        }
         button::Status::Disabled => {
             (None, palette.background.base.text.scale_alpha(0.3))
         }
@@ -220,10 +224,7 @@ pub fn toolbar_success_button_style(
 ) -> button::Style {
     let palette = theme.extended_palette();
     toolbar_tinted_button_style(
-        theme,
-        status,
-        palette.success.base.color,
-        palette.success.weak.color,
+        theme, status, palette.success.base.color, palette.success.weak.color,
     )
 }
 
@@ -233,10 +234,7 @@ pub fn toolbar_danger_button_style(
 ) -> button::Style {
     let palette = theme.extended_palette();
     toolbar_tinted_button_style(
-        theme,
-        status,
-        palette.danger.base.color,
-        palette.danger.weak.color,
+        theme, status, palette.danger.base.color, palette.danger.weak.color,
     )
 }
 
@@ -247,10 +245,9 @@ pub fn toolbar_accent_button_style(
     let palette = theme.extended_palette();
     let accent = palette.primary.base.color;
     let (background, text_color) = match status {
-        button::Status::Hovered | button::Status::Pressed => (
-            Some(Background::Color(palette.primary.weak.color)),
-            accent,
-        ),
+        button::Status::Hovered | button::Status::Pressed => {
+            (Some(Background::Color(palette.primary.weak.color)), accent)
+        }
         button::Status::Disabled => {
             (None, palette.background.base.text.scale_alpha(0.3))
         }

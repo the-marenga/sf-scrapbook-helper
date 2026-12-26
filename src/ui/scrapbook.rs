@@ -2,8 +2,7 @@ use iced::{
     Alignment, Element, Length, Theme,
     alignment::Horizontal,
     widget::{
-        button, checkbox, column, container, row, rule, scrollable, space,
-        text,
+        button, checkbox, column, container, row, rule, scrollable, space, text,
     },
 };
 use iced_aw::number_input;
@@ -44,8 +43,7 @@ pub fn view_scrapbook<'a>(
 
     let Some(si) = &player.scrapbook_info else {
         return account_page_message(
-            "This account does not have a scrapbook.",
-            false,
+            "This account does not have a scrapbook.", false,
         );
     };
 
@@ -53,13 +51,9 @@ pub fn view_scrapbook<'a>(
     let mut sidebar = column!().spacing(10).width(Length::Fill);
 
     sidebar = sidebar.push(super::crawler_panel(server, config));
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
 
-    sidebar = sidebar.push(stat_row(
-        "Mushrooms",
-        player.mushrooms.to_string(),
-    ));
+    sidebar = sidebar.push(stat_row("Mushrooms", player.mushrooms.to_string()));
     sidebar = sidebar.push(stat_row(
         "Items found",
         si.items_count.to_formatted_string(&config.num_format),
@@ -72,15 +66,12 @@ pub fn view_scrapbook<'a>(
     ));
     sidebar = sidebar.push(stat_row("Level", player.level.to_string()));
     let next_fight = match player.next_free_fight {
-        Some(time) if time >= chrono::Local::now() => {
-            remaining_minutes(time)
-        }
+        Some(time) if time >= chrono::Local::now() => remaining_minutes(time),
         _ => "Ready".to_string(),
     };
     sidebar = sidebar.push(stat_row("Next free fight", next_fight));
 
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(muted_text("Target filters").size(11));
 
     let max_lvl = number_input(&si.max_level, 0..=9999, move |nv| {
@@ -142,8 +133,7 @@ pub fn view_scrapbook<'a>(
         .align_y(Alignment::Center),
     );
 
-    sidebar = sidebar
-        .push(rule::horizontal(1).style(style::separator_style));
+    sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(
         row!(
             checkbox(si.auto_battle)
@@ -172,8 +162,8 @@ pub fn view_scrapbook<'a>(
     ));
 
     if !si.attack_log.is_empty() {
-        sidebar = sidebar
-            .push(rule::horizontal(1).style(style::separator_style));
+        sidebar =
+            sidebar.push(rule::horizontal(1).style(style::separator_style));
         sidebar = sidebar.push(muted_text("Recent attacks").size(11));
         let mut log = column!().spacing(3).width(Length::Fill);
         for (time, target, won) in si.attack_log.iter().rev() {
@@ -190,12 +180,8 @@ pub fn view_scrapbook<'a>(
                 )
             } else {
                 (
-                    lucide::x().size(12.0).style(|theme: &Theme| {
-                        text::Style {
-                            color: Some(
-                                theme.extended_palette().danger.base.color,
-                            ),
-                        }
+                    lucide::x().size(12.0).style(|theme: &Theme| text::Style {
+                        color: Some(theme.extended_palette().danger.base.color),
                     }),
                     String::new(),
                 )
@@ -213,8 +199,7 @@ pub fn view_scrapbook<'a>(
                 .width(Length::Fill),
             );
         }
-        sidebar =
-            sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
+        sidebar = sidebar.push(scrollable(log).height(Length::Fixed(130.0)));
     }
 
     let sidebar = container(sidebar)
@@ -303,49 +288,44 @@ pub fn view_scrapbook<'a>(
                 .stats
                 .map(|value| value.to_formatted_string(&config.num_format))
                 .unwrap_or_else(|| "???".to_string());
-            let winrate_cell: Element<'a, Message> =
-                match si.winrates.get(&target.info.uid) {
-                    Some(WinrateState::Ready(value)) => fixed_cell(
-                        60.0,
-                        tip(
-                            text(format!("{value}%")).size(12),
-                            format!(
-                                "Estimated winrate: {value}% over {} simulated fights.",
-                                config
-                                    .simulation_iterations
-                                    .to_formatted_string(&config.num_format)
-                            ),
+            let winrate_cell: Element<'a, Message> = match si
+                .winrates
+                .get(&target.info.uid)
+            {
+                Some(WinrateState::Ready(value)) => fixed_cell(
+                    60.0,
+                    tip(
+                        text(format!("{value}%")).size(12),
+                        format!(
+                            "Estimated winrate: {value}% over {} simulated fights.",
+                            config
+                                .simulation_iterations
+                                .to_formatted_string(&config.num_format)
                         ),
                     ),
-                    Some(WinrateState::Pending) => fixed_cell(
-                        60.0,
-                        tip(
-                            lucide::loader_circle().size(13.0).style(
-                                |theme: &Theme| text::Style {
-                                    color: Some(
-                                        theme
-                                            .extended_palette()
-                                            .primary
-                                            .base
-                                            .color
-                                    ),
-                                }
-                            ),
-                            "Simulating fights...",
+                ),
+                Some(WinrateState::Pending) => fixed_cell(
+                    60.0,
+                    tip(
+                        lucide::loader_circle().size(13.0).style(
+                            |theme: &Theme| text::Style {
+                                color: Some(
+                                    theme.extended_palette().primary.base.color,
+                                ),
+                            },
                         ),
+                        "Simulating fights...",
                     ),
-                    None => {
-                        let hint = if target.info.fighter.is_none() {
-                            "Target combat data is not available yet."
-                        } else {
-                            "Winrate not simulated yet."
-                        };
-                        fixed_cell(
-                            60.0,
-                            tip(muted_text("—").size(12), hint),
-                        )
-                    }
-                };
+                ),
+                None => {
+                    let hint = if target.info.fighter.is_none() {
+                        "Target combat data is not available yet."
+                    } else {
+                        "Winrate not simulated yet."
+                    };
+                    fixed_cell(60.0, tip(muted_text("—").size(12), hint))
+                }
+            };
             body = body.push(
                 container(
                     row!(
@@ -370,7 +350,11 @@ pub fn view_scrapbook<'a>(
                 )
                 .padding([6, 10])
                 .width(Length::Fill)
-                .style(style::row_style(index % 2 == 1, false, false)),
+                .style(style::row_style(
+                    index % 2 == 1,
+                    false,
+                    false,
+                )),
             );
         }
 
@@ -378,9 +362,7 @@ pub fn view_scrapbook<'a>(
             column![
                 header,
                 rule::horizontal(1).style(style::separator_style),
-                scrollable(body)
-                    .height(Length::Fill)
-                    .width(Length::Fill),
+                scrollable(body).height(Length::Fill).width(Length::Fill),
             ]
             .height(Length::Fill)
             .width(Length::Fill),

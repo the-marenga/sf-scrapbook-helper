@@ -20,7 +20,7 @@ use super::{
     crawler::{self, CrawlCommand, CrawlEvent},
 };
 use crate::{
-    AccountIdent, AttemptID, AttackTarget, CharacterInfo, Message, ServerID,
+    AccountIdent, AttackTarget, AttemptID, CharacterInfo, Message, ServerID,
     config::{CharacterConfig, SFCharIdent},
     domain::{
         crawl_queue::CrawlJobState,
@@ -229,8 +229,7 @@ impl PartialEq for RuntimeKey {
     }
 }
 
-impl Eq for RuntimeKey {
-}
+impl Eq for RuntimeKey {}
 
 impl Hash for RuntimeKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
@@ -318,11 +317,8 @@ fn compute_ranked(
         };
         if let Some(scrapbook) = &criteria.scrapbook {
             let counts = calc_per_player_count(
-                hof,
-                &scrapbook.items,
-                scrapbook.max_level,
-                scrapbook.max_attributes,
-                &scrapbook.blacklist,
+                hof, &scrapbook.items, scrapbook.max_level,
+                scrapbook.max_attributes, &scrapbook.blacklist,
                 blacklist_threshold,
             );
             let mut best = find_best(&counts, &hof.player_info, 50, &invalid);
@@ -390,11 +386,8 @@ fn compute_battle_order(
     let scrapbook_criteria = criteria.scrapbook.as_ref()?;
     let mut scrapbook = scrapbook_criteria.items.clone();
     let mut per_player_counts = calc_per_player_count(
-        hof,
-        &scrapbook,
-        scrapbook_criteria.max_level,
-        scrapbook_criteria.max_attributes,
-        &scrapbook_criteria.blacklist,
+        hof, &scrapbook, scrapbook_criteria.max_level,
+        scrapbook_criteria.max_attributes, &scrapbook_criteria.blacklist,
         blacklist_threshold,
     );
     let mut target_list = Vec::new();
@@ -538,13 +531,8 @@ impl Runtime {
         let blacklist_threshold = self.blacklist_threshold;
         spawn_blocking(move || {
             let update = compute_ranked(
-                ident,
-                server,
-                &criteria,
-                shared_hof,
-                invalid_names,
-                blacklist_threshold,
-                seq,
+                ident, server, &criteria, shared_hof, invalid_names,
+                blacklist_threshold, seq,
             );
             let _ = input_tx.send(RuntimeInput::Ranked(update));
         });
@@ -572,11 +560,8 @@ impl Runtime {
             self.simulation_active += 1;
             let input_tx = self.input_tx.clone();
             tokio::task::spawn_blocking(move || {
-                let winrate = simulate_winrate(
-                    &job.own,
-                    &job.target,
-                    job.key.iterations,
-                );
+                let winrate =
+                    simulate_winrate(&job.own, &job.target, job.key.iterations);
                 let _ = input_tx.send(RuntimeInput::SimulationDone {
                     ident: job.ident,
                     request_id: job.request_id,
@@ -637,8 +622,7 @@ impl Runtime {
         let Some(criteria) = self.criteria.get(&ident).cloned() else {
             return;
         };
-        let Some(shared_hof) =
-            self.hof.get(&criteria.server_id).cloned()
+        let Some(shared_hof) = self.hof.get(&criteria.server_id).cloned()
         else {
             return;
         };
@@ -655,11 +639,7 @@ impl Runtime {
         let blacklist_threshold = self.blacklist_threshold;
         spawn_blocking(move || {
             if let Some(text) = compute_battle_order(
-                criteria,
-                shared_hof,
-                invalid_names,
-                best,
-                blacklist_threshold,
+                criteria, shared_hof, invalid_names, best, blacklist_threshold,
             ) {
                 let _ = input_tx.send(RuntimeInput::Ui(Message::Account(
                     AccountMessage::ClipboardText(text),
@@ -903,7 +883,8 @@ impl Runtime {
                 if self.focused_account == focused {
                     return;
                 }
-                let previous = std::mem::replace(&mut self.focused_account, focused);
+                let previous =
+                    std::mem::replace(&mut self.focused_account, focused);
                 self.simulation_high.clear();
                 if let Some(previous) = previous {
                     self.send_account(
@@ -1008,7 +989,8 @@ impl Runtime {
                 if !self.accounts.contains_key(&job.ident) {
                     return;
                 }
-                if job.priority == crate::domain::simulation::SimPriority::Focused
+                if job.priority
+                    == crate::domain::simulation::SimPriority::Focused
                     && self.focused_account != Some(job.ident)
                 {
                     return;
@@ -1203,7 +1185,7 @@ mod tests {
             stats: Some(100),
             fetch_date: fresh.then(|| Utc::now().date_naive()),
             class: Some(Class::Warrior),
-        fighter: None,
+            fighter: None,
         }
     }
 
@@ -1274,13 +1256,11 @@ mod tests {
             .insert(server, ["invalid".to_string()].into_iter().collect());
 
         runtime.rank_account(account, true);
-        let input = tokio::time::timeout(
-            Duration::from_secs(5),
-            runtime.inputs.recv(),
-        )
-        .await
-        .expect("rank timed out")
-        .expect("rank result missing");
+        let input =
+            tokio::time::timeout(Duration::from_secs(5), runtime.inputs.recv())
+                .await
+                .expect("rank timed out")
+                .expect("rank result missing");
         runtime.handle_input(input, &mut Vec::new());
 
         let command = rx.try_recv().expect("SetBest command");
@@ -1332,13 +1312,11 @@ mod tests {
         );
 
         runtime.copy_battle_order(account);
-        let input = tokio::time::timeout(
-            Duration::from_secs(5),
-            runtime.inputs.recv(),
-        )
-        .await
-        .expect("copy timed out")
-        .expect("copy result missing");
+        let input =
+            tokio::time::timeout(Duration::from_secs(5), runtime.inputs.recv())
+                .await
+                .expect("copy timed out")
+                .expect("copy result missing");
         let mut messages = Vec::new();
         runtime.handle_input(input, &mut messages);
         let order = match messages.into_iter().next().unwrap() {
@@ -1381,11 +1359,9 @@ mod tests {
         );
 
         let start = Instant::now();
-        let job = crate::domain::backup::restore_backup(
-            Some(Box::new(backup)),
-            0,
-        )
-        .await;
+        let job =
+            crate::domain::backup::restore_backup(Some(Box::new(backup)), 0)
+                .await;
         println!(
             "restore_backup (parse + HofIndex insert): {:?}",
             start.elapsed()
@@ -1428,12 +1404,7 @@ mod tests {
             let counts = {
                 let hof = job.hof.read().unwrap();
                 calc_per_player_count(
-                    &hof,
-                    &scrapbook_items,
-                    9999,
-                    9_999_999,
-                    &blacklist,
-                    2,
+                    &hof, &scrapbook_items, 9999, 9_999_999, &blacklist, 2,
                 )
             };
             let calc_time = start.elapsed();
@@ -1485,5 +1456,4 @@ mod tests {
             order.len()
         );
     }
-
 }

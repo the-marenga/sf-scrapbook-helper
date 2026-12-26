@@ -153,7 +153,7 @@ mod tests {
             stats: None,
             fetch_date: None,
             class: None,
-        fighter: None,
+            fighter: None,
         }
     }
 

@@ -3,8 +3,9 @@ use iced::{
     Alignment, Element, Font, Length, Padding, Theme,
     alignment::Horizontal,
     widget::{
-        self, Image, button, checkbox, column, combo_box, container, mouse_area,
-        pick_list, progress_bar, row, rule, space, text, text_input, tooltip,
+        self, Image, button, checkbox, column, combo_box, container,
+        mouse_area, pick_list, progress_bar, row, rule, space, text,
+        text_input, tooltip,
     },
 };
 use iced_aw::number_input;
@@ -19,8 +20,8 @@ use crate::{
     domain::crawl_queue::CrawlingOrder,
     get_server_code,
     login::{
-        ADD_ACCOUNT_USERNAME_ID, LoginState, LoginType, ModalAttempt,
-        SSOIdent, SSOLoginStatus, SSOStatus, ServerOption,
+        ADD_ACCOUNT_USERNAME_ID, LoginState, LoginType, ModalAttempt, SSOIdent,
+        SSOLoginStatus, SSOStatus, ServerOption,
     },
     message::{
         AccountMessage, CrawlingMessage, LoginMessage, Message,
@@ -87,39 +88,35 @@ fn batch_actions<'a>(
     settings_enabled: bool,
     forget_enabled: bool,
 ) -> Element<'a, Message> {
-    let mut login = button(row!(
-        lucide::log_in().size(13.0),
-        text("Log in").size(12)
-    ).spacing(4))
+    let mut login = button(
+        row!(lucide::log_in().size(13.0), text("Log in").size(12)).spacing(4),
+    )
     .padding([4, 8])
     .style(style::toolbar_success_button_style);
     if login_enabled {
         login = login.on_press(Message::Overview(OverviewMessage::BatchLogin));
     }
 
-    let mut logout = button(row!(
-        lucide::log_out().size(13.0),
-        text("Log out").size(12)
-    ).spacing(4))
+    let mut logout = button(
+        row!(lucide::log_out().size(13.0), text("Log out").size(12)).spacing(4),
+    )
     .padding([4, 8])
     .style(style::toolbar_danger_button_style);
     if logout_enabled {
-        logout = logout.on_press(Message::Overview(OverviewMessage::BatchLogout));
+        logout =
+            logout.on_press(Message::Overview(OverviewMessage::BatchLogout));
     }
 
-    let mut actions = row!(login, logout)
-        .spacing(4)
-        .align_y(Alignment::Center);
-    let settings_button = button(row!(
-        lucide::settings().size(13.0),
-        text("Settings").size(12)
-    ).spacing(4))
+    let mut actions = row!(login, logout).spacing(4).align_y(Alignment::Center);
+    let settings_button = button(
+        row!(lucide::settings().size(13.0), text("Settings").size(12))
+            .spacing(4),
+    )
     .padding([4, 8])
     .style(style::toolbar_button_style);
     let settings_button = if settings_enabled {
-        settings_button.on_press(Message::Overview(
-            OverviewMessage::OpenAccountSettings,
-        ))
+        settings_button
+            .on_press(Message::Overview(OverviewMessage::OpenAccountSettings))
     } else {
         settings_button
     };
@@ -130,10 +127,10 @@ fn batch_actions<'a>(
     } else {
         "Remove"
     };
-    let mut forget = button(row!(
-        lucide::trash().size(13.0),
-        text(forget_label).size(12)
-    ).spacing(4))
+    let mut forget = button(
+        row!(lucide::trash().size(13.0), text(forget_label).size(12))
+            .spacing(4),
+    )
     .padding([4, 8])
     .style(if overview.confirm_batch_forget {
         button::danger
@@ -141,7 +138,8 @@ fn batch_actions<'a>(
         style::toolbar_button_style
     });
     if forget_enabled {
-        forget = forget.on_press(Message::Overview(OverviewMessage::BatchForget));
+        forget =
+            forget.on_press(Message::Overview(OverviewMessage::BatchForget));
     }
 
     actions = actions.push(forget);
@@ -149,15 +147,14 @@ fn batch_actions<'a>(
 }
 
 fn search_box<'a>(overview: &'a OverviewState) -> Element<'a, Message> {
-    let input =
-        text_input("Search characters or servers...", &overview.search)
-            .on_input(|value| {
-                Message::Overview(OverviewMessage::SearchChanged(value))
-            })
-            .padding([5, 8])
-            .size(12)
-            .style(style::search_input_style)
-            .width(Length::Fill);
+    let input = text_input("Search characters or servers...", &overview.search)
+        .on_input(|value| {
+            Message::Overview(OverviewMessage::SearchChanged(value))
+        })
+        .padding([5, 8])
+        .size(12)
+        .style(style::search_input_style)
+        .width(Length::Fill);
     row!(lucide::search().size(14.0), input)
         .spacing(6)
         .align_y(Alignment::Center)
@@ -172,10 +169,8 @@ fn app_bar<'a>(
     login_state: &'a LoginState,
     overview: &'a OverviewState,
 ) -> Element<'a, Message> {
-    let overview_active = matches!(
-        current_view,
-        View::Overview | View::Account { .. }
-    );
+    let overview_active =
+        matches!(current_view, View::Overview | View::Account { .. });
     let settings_active = overview.settings_open;
     let tab = |label: &'static str,
                active: bool,
@@ -184,7 +179,8 @@ fn app_bar<'a>(
         button(text(label))
             .padding([4, 8])
             .style(if active {
-                style::toolbar_active_button_style as fn(&Theme, button::Status) -> button::Style
+                style::toolbar_active_button_style
+                    as fn(&Theme, button::Status) -> button::Style
             } else {
                 style::toolbar_button_style
             })
@@ -201,10 +197,9 @@ fn app_bar<'a>(
     }
     let left = tabs;
 
-    let global_settings = button(row!(
-        lucide::settings().size(16.0),
-        text("Global Settings")
-    ).spacing(4))
+    let global_settings = button(
+        row!(lucide::settings().size(16.0), text("Global Settings")).spacing(4),
+    )
     .padding([4, 8])
     .style(if settings_active {
         style::toolbar_active_button_style
@@ -219,14 +214,10 @@ fn app_bar<'a>(
         .width(Length::Fill);
 
     if matches!(current_view, View::Overview) {
-        let state =
-            overview_bar_state(servers, config, login_state, overview);
+        let state = overview_bar_state(servers, config, login_state, overview);
         bar = bar.push(batch_actions(
-            overview,
-            state.login_enabled,
-            state.logout_enabled,
-            state.settings_enabled,
-            state.forget_enabled,
+            overview, state.login_enabled, state.logout_enabled,
+            state.settings_enabled, state.forget_enabled,
         ));
         if state.selected_count > 0 {
             bar = bar.push(tip(
@@ -239,10 +230,10 @@ fn app_bar<'a>(
         }
         bar = bar.push(search_box(overview));
         bar = bar.push(
-            button(row!(
-                lucide::user_plus().size(16.0),
-                text("Add Account")
-            ).spacing(4))
+            button(
+                row!(lucide::user_plus().size(16.0), text("Add Account"))
+                    .spacing(4),
+            )
             .padding([4, 8])
             .style(style::toolbar_accent_button_style)
             .on_press(Message::Login(LoginMessage::ViewAddAccount)),
@@ -312,12 +303,10 @@ pub fn view<'a>(
     should_update: bool,
 ) -> Element<'a, Message> {
     let view: Element<'a, Message> = match current_view {
-        View::Account { ident, page } => view_account(
-            *ident, *page, servers, config, class_images,
-        ),
-        View::Overview => {
-            view_overview(servers, overview, config, login_state)
+        View::Account { ident, page } => {
+            view_account(*ident, *page, servers, config, class_images)
         }
+        View::Overview => view_overview(servers, overview, config, login_state),
     };
     let view = if overview.settings_open {
         modal::modal(
@@ -332,11 +321,7 @@ pub fn view<'a>(
     {
         modal::modal(
             view,
-            account_config_modal_content(
-                config,
-                server.ident.id,
-                &player.name,
-            ),
+            account_config_modal_content(config, server.ident.id, &player.name),
             true,
             Some(Message::Account(AccountMessage::SetAccountConfig {
                 open: false,
@@ -356,8 +341,7 @@ pub fn view<'a>(
         )
     } else if matches!(current_view, View::Overview) {
         if login_state.add_account_open {
-            let add_overlay =
-                add_account_modal_content(config, login_state);
+            let add_overlay = add_account_modal_content(config, login_state);
             modal::modal(
                 view,
                 add_overlay,
@@ -372,9 +356,7 @@ pub fn view<'a>(
                 view,
                 settings_overlay,
                 overview.settings_draft.is_some(),
-                Some(Message::Overview(
-                    OverviewMessage::CloseAccountSettings,
-                )),
+                Some(Message::Overview(OverviewMessage::CloseAccountSettings)),
             )
         }
     } else {
@@ -417,7 +399,9 @@ pub fn view<'a>(
     res.push(main_part).into()
 }
 
-fn account_status_indicator(player: &AccountInfo) -> Option<Element<'static, Message>> {
+fn account_status_indicator(
+    player: &AccountInfo,
+) -> Option<Element<'static, Message>> {
     let muted = |content: &'static str| {
         text(content).size(12).style(|theme: &Theme| text::Style {
             color: Some(style::muted_color(theme)),
@@ -426,41 +410,30 @@ fn account_status_indicator(player: &AccountInfo) -> Option<Element<'static, Mes
     match &player.status {
         AccountStatus::Idle => None,
         AccountStatus::LoggingIn => Some(
-            row!(
-                lucide::loader().size(14.0),
-                muted("Logging in"),
-            )
-            .spacing(5)
-            .align_y(Alignment::Center)
-            .into(),
+            row!(lucide::loader().size(14.0), muted("Logging in"),)
+                .spacing(5)
+                .align_y(Alignment::Center)
+                .into(),
         ),
         AccountStatus::LoggingInAgain => Some(
-            row!(
-                lucide::loader().size(14.0),
-                muted("Logging in again"),
-            )
-            .spacing(5)
-            .align_y(Alignment::Center)
-            .into(),
+            row!(lucide::loader().size(14.0), muted("Logging in again"),)
+                .spacing(5)
+                .align_y(Alignment::Center)
+                .into(),
         ),
         AccountStatus::Busy(label) => Some(tip(
-            row!(
-                lucide::loader_circle().size(14.0),
-                muted("Busy"),
-            )
-            .spacing(5)
-            .align_y(Alignment::Center),
+            row!(lucide::loader_circle().size(14.0), muted("Busy"),)
+                .spacing(5)
+                .align_y(Alignment::Center),
             label.clone(),
         )),
         AccountStatus::FatalError(error) => Some(tip(
             row!(
-                lucide::triangle_alert().size(14.0).style(
-                    |theme: &Theme| text::Style {
-                        color: Some(
-                            theme.extended_palette().danger.base.color
-                        ),
+                lucide::triangle_alert().size(14.0).style(|theme: &Theme| {
+                    text::Style {
+                        color: Some(theme.extended_palette().danger.base.color),
                     }
-                ),
+                }),
                 text("Error").size(12).style(|theme: &Theme| text::Style {
                     color: Some(theme.extended_palette().danger.base.color),
                 }),
@@ -489,11 +462,11 @@ fn crawler_panel<'a>(
         .align_y(Alignment::Center)
         .into(),
         CrawlingStatus::Restoring => row!(
-            lucide::refresh_cw()
-                .size(13.0)
-                .style(|theme: &Theme| text::Style {
+            lucide::refresh_cw().size(13.0).style(|theme: &Theme| {
+                text::Style {
                     color: Some(style::muted_color(theme)),
-                }),
+                }
+            }),
             muted_text("Loading server data...").size(12),
         )
         .spacing(6)
@@ -501,18 +474,14 @@ fn crawler_panel<'a>(
         .into(),
         CrawlingStatus::CrawlingFailed(error) => tip(
             row!(
-                lucide::triangle_alert().size(13.0).style(
-                    |theme: &Theme| text::Style {
-                        color: Some(
-                            theme.extended_palette().danger.base.color
-                        ),
+                lucide::triangle_alert().size(13.0).style(|theme: &Theme| {
+                    text::Style {
+                        color: Some(theme.extended_palette().danger.base.color),
                     }
-                ),
+                }),
                 text("Crawling failed").size(12).style(|theme: &Theme| {
                     text::Style {
-                        color: Some(
-                            theme.extended_palette().danger.base.color,
-                        ),
+                        color: Some(theme.extended_palette().danger.base.color),
                     }
                 }),
             )
@@ -526,13 +495,13 @@ fn crawler_panel<'a>(
             let total = crawled + remaining;
             if remaining == 0 {
                 row!(
-                    lucide::circle_check().size(13.0).style(
-                        |theme: &Theme| text::Style {
+                    lucide::circle_check().size(13.0).style(|theme: &Theme| {
+                        text::Style {
                             color: Some(
-                                theme.extended_palette().success.base.color
+                                theme.extended_palette().success.base.color,
                             ),
                         }
-                    ),
+                    }),
                     muted_text(format!(
                         "HoF complete · {}",
                         crawled.to_formatted_string(&config.num_format)
@@ -568,9 +537,7 @@ fn crawler_panel<'a>(
     let gear = tip(
         icon_button(
             lucide::settings().size(14.0),
-            Message::Account(AccountMessage::SetCrawlerSettings {
-                open: true,
-            }),
+            Message::Account(AccountMessage::SetCrawlerSettings { open: true }),
         ),
         "Crawler settings",
     );
@@ -765,9 +732,7 @@ fn crawler_modal_content<'a>(
                 button(text("Save HoF").size(12))
                     .padding([4, 10])
                     .style(style::toolbar_button_style)
-                    .on_press(Message::Crawling(CrawlingMessage::SaveHoF(
-                        sid,
-                    ))),
+                    .on_press(Message::Crawling(CrawlingMessage::SaveHoF(sid))),
                 "Save the current crawl progress to a local HoF backup.",
             ));
         }
@@ -793,11 +758,7 @@ fn crawler_modal_content<'a>(
                         lucide::triangle_alert().size(13.0).style(
                             |theme: &Theme| text::Style {
                                 color: Some(
-                                    theme
-                                        .extended_palette()
-                                        .danger
-                                        .base
-                                        .color
+                                    theme.extended_palette().danger.base.color
                                 ),
                             }
                         ),
@@ -869,7 +830,8 @@ fn view_account<'a>(
             }))
             .padding([4, 8])
             .style(if this_page == page {
-                style::toolbar_active_button_style as fn(&Theme, button::Status) -> button::Style
+                style::toolbar_active_button_style
+                    as fn(&Theme, button::Status) -> button::Style
             } else {
                 style::toolbar_button_style
             })
@@ -910,9 +872,7 @@ fn view_account<'a>(
             "Account configuration",
         ));
 
-    let header = container(header_row)
-        .padding([8, 16])
-        .width(Length::Fill);
+    let header = container(header_row).padding([8, 16]).width(Length::Fill);
 
     let middle = match page {
         AccountPage::Scrapbook => {
@@ -974,12 +934,11 @@ fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
     .spacing(4)
     .align_y(Alignment::Center);
 
-    let simulation_iterations = number_input(
-        &config.simulation_iterations,
-        1_000..=50_000u32,
-        |v| Message::Settings(SettingsMessage::SetSimulationIterations(v)),
-    )
-    .step(1_000);
+    let simulation_iterations =
+        number_input(&config.simulation_iterations, 1_000..=50_000u32, |v| {
+            Message::Settings(SettingsMessage::SetSimulationIterations(v))
+        })
+        .step(1_000);
     let simulation_iterations = row!(
         text("Simulation iterations").size(12),
         help_icon(
@@ -1021,10 +980,7 @@ fn settings_modal_content<'a>(config: &'a Config) -> Element<'a, Message> {
 
     let body = container(
         column!(
-            theme_row,
-            auto_fetch_hof,
-            auto_poll,
-            simulation_iterations,
+            theme_row, auto_fetch_hof, auto_poll, simulation_iterations,
             blacklist_threshold,
         )
         .spacing(12)
@@ -1082,13 +1038,10 @@ fn view_overview<'a>(
             lucide::users().size(34.0),
             text("No accounts yet").size(20),
             muted_text("Add an account to start using the helper.").size(13),
-            button(row!(
-                lucide::user_plus().size(16.0),
-                text("Add Account")
-            ))
-            .padding([6, 10])
-            .style(button::primary)
-            .on_press(Message::Login(LoginMessage::ViewAddAccount)),
+            button(row!(lucide::user_plus().size(16.0), text("Add Account")))
+                .padding([6, 10])
+                .style(button::primary)
+                .on_press(Message::Login(LoginMessage::ViewAddAccount)),
         ]
         .spacing(10)
         .align_x(Alignment::Center)
@@ -1134,15 +1087,13 @@ fn view_overview<'a>(
         let mut body = column!().width(Length::Fill);
         for (index, entry) in visible.iter().enumerate() {
             if index > 0 {
-                body = body.push(
-                    rule::horizontal(1).style(style::separator_style),
-                );
+                body = body
+                    .push(rule::horizontal(1).style(style::separator_style));
             }
             let hovered = overview.hovered.as_ref() == Some(&entry.key);
             let selected = overview.selected.contains(&entry.key);
-            body = body.push(table_row(
-                entry, index, hovered, selected, config,
-            ));
+            body =
+                body.push(table_row(entry, index, hovered, selected, config));
         }
         container(
             column![
@@ -1190,10 +1141,8 @@ fn sf_loading_name(login_state: &LoginState) -> Option<String> {
         if !matches!(sso.status, SSOLoginStatus::Loading) {
             return None;
         }
-        let selected = login_state
-            .selected_sf
-            .as_deref()
-            .is_some_and(|value| {
+        let selected =
+            login_state.selected_sf.as_deref().is_some_and(|value| {
                 value.trim().eq_ignore_ascii_case(name.trim())
             });
         let manual = login_state.name.trim().eq_ignore_ascii_case(name.trim());
@@ -1235,12 +1184,14 @@ fn add_account_modal_content<'a>(
     login_state: &'a LoginState,
 ) -> Element<'a, Message> {
     let importing = login_state.import_select.is_some();
-    let mut header_row = row!(text(if importing {
-        "Import Accounts"
-    } else {
-        "Add Account"
-    })
-    .size(14))
+    let mut header_row = row!(
+        text(if importing {
+            "Import Accounts"
+        } else {
+            "Add Account"
+        })
+        .size(14)
+    )
     .spacing(10)
     .align_y(Alignment::Center)
     .width(Length::Fill);
@@ -1269,10 +1220,8 @@ fn add_account_modal_content<'a>(
 
             let body: Element<'a, Message> = if sorted.is_empty() {
                 container(
-                    muted_text(
-                        "No accounts were found for this account.",
-                    )
-                    .size(12),
+                    muted_text("No accounts were found for this account.")
+                        .size(12),
                 )
                 .width(Length::Fill)
                 .into()
@@ -1281,8 +1230,7 @@ fn add_account_modal_content<'a>(
                 for (index, entry) in sorted.iter().enumerate() {
                     if index > 0 {
                         list = list.push(
-                            rule::horizontal(1)
-                                .style(style::separator_style),
+                            rule::horizontal(1).style(style::separator_style),
                         );
                     }
                     let name =
@@ -1325,8 +1273,7 @@ fn add_account_modal_content<'a>(
                         .spacing(8)
                         .align_y(Alignment::Center)
                         .into()
-                    } else if let Some(error) =
-                        selection.errors.get(&entry.id)
+                    } else if let Some(error) = selection.errors.get(&entry.id)
                     {
                         column!(
                             row!(
@@ -1348,9 +1295,8 @@ fn add_account_modal_content<'a>(
                             .spacing(8)
                             .align_y(Alignment::Center)
                             .width(Length::Fill),
-                            text(format!("Failed: {error}"))
-                                .size(11)
-                                .style(|theme: &Theme| text::Style {
+                            text(format!("Failed: {error}")).size(11).style(
+                                |theme: &Theme| text::Style {
                                     color: Some(
                                         theme
                                             .extended_palette()
@@ -1358,7 +1304,8 @@ fn add_account_modal_content<'a>(
                                             .base
                                             .color
                                     ),
-                                }),
+                                }
+                            ),
                         )
                         .spacing(2)
                         .width(Length::Fill)
@@ -1404,18 +1351,15 @@ fn add_account_modal_content<'a>(
                     .collect();
                 let available_count = selectable.len();
                 let all_selected = available_count > 0
-                    && selectable.iter().all(|entry| {
-                        selection.selected.contains(&entry.id)
-                    });
-                let mut select_all = checkbox(all_selected)
-                    .label("Select all");
+                    && selectable
+                        .iter()
+                        .all(|entry| selection.selected.contains(&entry.id));
+                let mut select_all = checkbox(all_selected).label("Select all");
                 if available_count > 0 {
                     select_all = select_all.on_toggle(|value| {
-                        Message::Login(
-                            LoginMessage::SetAllImportEntries {
-                                selected: value,
-                            },
-                        )
+                        Message::Login(LoginMessage::SetAllImportEntries {
+                            selected: value,
+                        })
                     });
                 }
                 let failed_count = selection.errors.len();
@@ -1435,17 +1379,13 @@ fn add_account_modal_content<'a>(
                 .width(Length::Fill);
                 if failed_count > 0 {
                     summary = summary.push(
-                        text(format!("{failed_count} failed"))
-                            .size(11)
-                            .style(|theme: &Theme| text::Style {
+                        text(format!("{failed_count} failed")).size(11).style(
+                            |theme: &Theme| text::Style {
                                 color: Some(
-                                    theme
-                                        .extended_palette()
-                                        .danger
-                                        .base
-                                        .color,
+                                    theme.extended_palette().danger.base.color,
                                 ),
-                            }),
+                            },
+                        ),
                     );
                 }
                 summary = summary.push(select_all);
@@ -1465,8 +1405,7 @@ fn add_account_modal_content<'a>(
             };
 
             let back = button(
-                row!(lucide::arrow_left().size(14.0), text("Back"))
-                    .spacing(4),
+                row!(lucide::arrow_left().size(14.0), text("Back")).spacing(4),
             )
             .padding([4, 10])
             .style(style::toolbar_button_style)
@@ -1474,9 +1413,7 @@ fn add_account_modal_content<'a>(
             let cancel = button(text("Cancel").size(12))
                 .padding([4, 10])
                 .style(style::toolbar_button_style)
-                .on_press(Message::Login(
-                    LoginMessage::CloseAddAccount,
-                ));
+                .on_press(Message::Login(LoginMessage::CloseAddAccount));
             let pending_count = selection.pending.len();
             let add_label = if pending_count > 0 {
                 format!("Adding {pending_count}...")
@@ -1505,14 +1442,14 @@ fn add_account_modal_content<'a>(
             let tab = |kind: LoginType,
                        label: &'static str|
              -> Element<'static, Message> {
-                let tab = button(text(label).size(12))
-                    .padding([4, 10])
-                    .style(if kind == login_state.login_typ {
+                let tab = button(text(label).size(12)).padding([4, 10]).style(
+                    if kind == login_state.login_typ {
                         style::toolbar_active_button_style
                             as fn(&Theme, button::Status) -> button::Style
                     } else {
                         style::toolbar_button_style
-                    });
+                    },
+                );
                 if logging_in {
                     tab.into()
                 } else {
@@ -1535,14 +1472,10 @@ fn add_account_modal_content<'a>(
             let error_style = |theme: &Theme| text::Style {
                 color: Some(theme.extended_palette().danger.base.color),
             };
-            let error: Option<Element<'a, Message>> = login_state
-                .error
-                .as_ref()
-                .map(|error| {
+            let error: Option<Element<'a, Message>> =
+                login_state.error.as_ref().map(|error| {
                     row!(
-                        lucide::triangle_alert()
-                            .size(14.0)
-                            .style(error_style),
+                        lucide::triangle_alert().size(14.0).style(error_style),
                         text(error.clone()).size(12).style(error_style),
                     )
                     .spacing(6)
@@ -1564,9 +1497,7 @@ fn add_account_modal_content<'a>(
                         saved,
                         login_state.selected_sf.clone(),
                         |name| {
-                            Message::Login(
-                                LoginMessage::SelectSfAccount(name),
-                            )
+                            Message::Login(LoginMessage::SelectSfAccount(name))
                         },
                     )
                     .placeholder(placeholder)
@@ -1576,9 +1507,7 @@ fn add_account_modal_content<'a>(
                             .id(ADD_ACCOUNT_USERNAME_ID)
                             .on_input(|value| {
                                 Message::Login(
-                                    LoginMessage::LoginNameInputChange(
-                                        value,
-                                    ),
+                                    LoginMessage::LoginNameInputChange(value),
                                 )
                             })
                             .padding([7, 10])
@@ -1589,9 +1518,7 @@ fn add_account_modal_content<'a>(
                         text_input("Password", &login_state.password)
                             .on_input(|value| {
                                 Message::Login(
-                                    LoginMessage::LoginPWInputChange(
-                                        value,
-                                    ),
+                                    LoginMessage::LoginPWInputChange(value),
                                 )
                             })
                             .on_submit(Message::Login(
@@ -1610,17 +1537,13 @@ fn add_account_modal_content<'a>(
                     .spacing(8)
                     .width(Length::Fill);
                     sf = sf.push(modal_or_divider());
-                    sf = sf
-                        .push(header_label("Saved accounts"))
-                        .push(picker);
+                    sf = sf.push(header_label("Saved accounts")).push(picker);
                     if let Some(name) = sf_loading_name(login_state) {
                         sf = sf.push(
                             row!(
                                 lucide::loader().size(14.0),
-                                muted_text(format!(
-                                    "Logging in as {name}..."
-                                ))
-                                .size(12),
+                                muted_text(format!("Logging in as {name}..."))
+                                    .size(12),
                             )
                             .spacing(6)
                             .align_y(Alignment::Center),
@@ -1629,27 +1552,22 @@ fn add_account_modal_content<'a>(
                     sf.into()
                 }
                 LoginType::Regular => {
-                    let username =
-                        text_input("Username", &login_state.name)
-                            .id(ADD_ACCOUNT_USERNAME_ID)
-                            .on_input(|value| {
-                                Message::Login(
-                                    LoginMessage::LoginNameInputChange(
-                                        value,
-                                    ),
-                                )
-                            })
-                            .padding([7, 10])
-                            .size(12)
-                            .style(input_style)
-                            .width(Length::Fill);
+                    let username = text_input("Username", &login_state.name)
+                        .id(ADD_ACCOUNT_USERNAME_ID)
+                        .on_input(|value| {
+                            Message::Login(LoginMessage::LoginNameInputChange(
+                                value,
+                            ))
+                        })
+                        .padding([7, 10])
+                        .size(12)
+                        .style(input_style)
+                        .width(Length::Fill);
                     let password =
                         text_input("Password", &login_state.password)
                             .on_input(|value| {
                                 Message::Login(
-                                    LoginMessage::LoginPWInputChange(
-                                        value,
-                                    ),
+                                    LoginMessage::LoginPWInputChange(value),
                                 )
                             })
                             .on_submit(Message::Login(
@@ -1660,94 +1578,89 @@ fn add_account_modal_content<'a>(
                             .size(12)
                             .style(input_style)
                             .width(Length::Fill);
-                    let server_picker: Element<'a, Message> =
-                        if !login_state.server_options.is_empty() {
-                            let selected: Option<ServerOption> =
-                                login_state
-                                    .server_options
-                                    .iter()
-                                    .find(|option| {
-                                        ServerIdent::new(&option.url)
-                                            == ServerIdent::new(
-                                                &login_state.server,
-                                            )
-                                    })
-                                    .cloned();
-                            combo_box(
-                                &login_state.server_combo,
-                                "Search servers...",
-                                selected.as_ref(),
-                                |option: ServerOption| {
-                                    Message::Login(
-                                        LoginMessage::SelectServer(
-                                            option.url,
+                    let server_picker: Element<'a, Message> = if !login_state
+                        .server_options
+                        .is_empty()
+                    {
+                        let selected: Option<ServerOption> = login_state
+                            .server_options
+                            .iter()
+                            .find(|option| {
+                                ServerIdent::new(&option.url)
+                                    == ServerIdent::new(&login_state.server)
+                            })
+                            .cloned();
+                        combo_box(
+                            &login_state.server_combo,
+                            "Search servers...",
+                            selected.as_ref(),
+                            |option: ServerOption| {
+                                Message::Login(LoginMessage::SelectServer(
+                                    option.url,
+                                ))
+                            },
+                        )
+                        .padding([7, 10])
+                        .size(12)
+                        .input_style(input_style)
+                        .width(Length::Fill)
+                        .menu_height(Length::Fixed(220.0))
+                        .into()
+                    } else if login_state.server_list_loading {
+                        row!(
+                            lucide::loader().size(14.0),
+                            muted_text("Loading servers...").size(12),
+                        )
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .into()
+                    } else if let Some(error) = &login_state.server_list_error {
+                        column!(
+                            row!(
+                                lucide::triangle_alert().size(14.0).style(
+                                    |theme: &Theme| text::Style {
+                                        color: Some(
+                                            theme
+                                                .extended_palette()
+                                                .danger
+                                                .base
+                                                .color
                                         ),
-                                    )
-                                },
-                            )
-                            .padding([7, 10])
-                            .size(12)
-                            .input_style(input_style)
-                            .width(Length::Fill)
-                            .menu_height(Length::Fixed(220.0))
-                            .into()
-                        } else if login_state.server_list_loading {
-                            row!(
-                                lucide::loader().size(14.0),
-                                muted_text("Loading servers...").size(12),
+                                    }
+                                ),
+                                text(format!(
+                                    "Could not load servers: {error}"
+                                ))
+                                .size(11),
                             )
                             .spacing(6)
-                            .align_y(Alignment::Center)
-                            .into()
-                        } else if let Some(error) =
-                            &login_state.server_list_error
-                        {
-                            column!(
-                                row!(
-                                    lucide::triangle_alert().size(14.0).style(
-                                        |theme: &Theme| text::Style {
-                                            color: Some(
-                                                theme
-                                                    .extended_palette()
-                                                    .danger
-                                                    .base
-                                                    .color
-                                            ),
-                                        }
-                                    ),
-                                    text(format!(
-                                        "Could not load servers: {error}"
-                                    ))
-                                    .size(11),
-                                )
-                                .spacing(6)
-                                .align_y(Alignment::Center),
-                                button(text("Retry").size(12))
-                                    .padding([4, 10])
-                                    .style(style::toolbar_button_style)
-                                    .on_press(Message::Login(
-                                        LoginMessage::LoadServers,
-                                    )),
-                            )
-                            .spacing(6)
-                            .width(Length::Fill)
-                            .into()
-                        } else {
-                            row!(
-                                muted_text("No servers available.").size(12),
-                                space::horizontal(),
-                                button(text("Retry").size(12))
-                                    .padding([4, 10])
-                                    .style(style::toolbar_button_style)
-                                    .on_press(Message::Login(
-                                        LoginMessage::LoadServers,
-                                    )),
-                            )
-                            .spacing(6)
-                            .align_y(Alignment::Center)
-                            .width(Length::Fill)
-                            .into()
-                        };
+                            .align_y(Alignment::Center),
+                            button(text("Retry").size(12))
+                                .padding([4, 10])
+                                .style(style::toolbar_button_style)
+                                .on_press(Message::Login(
+                                    LoginMessage::LoadServers,
+                                )),
+                        )
+                        .spacing(6)
+                        .width(Length::Fill)
+                        .into()
+                    } else {
+                        row!(
+                            muted_text("No servers available.").size(12),
+                            space::horizontal(),
+                            button(text("Retry").size(12))
+                                .padding([4, 10])
+                                .style(style::toolbar_button_style)
+                                .on_press(Message::Login(
+                                    LoginMessage::LoadServers,
+                                )),
+                        )
+                        .spacing(6)
+                        .align_y(Alignment::Center)
+                        .width(Length::Fill)
+                        .into()
+                    };
                     let mut regular = column!(
                         username,
                         password,
@@ -1777,9 +1690,7 @@ fn add_account_modal_content<'a>(
                 }
                 LoginType::Steam | LoginType::Google => {
                     let (status, provider) = match login_state.login_typ {
-                        LoginType::Steam => {
-                            (&login_state.steam_sso, "Steam")
-                        }
+                        LoginType::Steam => (&login_state.steam_sso, "Steam"),
                         _ => (&login_state.google_sso, "Google"),
                     };
                     match status {
@@ -1819,19 +1730,25 @@ fn add_account_modal_content<'a>(
             let cancel = button(text("Cancel").size(12))
                 .padding([4, 10])
                 .style(style::toolbar_button_style)
-                .on_press(Message::Login(
-                    LoginMessage::CloseAddAccount,
-                ));
+                .on_press(Message::Login(LoginMessage::CloseAddAccount));
             let action: Element<'a, Message> = match login_state.login_typ {
                 LoginType::SFAccount => modal_primary_button(
-                    if logging_in { "Logging in..." } else { "Log in" },
+                    if logging_in {
+                        "Logging in..."
+                    } else {
+                        "Log in"
+                    },
                     !logging_in
                         && !login_state.name.trim().is_empty()
                         && !login_state.password.is_empty(),
                     Message::Login(LoginMessage::LoginSFSubmit),
                 ),
                 LoginType::Regular => modal_primary_button(
-                    if logging_in { "Logging in..." } else { "Log in" },
+                    if logging_in {
+                        "Logging in..."
+                    } else {
+                        "Log in"
+                    },
                     !logging_in
                         && !login_state.name.trim().is_empty()
                         && !login_state.password.is_empty()
@@ -1844,15 +1761,13 @@ fn add_account_modal_content<'a>(
                         _ => &login_state.google_sso,
                     };
                     match status {
-                        SSOStatus::Waiting { url } => {
-                            modal_primary_button(
-                                "Open login page",
-                                true,
-                                Message::System(
-                                    SystemMessage::OpenLink(url.clone()),
-                                ),
-                            )
-                        }
+                        SSOStatus::Waiting { url } => modal_primary_button(
+                            "Open login page",
+                            true,
+                            Message::System(SystemMessage::OpenLink(
+                                url.clone(),
+                            )),
+                        ),
                         SSOStatus::Initializing => modal_primary_button(
                             "Waiting...",
                             false,
@@ -1877,9 +1792,7 @@ fn add_account_modal_content<'a>(
         column![
             header,
             rule::horizontal(1).style(style::separator_style),
-            container(body)
-                .padding([12, 14])
-                .width(Length::Fill),
+            container(body).padding([12, 14]).width(Length::Fill),
             rule::horizontal(1).style(style::separator_style),
             footer,
         ]
@@ -1924,36 +1837,36 @@ fn account_settings_modal_content<'a>(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let mut summary_row = row!(
-        text("Account Settings").size(14),
-        space::horizontal()
-    )
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill);
+    let mut summary_row =
+        row!(text("Account Settings").size(14), space::horizontal())
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .width(Length::Fill);
     let summary = format!(
         "{} selected account{}",
         selected_rows.len(),
         if selected_rows.len() == 1 { "" } else { "s" }
     );
-    summary_row = summary_row.push(tip(
-        muted_text(summary).size(12),
-        selected_names,
-    ));
+    summary_row =
+        summary_row.push(tip(muted_text(summary).size(12), selected_names));
     if skipped > 0 {
         let skipped_hint = format!(
             "{skipped} selected {} no saved config and will be skipped.",
-            if skipped == 1 { "account has" } else { "accounts have" }
+            if skipped == 1 {
+                "account has"
+            } else {
+                "accounts have"
+            }
         );
         summary_row = summary_row.push(tip(
             row!(
-                lucide::triangle_alert().size(12.0).style(
-                    |theme: &Theme| text::Style {
+                lucide::triangle_alert().size(12.0).style(|theme: &Theme| {
+                    text::Style {
                         color: Some(
-                            theme.extended_palette().warning.base.color
+                            theme.extended_palette().warning.base.color,
                         ),
                     }
-                ),
+                }),
                 text(format!("{skipped} skipped")).size(11),
             )
             .spacing(4)
@@ -1968,8 +1881,8 @@ fn account_settings_modal_content<'a>(
 
     let mut card_body = column!().width(Length::Fill);
     card_body = card_body.push(summary_header);
-    card_body = card_body
-        .push(rule::horizontal(1).style(style::separator_style));
+    card_body =
+        card_body.push(rule::horizontal(1).style(style::separator_style));
     for (index, setting) in [
         BulkSetting::AutoLogin,
         BulkSetting::AutoBattle,
@@ -1983,31 +1896,24 @@ fn account_settings_modal_content<'a>(
                 .push(rule::horizontal(1).style(style::separator_style));
         }
         card_body = card_body.push(
-            container(bulk_setting_row(
-                setting,
-                &configs,
-                draft.get(setting),
-            ))
-            .padding([10, 14])
-            .width(Length::Fill),
+            container(bulk_setting_row(setting, &configs, draft.get(setting)))
+                .padding([10, 14])
+                .width(Length::Fill),
         );
     }
-    card_body = card_body
-        .push(rule::horizontal(1).style(style::separator_style));
+    card_body =
+        card_body.push(rule::horizontal(1).style(style::separator_style));
 
     let cancel = button(text("Cancel").size(12))
         .padding([4, 10])
         .style(style::toolbar_button_style)
-        .on_press(Message::Overview(
-            OverviewMessage::CloseAccountSettings,
-        ));
+        .on_press(Message::Overview(OverviewMessage::CloseAccountSettings));
     let mut apply = button(text("Apply").size(12))
         .padding([4, 10])
         .style(button::primary);
     if draft.is_dirty() {
-        apply = apply.on_press(Message::Overview(
-            OverviewMessage::ApplyAccountSettings,
-        ));
+        apply = apply
+            .on_press(Message::Overview(OverviewMessage::ApplyAccountSettings));
     }
     let footer = container(
         row!(space::horizontal(), cancel, apply)
@@ -2040,8 +1946,7 @@ fn bulk_setting_row<'a>(
 ) -> Element<'a, Message> {
     let (label, hint) = match setting {
         BulkSetting::AutoLogin => (
-            "Auto-login",
-            "Logs in automatically when the helper starts.",
+            "Auto-login", "Logs in automatically when the helper starts.",
         ),
         BulkSetting::AutoBattle => (
             "Auto-battle",
@@ -2108,15 +2013,11 @@ fn bulk_setting_row<'a>(
         }),
     ));
 
-    row!(
-        tip(text(label).size(13), hint),
-        space::horizontal(),
-        right,
-    )
-    .spacing(10)
-    .align_y(Alignment::Center)
-    .width(Length::Fill)
-    .into()
+    row!(tip(text(label).size(13), hint), space::horizontal(), right,)
+        .spacing(10)
+        .align_y(Alignment::Center)
+        .width(Length::Fill)
+        .into()
 }
 
 fn tri_choice<'a>(
@@ -2132,9 +2033,7 @@ fn tri_choice<'a>(
     } else {
         button::secondary
     };
-    let button = button(text(label).size(12))
-        .padding([4, 12])
-        .style(style);
+    let button = button(text(label).size(12)).padding([4, 12]).style(style);
     if selected {
         tip(button.on_press(message), "Click again to leave unchanged")
     } else if enabled {
@@ -2195,21 +2094,20 @@ fn class_cell<'a>(
     images: &'a ClassImages,
     width: f32,
 ) -> Element<'a, Message> {
-    let content: Element<'a, Message> = match class
-        .and_then(|class| images.get_handle(class))
-    {
-        Some(handle) => Image::new(handle)
-            .width(Length::Fixed(22.0))
-            .height(Length::Fixed(22.0))
-            .content_fit(iced::ContentFit::ScaleDown)
-            .into(),
-        None => lucide::users()
-            .size(14.0)
-            .style(|theme: &Theme| text::Style {
-                color: Some(style::muted_color(theme)),
-            })
-            .into(),
-    };
+    let content: Element<'a, Message> =
+        match class.and_then(|class| images.get_handle(class)) {
+            Some(handle) => Image::new(handle)
+                .width(Length::Fixed(22.0))
+                .height(Length::Fixed(22.0))
+                .content_fit(iced::ContentFit::ScaleDown)
+                .into(),
+            None => lucide::users()
+                .size(14.0)
+                .style(|theme: &Theme| text::Style {
+                    color: Some(style::muted_color(theme)),
+                })
+                .into(),
+        };
     let hint = class
         .map(|class| format!("Class: {}", class_name(class)))
         .unwrap_or_else(|| "Class unavailable".to_string());
@@ -2231,11 +2129,9 @@ fn account_page_message(
                     color: Some(theme.extended_palette().danger.base.color),
                 }
             }),
-            text(message)
-                .size(13)
-                .style(|theme: &Theme| text::Style {
-                    color: Some(theme.extended_palette().danger.base.color),
-                }),
+            text(message).size(13).style(|theme: &Theme| text::Style {
+                color: Some(theme.extended_palette().danger.base.color),
+            }),
         )
         .spacing(8)
         .align_y(Alignment::Center)
@@ -2268,13 +2164,11 @@ fn stat_row<'a>(
 
 fn help_icon(hint: &'static str) -> Element<'static, Message> {
     tip(
-        container(
-            lucide::circle_help().size(13.0).style(|theme: &Theme| {
-                text::Style {
-                    color: Some(style::muted_color(theme)),
-                }
-            }),
-        )
+        container(lucide::circle_help().size(13.0).style(|theme: &Theme| {
+            text::Style {
+                color: Some(style::muted_color(theme)),
+            }
+        }))
         .padding([0, 2]),
         hint,
     )
@@ -2374,10 +2268,7 @@ fn overview_header<'a>(
             sort_header("SERVER", SortColumn::Server, sort)
         ),
         name_cell(sort_header("CHARACTER", SortColumn::Character, sort)),
-        fixed_cell(
-            ARENA_WIDTH,
-            sort_header("ARENA", SortColumn::Arena, sort)
-        ),
+        fixed_cell(ARENA_WIDTH, sort_header("ARENA", SortColumn::Arena, sort)),
         fixed_cell(
             AUTO_BATTLE_WIDTH,
             sort_icon_header(
@@ -2399,11 +2290,11 @@ fn overview_header<'a>(
         fixed_cell(
             SCRAPBOOK_COUNT_WIDTH,
             tip(
-                lucide::book_open().size(14.0).style(
-                    |theme: &Theme| text::Style {
+                lucide::book_open().size(14.0).style(|theme: &Theme| {
+                    text::Style {
                         color: Some(style::muted_color(theme)),
                     }
-                ),
+                }),
                 "Scrapbook items",
             )
         ),
@@ -2454,10 +2345,13 @@ fn sort_icon_header<'a>(
     let mut content = row!().spacing(2).align_y(Alignment::Center);
     content = content.push(icon);
     if let Some(order) = active_order {
-        content = content.push(text(match order {
-            SortOrder::Ascending => "↑",
-            SortOrder::Descending => "↓",
-        }).size(9));
+        content = content.push(
+            text(match order {
+                SortOrder::Ascending => "↑",
+                SortOrder::Descending => "↓",
+            })
+            .size(9),
+        );
     }
     let button = button(content)
         .padding(0)
@@ -2571,13 +2465,13 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
             ARENA_WIDTH,
             tip(
                 row!(
-                    lucide::circle_check().size(12.0).style(
-                        |theme: &Theme| text::Style {
+                    lucide::circle_check().size(12.0).style(|theme: &Theme| {
+                        text::Style {
                             color: Some(
-                                theme.extended_palette().success.base.color
+                                theme.extended_palette().success.base.color,
                             ),
                         }
-                    ),
+                    }),
                     text("Ready").size(11),
                 )
                 .spacing(3)
@@ -2591,11 +2485,11 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
                 ARENA_WIDTH,
                 tip(
                     row!(
-                        lucide::timer().size(11.0).style(
-                            |theme: &Theme| text::Style {
+                        lucide::timer().size(11.0).style(|theme: &Theme| {
+                            text::Style {
                                 color: Some(style::muted_color(theme)),
                             }
-                        ),
+                        }),
                         text(format!(
                             "{:02}:{:02}",
                             seconds / 60,
@@ -2625,7 +2519,11 @@ fn auto_cell(
 ) -> Element<'static, Message> {
     match (value, ident) {
         (Some(value), Some(ident)) => {
-            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            let setting = if is_battle {
+                "Auto-battle"
+            } else {
+                "Auto-lure"
+            };
             let hint = format!(
                 "{setting} for {name}: {}",
                 if value { "on" } else { "off" }
@@ -2646,37 +2544,45 @@ fn auto_cell(
             fixed_cell(width, tip(toggle, hint))
         }
         (Some(true), None) => {
-            let icon = lucide::check().size(14.0).style(
-                |theme: &Theme| text::Style {
-                    color: Some(theme.extended_palette().success.base.color),
-                },
-            );
-            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            let icon =
+                lucide::check()
+                    .size(14.0)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(
+                            theme.extended_palette().success.base.color,
+                        ),
+                    });
+            let setting = if is_battle {
+                "Auto-battle"
+            } else {
+                "Auto-lure"
+            };
             fixed_cell(width, tip(icon, format!("{setting} saved: on")))
         }
         (Some(false), None) => {
-            let icon = lucide::minus().size(14.0).style(
-                |theme: &Theme| text::Style {
-                    color: Some(style::muted_color(theme)),
-                },
-            );
-            let setting = if is_battle { "Auto-battle" } else { "Auto-lure" };
+            let icon =
+                lucide::minus()
+                    .size(14.0)
+                    .style(|theme: &Theme| text::Style {
+                        color: Some(style::muted_color(theme)),
+                    });
+            let setting = if is_battle {
+                "Auto-battle"
+            } else {
+                "Auto-lure"
+            };
             fixed_cell(width, tip(icon, format!("{setting} saved: off")))
         }
         (None, _) => dash_cell(width),
     }
 }
 
-fn crawl_cell(
-    crawling: &Option<CrawlingDisplay>,
-) -> Element<'static, Message> {
+fn crawl_cell(crawling: &Option<CrawlingDisplay>) -> Element<'static, Message> {
     let Some(crawling) = crawling else {
         return dash_cell(CRAWLING_STATUS_WIDTH);
     };
     let tone = match crawling.kind {
-        CrawlKind::Waiting | CrawlKind::Restoring => {
-            style::BadgeTone::Neutral
-        }
+        CrawlKind::Waiting | CrawlKind::Restoring => style::BadgeTone::Neutral,
         CrawlKind::Crawling => style::BadgeTone::Primary,
         CrawlKind::Finished => style::BadgeTone::Success,
         CrawlKind::Error => style::BadgeTone::Danger,
@@ -2715,9 +2621,8 @@ fn crawl_cell(
     };
     match crawling.kind {
         CrawlKind::Crawling => {
-            let label = text(crawling.label.clone())
-                .size(10)
-                .font(Font::MONOSPACE);
+            let label =
+                text(crawling.label.clone()).size(10).font(Font::MONOSPACE);
             tip(
                 fixed_cell(
                     CRAWLING_STATUS_WIDTH,
@@ -2798,18 +2703,10 @@ fn table_row<'a>(
         _ => None,
     };
     let battle_cell = auto_cell(
-        AUTO_BATTLE_WIDTH,
-        entry.auto_battle,
-        active_ident,
-        true,
-        &entry.name,
+        AUTO_BATTLE_WIDTH, entry.auto_battle, active_ident, true, &entry.name,
     );
     let lure_cell = auto_cell(
-        AUTO_LURE_WIDTH,
-        entry.auto_lure,
-        active_ident,
-        false,
-        &entry.name,
+        AUTO_LURE_WIDTH, entry.auto_lure, active_ident, false, &entry.name,
     );
     let scrapbook_cell = match entry.scrapbook_count {
         Some(count) => right_cell(
@@ -2844,12 +2741,10 @@ fn table_row<'a>(
     let exit_key = entry.key.clone();
     let select_key = entry.key.clone();
     mouse_area(row_container)
-        .on_press(Message::Overview(
-            OverviewMessage::SetOverviewSelected {
-                keys: vec![select_key],
-                val: !selected,
-            },
-        ))
+        .on_press(Message::Overview(OverviewMessage::SetOverviewSelected {
+            keys: vec![select_key],
+            val: !selected,
+        }))
         .on_enter(Message::Overview(OverviewMessage::SetHovered {
             key: enter_key,
             hovered: true,

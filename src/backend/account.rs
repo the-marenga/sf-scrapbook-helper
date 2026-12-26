@@ -168,11 +168,7 @@ impl RuntimeScrapbook {
         })
     }
 
-    fn snapshot(
-        &self,
-        own_fp: Option<u64>,
-        iterations: u32,
-    ) -> ScrapbookInfo {
+    fn snapshot(&self, own_fp: Option<u64>, iterations: u32) -> ScrapbookInfo {
         let mut best = Vec::new();
         let mut winrates = HashMap::new();
         for target in &self.best {
@@ -411,7 +407,8 @@ impl AccountActor {
         let mut requests = Vec::new();
         if let Some(si) = &self.scrapbook_info {
             for target in &si.best {
-                let Some(target_fighter) = target.info.fighter.as_ref().cloned()
+                let Some(target_fighter) =
+                    target.info.fighter.as_ref().cloned()
                 else {
                     continue;
                 };
@@ -478,7 +475,8 @@ impl AccountActor {
             };
             for target in si.best.iter().filter(|a| !a.is_old()) {
                 let uid = target.info.uid;
-                let Some(target_fighter) = target.info.fighter.as_ref().cloned()
+                let Some(target_fighter) =
+                    target.info.fighter.as_ref().cloned()
                 else {
                     continue;
                 };

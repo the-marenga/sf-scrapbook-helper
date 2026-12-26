@@ -673,5 +673,4 @@ auto_fetch_newest = true
         assert!(config.forget_account("carol", server_id));
         assert!(config.accounts.is_empty());
     }
-
 }

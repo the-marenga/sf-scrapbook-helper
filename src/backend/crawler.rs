@@ -1,9 +1,4 @@
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::Arc,
-    time::Duration,
-};
+use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 
 use log::{debug, error, info, warn};
 use sf_api::session::ServerConnection;
@@ -89,9 +84,7 @@ enum WorkerResult {
 enum ServiceEvent {
     WorkerDone { result: WorkerResult },
     Revived,
-    BackupDone {
-        error: Option<String>,
-    },
+    BackupDone { error: Option<String> },
 }
 
 async fn execute_action(
@@ -141,10 +134,7 @@ impl CrawlWorker {
         let handle = tokio::spawn(async move {
             while let Some(action) = rx.recv().await {
                 let result = execute_action(&transport, action).await;
-                if events
-                    .send(ServiceEvent::WorkerDone { result })
-                    .is_err()
-                {
+                if events.send(ServiceEvent::WorkerDone { result }).is_err() {
                     break;
                 }
             }

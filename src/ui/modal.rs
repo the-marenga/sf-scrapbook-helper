@@ -1,9 +1,10 @@
 use iced::{
+    Element, Event, Rectangle, Size, Theme, Vector,
     advanced::{
         Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
         widget::{Operation, Tree},
     },
-    Element, Event, Rectangle, Size, Theme, Vector, keyboard, touch,
+    keyboard, touch,
 };
 
 pub fn modal<'a, Message: Clone + 'a>(
@@ -45,11 +46,9 @@ where
         renderer: &iced::Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        self.content.as_widget_mut().layout(
-            &mut tree.children[0],
-            renderer,
-            limits,
-        )
+        self.content
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
     }
 
     fn draw(
@@ -63,13 +62,7 @@ where
         viewport: &Rectangle,
     ) {
         self.content.as_widget().draw(
-            &tree.children[0],
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            viewport,
+            &tree.children[0], renderer, theme, style, layout, cursor, viewport,
         );
     }
 
@@ -92,12 +85,9 @@ where
         operation: &mut dyn Operation,
     ) {
         if !self.open {
-            self.content.as_widget_mut().operate(
-                &mut tree.children[0],
-                layout,
-                renderer,
-                operation,
-            );
+            self.content
+                .as_widget_mut()
+                .operate(&mut tree.children[0], layout, renderer, operation);
         }
     }
 
@@ -113,14 +103,8 @@ where
         viewport: &Rectangle,
     ) {
         self.content.as_widget_mut().update(
-            &mut tree.children[0],
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
-            viewport,
+            &mut tree.children[0], event, layout, cursor, renderer, clipboard,
+            shell, viewport,
         );
     }
 
@@ -133,11 +117,7 @@ where
         renderer: &iced::Renderer,
     ) -> mouse::Interaction {
         self.content.as_widget().mouse_interaction(
-            &tree.children[0],
-            layout,
-            cursor,
-            viewport,
-            renderer,
+            &tree.children[0], layout, cursor, viewport, renderer,
         )
     }
 
@@ -153,13 +133,10 @@ where
         let content_tree = children.next().unwrap();
         let overlay_tree = children.next().unwrap();
 
-        let content_overlay = self.content.as_widget_mut().overlay(
-            content_tree,
-            layout,
-            renderer,
-            viewport,
-            translation,
-        );
+        let content_overlay = self
+            .content
+            .as_widget_mut()
+            .overlay(content_tree, layout, renderer, viewport, translation);
         let modal_overlay = if self.open {
             Some(overlay::Element::new(Box::new(ModalOverlay {
                 overlay: &mut self.overlay,
@@ -216,15 +193,9 @@ where
         cursor: mouse::Cursor,
     ) {
         let bounds = layout.bounds();
-        self.overlay.as_widget().draw(
-            self.tree,
-            renderer,
-            theme,
-            style,
-            layout,
-            cursor,
-            &bounds,
-        );
+        self.overlay
+            .as_widget()
+            .draw(self.tree, renderer, theme, style, layout, cursor, &bounds);
     }
 
     fn operate(
@@ -250,9 +221,7 @@ where
         let is_escape = matches!(
             event,
             Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Named(
-                    keyboard::key::Named::Escape
-                ),
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             })
         );
@@ -294,13 +263,7 @@ where
         }
 
         self.overlay.as_widget_mut().update(
-            self.tree,
-            event,
-            layout,
-            cursor,
-            renderer,
-            clipboard,
-            shell,
+            self.tree, event, layout, cursor, renderer, clipboard, shell,
             &self.viewport,
         );
         if is_tab {
@@ -321,11 +284,7 @@ where
             return mouse::Interaction::None;
         }
         let interaction = self.overlay.as_widget().mouse_interaction(
-            self.tree,
-            layout,
-            cursor,
-            &self.viewport,
-            renderer,
+            self.tree, layout, cursor, &self.viewport, renderer,
         );
         if interaction == mouse::Interaction::None {
             mouse::Interaction::Idle

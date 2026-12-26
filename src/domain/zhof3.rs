@@ -8,9 +8,7 @@ use sf_api::gamestate::{
 };
 
 use super::{
-    backup::ZHofBackup,
-    crawl_queue::CrawlingOrder,
-    hof::CharacterInfo,
+    backup::ZHofBackup, crawl_queue::CrawlingOrder, hof::CharacterInfo,
 };
 
 const MAGIC: &[u8; 6] = b"ZHOF3\0";
@@ -175,7 +173,10 @@ fn to_columnar(backup: &ZHofBackup) -> Result<ColumnarZhof> {
     }
 
     let levels = chars.iter().map(|character| character.level).collect();
-    let names = chars.iter().map(|character| character.name.clone()).collect();
+    let names = chars
+        .iter()
+        .map(|character| character.name.clone())
+        .collect();
     let equipment_dict = dict
         .iter()
         .map(|key| WireEquip {
@@ -195,9 +196,8 @@ fn to_columnar(backup: &ZHofBackup) -> Result<ColumnarZhof> {
             .map(|equipment| index[&equip_key(equipment)])
             .collect();
         ids.sort_unstable();
-        equipment_counts.push(
-            u8::try_from(ids.len()).context("too much equipment")?,
-        );
+        equipment_counts
+            .push(u8::try_from(ids.len()).context("too much equipment")?);
         let mut prev = 0u32;
         for (idx, &id) in ids.iter().enumerate() {
             let delta = if idx == 0 { id } else { id - prev };
@@ -288,12 +288,13 @@ fn from_columnar(wire: ColumnarZhof) -> Result<ZHofBackup> {
             let id = if idx == 0 {
                 delta
             } else {
-                prev.checked_add(delta).context("equipment index overflow")?
+                prev.checked_add(delta)
+                    .context("equipment index overflow")?
             };
             prev = id;
-            let ident = dict
-                .get(id as usize)
-                .with_context(|| format!("equipment index {id} out of range"))?;
+            let ident = dict.get(id as usize).with_context(|| {
+                format!("equipment index {id} out of range")
+            })?;
             equipment.push(*ident);
         }
         characters.push(CharacterInfo {
@@ -304,7 +305,7 @@ fn from_columnar(wire: ColumnarZhof) -> Result<ZHofBackup> {
             stats: None,
             fetch_date: None,
             class: None,
-        fighter: None,
+            fighter: None,
         });
     }
     if cursor != wire.equipment_deltas.len() {
@@ -330,7 +331,10 @@ fn from_columnar(wire: ColumnarZhof) -> Result<ZHofBackup> {
         },
         characters,
         lvl_skipped_accounts: wire.lvl_skipped_accounts.into_iter().collect(),
-        guild_skipped_accounts: wire.guild_skipped_accounts.into_iter().collect(),
+        guild_skipped_accounts: wire
+            .guild_skipped_accounts
+            .into_iter()
+            .collect(),
         only_in_guild: wire.only_in_guild,
         min_level: wire.min_level,
         max_level: wire.max_level,
@@ -403,7 +407,7 @@ mod tests {
                     stats: None,
                     fetch_date: None,
                     class: None,
-                fighter: None,
+                    fighter: None,
                 },
                 CharacterInfo {
                     equipment: vec![item(1, EquipmentSlot::Hat)],
@@ -413,7 +417,7 @@ mod tests {
                     stats: None,
                     fetch_date: None,
                     class: None,
-                fighter: None,
+                    fighter: None,
                 },
             ],
             lvl_skipped_accounts: Default::default(),

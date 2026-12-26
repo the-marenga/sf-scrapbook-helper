@@ -12,7 +12,6 @@ mod update;
 
 use std::{collections::HashMap, time::Duration};
 
-
 use domain::config::{AccountConfig, Config};
 pub use domain::{
     backup, config,
@@ -314,8 +313,7 @@ impl App {
     fn new() -> (Self, Task<Message>) {
         let config = Config::load();
         let (runtime, runtime_key) = backend::start_runtime(
-            config.blacklist_threshold,
-            config.auto_poll,
+            config.blacklist_threshold, config.auto_poll,
             config.simulation_iterations,
         );
         let helper = App {
