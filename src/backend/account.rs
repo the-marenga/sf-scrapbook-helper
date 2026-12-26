@@ -36,6 +36,13 @@ use crate::{
 };
 
 const MAX_ATTACK_LOG: usize = 200;
+const MIN_ATTACK_INTERVAL: Duration = Duration::from_secs(10 * 60 + 15);
+
+fn attack_cooldown_active(last_attack: Option<Instant>, now: Instant) -> bool {
+    last_attack.is_some_and(|last| {
+        now.saturating_duration_since(last) < MIN_ATTACK_INTERVAL
+    })
+}
 
 #[derive(Debug)]
 pub enum AccountCommand {
@@ -266,6 +273,7 @@ struct AccountActor {
     next_sim_request: u64,
     own_fighter: Option<(u64, Arc<Fighter>)>,
     last_gs_refresh: Instant,
+    last_attack_attempt: Option<Instant>,
     events: UnboundedSender<RuntimeInput>,
 }
 
@@ -291,6 +299,7 @@ impl AccountActor {
             next_sim_request: 0,
             own_fighter: None,
             last_gs_refresh: Instant::now(),
+            last_attack_attempt: None,
             events,
         }
     }
@@ -575,12 +584,17 @@ impl AccountActor {
         if !self.is_idle() || !self.crawl_active {
             return;
         }
+        let now = Instant::now();
+        if attack_cooldown_active(self.last_attack_attempt, now) {
+            return;
+        }
         let next = self.gs.arena.next_free_fight.unwrap_or_default();
         if next > Local::now() + Duration::from_millis(200)
             && (auto || self.gs.character.mushrooms == 0)
         {
             return;
         }
+        self.last_attack_attempt = Some(now);
 
         self.status = AccountStatus::Busy(
             if auto { "A Fighting" } else { "Fighting" }.to_string(),
@@ -1017,6 +1031,22 @@ mod tests {
         // All old.
         let items = vec![true; 5];
         assert!(ready_fresh_target(&items, |old| *old).is_none());
+    }
+
+    #[test]
+    fn attack_cooldown_blocks_repeated_attempts_for_ten_minutes() {
+        let start = Instant::now();
+        let blocked = Some(start);
+        assert!(attack_cooldown_active(blocked, start));
+        assert!(attack_cooldown_active(
+            blocked,
+            start + Duration::from_secs(10 * 60 + 14)
+        ));
+        assert!(!attack_cooldown_active(
+            blocked,
+            start + Duration::from_secs(10 * 60 + 15)
+        ));
+        assert!(!attack_cooldown_active(None, start));
     }
 
     #[test]
