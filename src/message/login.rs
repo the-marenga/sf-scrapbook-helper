@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use iced::Task;
 use log::error;
 use sf_api::{

@@ -16,7 +16,6 @@ use tokio::{
     time::sleep,
 };
 
-use self::backup::ZHofBackup;
 use crate::{message::CrawlingMessage, *};
 
 /// Internal worker output. Queue-only progress is kept out of the app message
@@ -37,38 +36,10 @@ pub struct Crawler {
 impl Crawler {
     async fn crawl(&mut self) -> Option<WorkerEvent> {
         let action = {
-            // Thi: CrawlActions is in a seperate scope to immediately drop the
-            // guard
+            // The action selection is in a separate scope to immediately drop
+            // the guard before awaiting the network.
             let mut lock = self.que.lock().unwrap();
-            loop {
-                match lock.todo_accounts.pop() {
-                    Some(entry) => {
-                        if entry.chars().all(|a| a.is_ascii_digit()) {
-                            // We will get a wrong result here, because
-                            // fetching them will be seen as a request to view
-                            // a player by id, not by name
-                            lock.invalid_accounts.push(entry);
-                            continue;
-                        }
-                        lock.in_flight_accounts.insert(entry.clone());
-                        break CrawlAction::Character(entry, lock.que_id);
-                    }
-                    None => match lock.todo_pages.pop() {
-                        Some(idx) => {
-                            lock.in_flight_pages.push(idx);
-                            break CrawlAction::Page(idx, lock.que_id);
-                        }
-                        None => {
-                            if lock.self_init {
-                                lock.self_init = false;
-                                break CrawlAction::InitTodo;
-                            } else {
-                                break CrawlAction::Wait;
-                            }
-                        }
-                    },
-                }
-            }
+            lock.next_action()
         };
 
         use sf_api::command::Command;
@@ -110,25 +81,18 @@ impl Crawler {
                     )));
                 };
 
-                let mut lock = self.que.lock().unwrap();
-                for acc in gs.hall_of_fames.players.drain(..) {
-                    if lock.only_in_guild && acc.guild.is_none() {
-                        lock.guild_skipped_accounts
-                            .entry(acc.level)
-                            .or_default()
-                            .push(acc.name);
-                    } else if acc.level > lock.max_level
-                        || acc.level < lock.min_level
-                    {
-                        lock.lvl_skipped_accounts
-                            .entry(acc.level)
-                            .or_default()
-                            .push(acc.name);
-                    } else {
-                        lock.todo_accounts.push(acc.name);
-                    }
-                }
-                lock.in_flight_pages.retain(|a| a != page);
+                let players: Vec<PagePlayer> = gs
+                    .hall_of_fames
+                    .players
+                    .drain(..)
+                    .map(|acc| PagePlayer {
+                        name: acc.name,
+                        level: acc.level,
+                        has_guild: acc.guild.is_some(),
+                    })
+                    .collect();
+                drop(gs);
+                self.que.lock().unwrap().apply_page(*page, players);
                 Some(WorkerEvent::Progress)
             }
             CrawlAction::Character(name, que_id) => {
@@ -196,12 +160,10 @@ impl Crawler {
                     }
                     None => {
                         drop(gs);
-                        let mut lock = self.que.lock().unwrap();
-                        if lock.que_id == *que_id {
-                            lock.invalid_accounts.retain(|a| a != name);
-                            lock.in_flight_accounts.remove(name);
-                            lock.invalid_accounts.push(name.to_string());
-                        }
+                        self.que
+                            .lock()
+                            .unwrap()
+                            .mark_missing_character(name, *que_id);
                         return Some(WorkerEvent::Message(Box::new(
                             Message::Crawling(
                                 CrawlingMessage::CrawlerNoPlayerResult,
@@ -209,6 +171,8 @@ impl Crawler {
                         )));
                     }
                 };
+                drop(gs);
+                self.que.lock().unwrap().finish_character(&character.name);
                 Some(WorkerEvent::Message(Box::new(Message::Crawling(
                     CrawlingMessage::CharacterCrawled {
                         server: self.server_id,
@@ -223,10 +187,7 @@ impl Crawler {
                 let pages = (gs.hall_of_fames.players_total as usize)
                     .div_ceil(PER_PAGE);
                 drop(gs);
-                let mut que = self.que.lock().unwrap();
-                que.todo_pages = (0..pages).collect();
-                let order = que.order;
-                order.apply_order(&mut que.todo_pages);
+                self.que.lock().unwrap().init_todo(pages);
                 Some(WorkerEvent::Progress)
             }
         }
@@ -525,162 +486,6 @@ impl CrawlerState {
             session: RwLock::new(session),
             gs: Mutex::new(gs),
         })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub enum CrawlAction {
-    Wait,
-    InitTodo,
-    Page(usize, QueID),
-    Character(String, QueID),
-}
-
-impl std::fmt::Display for CrawlAction {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            CrawlAction::Wait => f.write_str("Waiting"),
-            CrawlAction::InitTodo => f.write_str("Inititialization"),
-            CrawlAction::Page(page, _) => {
-                f.write_fmt(format_args!("Fetch page {page}"))
-            }
-            CrawlAction::Character(name, _) => {
-                f.write_fmt(format_args!("Fetch char {name}"))
-            }
-        }
-    }
-}
-
-#[derive(
-    Debug, Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq,
-)]
-pub enum CrawlingOrder {
-    #[default]
-    Random,
-    TopDown,
-    BottomUp,
-}
-
-impl CrawlingOrder {
-    pub fn apply_order(&self, todo_pages: &mut [usize]) {
-        match self {
-            CrawlingOrder::Random => fastrand::shuffle(todo_pages),
-            CrawlingOrder::TopDown => {
-                todo_pages.sort_by(|a, b| a.cmp(b).reverse());
-            }
-            CrawlingOrder::BottomUp => todo_pages.sort(),
-        }
-    }
-}
-
-#[allow(clippy::to_string_trait_impl)]
-impl ToString for CrawlingOrder {
-    fn to_string(&self) -> String {
-        match self {
-            CrawlingOrder::Random => "Random",
-            CrawlingOrder::TopDown => "Top Down",
-            CrawlingOrder::BottomUp => "Bottom Up",
-        }
-        .to_string()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct WorkerQue {
-    pub que_id: QueID,
-    pub todo_pages: Vec<usize>,
-    pub todo_accounts: Vec<String>,
-    pub invalid_pages: Vec<usize>,
-    pub invalid_accounts: Vec<String>,
-    pub in_flight_pages: Vec<usize>,
-    pub in_flight_accounts: HashSet<String>,
-    pub order: CrawlingOrder,
-    pub lvl_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    pub guild_skipped_accounts: BTreeMap<u32, Vec<String>>,
-    pub only_in_guild: bool,
-    pub min_level: u32,
-    pub max_level: u32,
-    pub self_init: bool,
-}
-
-impl WorkerQue {
-    /// Re-queues accounts previously skipped for lacking a guild into either
-    /// `todo_accounts` or `lvl_skipped_accounts` based on `min_level..=max_level`.
-    pub fn drain_guild_skipped(&mut self) {
-        for (lvl, mut names) in std::mem::take(&mut self.guild_skipped_accounts)
-        {
-            if (self.min_level..=self.max_level).contains(&lvl) {
-                self.todo_accounts.append(&mut names);
-            } else {
-                self.lvl_skipped_accounts
-                    .entry(lvl)
-                    .or_default()
-                    .append(&mut names);
-            }
-        }
-    }
-
-    pub fn create_backup(
-        &self,
-        player_info: &IntMap<u32, CharacterInfo>,
-    ) -> ZHofBackup {
-        let mut backup = ZHofBackup {
-            todo_pages: self.todo_pages.to_owned(),
-            invalid_pages: self.invalid_pages.to_owned(),
-            todo_accounts: self.todo_accounts.to_owned(),
-            invalid_accounts: self.invalid_accounts.to_owned(),
-            order: self.order,
-            export_time: Some(Utc::now()),
-            characters: player_info.values().cloned().collect(),
-            lvl_skipped_accounts: self.lvl_skipped_accounts.clone(),
-            guild_skipped_accounts: self.guild_skipped_accounts.clone(),
-            only_in_guild: self.only_in_guild,
-            min_level: self.min_level,
-            max_level: self.max_level,
-        };
-
-        for acc in &self.in_flight_accounts {
-            backup.todo_accounts.push(acc.to_string())
-        }
-
-        for page in &self.in_flight_pages {
-            backup.todo_pages.push(*page)
-        }
-
-        backup
-    }
-
-    pub fn count_remaining(&self) -> usize {
-        self.todo_pages.len() * PER_PAGE
-            + self.todo_accounts.len()
-            + self.in_flight_pages.len() * PER_PAGE
-            + self.in_flight_accounts.len()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CrawlerError {
-    Generic(Box<str>),
-    NotFound,
-    RateLimit,
-}
-
-impl CrawlerError {
-    #[allow(clippy::single_match)]
-    pub fn from_err(value: SFError) -> Self {
-        match &value {
-            SFError::ServerError(serr) => match serr.as_str() {
-                "too many request" | "cannot do this right now2" => {
-                    return CrawlerError::RateLimit;
-                }
-                "player not found" => {
-                    return CrawlerError::NotFound;
-                }
-                _ => {}
-            },
-            _ => {}
-        }
-        CrawlerError::Generic(value.to_string().into())
     }
 }
 

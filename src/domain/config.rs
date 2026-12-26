@@ -603,6 +603,24 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_missing_newer_fields_uses_defaults() {
+        let legacy = r#"
+accounts = []
+theme = "Dark"
+base_name = "abc"
+auto_fetch_newest = true
+"#;
+        let config: Config = toml::from_str(legacy).unwrap();
+        assert!(!config.auto_poll);
+        assert_eq!(config.max_threads, 10);
+        assert_eq!(config.start_threads, 1);
+        assert!(!config.show_crawling_restrict);
+        assert!(config.show_class_icons);
+        assert_eq!(config.blacklist_threshold, 2);
+        assert!(config.accounts.is_empty());
+    }
+
+    #[test]
     fn remember_regular_account_preserves_character_config() {
         let mut config = Config::default();
         let existing_config = CharacterConfig {
