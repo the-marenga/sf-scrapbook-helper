@@ -10,10 +10,12 @@ use std::{
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
-use crate::domain::{
-    crawl_queue::{CrawlerError, PagePlayer, WorkerQue},
-    hof::{CharacterInfo, HofIndex},
-    ids::QueID,
+use crate::{
+    core::{
+        crawl_queue::{CrawlerError, PagePlayer, WorkerQue},
+        hof::{CharacterInfo, HofIndex},
+    },
+    model::ids::QueID,
 };
 
 type PageHandler =
@@ -43,7 +45,7 @@ impl CrawlTransport for FakeTransport {
     fn fetch_page(
         &self,
         page: usize,
-    ) -> crate::backend::transport::BoxFuture<
+    ) -> crate::runtime::transport::BoxFuture<
         '_,
         Result<Vec<PagePlayer>, CrawlerError>,
     > {
@@ -56,7 +58,7 @@ impl CrawlTransport for FakeTransport {
     fn fetch_character(
         &self,
         name: String,
-    ) -> crate::backend::transport::BoxFuture<
+    ) -> crate::runtime::transport::BoxFuture<
         '_,
         Result<Option<CharacterInfo>, CrawlerError>,
     > {
@@ -69,7 +71,7 @@ impl CrawlTransport for FakeTransport {
         self.pages
     }
 
-    fn relog(&self) -> crate::backend::transport::BoxFuture<'_, ()> {
+    fn relog(&self) -> crate::runtime::transport::BoxFuture<'_, ()> {
         self.relog_count.fetch_add(1, Ordering::SeqCst);
         Box::pin(async {})
     }

@@ -14,10 +14,11 @@ use super::{
 };
 use crate::{
     ClassImages,
-    config::Config,
-    message::{AccountMessage, Message},
-    player::{AccountInfo, AccountStatus, LureTarget},
-    server::ServerInfo,
+    app::Message,
+    features::account::AccountMessage,
+    model::player::{AccountInfo, AccountStatus, LureTarget},
+    model::server::ServerInfo,
+    persist::config::Config,
 };
 
 pub fn view_underworld<'a>(
@@ -57,7 +58,7 @@ pub fn view_underworld<'a>(
         .sum::<u64>() as f32
         / 3.0;
     let mut sidebar = column!(
-        super::crawler_panel(server, config),
+        crate::features::crawling::crawler_panel(server, config),
         rule::horizontal(1).style(style::separator_style),
         stat_row("Lured today", format!("{}/5", info.underworld.lured_today),),
         stat_row(

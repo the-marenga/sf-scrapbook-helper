@@ -40,10 +40,12 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::domain::{
-        crawl_queue::WorkerQue,
-        hof::{CharacterInfo, HofIndex},
-        ids::QueID,
+    use crate::{
+        core::{
+            crawl_queue::WorkerQue,
+            hof::{CharacterInfo, HofIndex},
+        },
+        model::ids::QueID,
     };
 
     #[test]

@@ -1,19 +1,20 @@
 use std::{collections::HashMap, time::Duration};
 
-use crate::domain::config::{AccountConfig, Config};
 use crate::{
-    AccountIdent, CrawlView, PER_PAGE,
-    backend::{Command, RuntimeHandle, RuntimeKey, crawler::CrawlCommand},
-    login::{LoginState, LoginType, SSOStatus},
-    message::{
-        AccountMessage, CrawlingMessage, LoginMessage, Message,
-        SettingsMessage, SystemMessage,
+    AccountIdent,
+    features::{
+        account::AccountMessage,
+        crawling::CrawlingMessage,
+        login::{LoginMessage, LoginState, LoginType, SSOStatus},
+        overview::{OverviewMessage, OverviewState},
+        settings::SettingsMessage,
     },
-    overview::OverviewState,
-    player::AccountStatus,
-    server::CrawlingStatus,
-    server::Servers,
-    update,
+    model::server::Servers,
+    persist::{
+        config::{AccountConfig, Config},
+        update,
+    },
+    runtime::{RuntimeHandle, RuntimeKey},
 };
 use iced::{
     Element, Subscription, Task, Theme,
@@ -22,6 +23,27 @@ use iced::{
 use log::{debug, warn};
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
+
+#[derive(Debug, Clone)]
+pub enum SystemMessage {
+    UIActive,
+    FontLoaded(Result<(), iced::font::Error>),
+    ClassImagesLoaded(Vec<ClassIconData>),
+    UpdateResult(bool),
+    OpenLink(String),
+    FocusNext,
+    FocusPrevious,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Login(LoginMessage),
+    Overview(OverviewMessage),
+    Account(AccountMessage),
+    Crawling(CrawlingMessage),
+    Settings(SettingsMessage),
+    System(SystemMessage),
+}
 
 pub struct App {
     pub(crate) servers: Servers,
@@ -193,7 +215,7 @@ impl ClassImages {
 impl App {
     pub fn new() -> (Self, Task<Message>) {
         let config = Config::load();
-        let (runtime, runtime_key) = crate::backend::start_runtime(
+        let (runtime, runtime_key) = crate::runtime::start_runtime(
             config.blacklist_threshold, config.auto_poll,
             config.simulation_iterations,
         );
@@ -346,7 +368,7 @@ impl App {
 
         subs.push(Subscription::run_with(
             self.runtime_key.clone(),
-            crate::backend::runtime_stream,
+            crate::runtime::runtime_stream,
         ));
         subs.push(iced::keyboard::listen().filter_map(|event| match event {
             iced::keyboard::Event::KeyPressed {
@@ -374,363 +396,6 @@ impl App {
 // --- Feature handlers -------------------------------------------------------
 
 impl App {
-    fn handle_account(&mut self, message: AccountMessage) -> Task<Message> {
-        use AccountMessage as Msg;
-        match message {
-            Msg::ViewSubPage { player, page } => {
-                self.overview.confirm_paid_attack = None;
-                self.current_view = View::Account {
-                    ident: player,
-                    page,
-                };
-                self.runtime.send(Command::SetFocusedAccount(Some(player)));
-            }
-            Msg::ShowPlayer { ident } => {
-                if self.servers.get_ident(&ident).is_none() {
-                    return Task::none();
-                }
-                self.overview.crawler_settings_open = false;
-                self.overview.account_config_open = false;
-                self.overview.confirm_paid_attack = None;
-                self.current_view = View::Account {
-                    ident,
-                    page: AccountPage::Scrapbook,
-                };
-                self.runtime.send(Command::SetFocusedAccount(Some(ident)));
-                self.runtime.send(Command::RefreshRanking(ident));
-            }
-            Msg::SetCrawlerSettings { open } => {
-                self.overview.crawler_settings_open = open;
-            }
-            Msg::SetAccountConfig { open } => {
-                self.overview.account_config_open = open;
-            }
-            Msg::PlayerSetMaxUndergroundLvl { ident, lvl } => {
-                self.runtime.account(ident, crate::backend::account::AccountCommand::SetMaxUndergroundLevel(lvl));
-            }
-            Msg::PlayerSetMaxLvl { ident, max } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::SetMaxLevel(max),
-                );
-            }
-            Msg::PlayerSetMaxAttributes { ident, max } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::SetMaxAttributes(
-                        max,
-                    ),
-                );
-            }
-            Msg::PlayerSetMinWinrate { ident, value } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::SetMinWinrate(
-                        value,
-                    ),
-                );
-            }
-            Msg::PlayerAttack { ident, target } => {
-                let Some((_, player)) = self.servers.get_ident(&ident) else {
-                    return Task::none();
-                };
-                let needs_confirmation = player.attack_costs_mushroom();
-                let confirm_key = (ident, target.info.uid);
-                if needs_confirmation
-                    && self.overview.confirm_paid_attack != Some(confirm_key)
-                {
-                    self.overview.confirm_paid_attack = Some(confirm_key);
-                    return Task::none();
-                }
-                self.overview.confirm_paid_attack = None;
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::Attack {
-                        target,
-                        use_mushroom: needs_confirmation,
-                    },
-                );
-            }
-            Msg::PlayerLure { ident, target } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::Lure(target),
-                );
-            }
-            Msg::AutoBattle { ident, state } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::SetAutoBattle(
-                        state,
-                    ),
-                );
-            }
-            Msg::AutoLure { ident, state } => {
-                self.runtime.account(
-                    ident,
-                    crate::backend::account::AccountCommand::SetAutoLure(state),
-                );
-            }
-            Msg::CopyBattleOrder { ident } => {
-                self.runtime.send(Command::CopyBattleOrder(ident));
-            }
-            Msg::CopyBestLures { ident } => {
-                self.runtime.send(Command::CopyBestLures(ident));
-            }
-            Msg::Snapshot(snapshot) => {
-                let snapshot = *snapshot;
-                let Some(server) =
-                    self.servers.get_mut(&snapshot.ident.server_id)
-                else {
-                    return Task::none();
-                };
-                server.accounts.insert(snapshot.ident.account, snapshot);
-            }
-            Msg::PreferenceChanged {
-                ident,
-                auto_battle,
-                auto_lure,
-            } => {
-                let Some(server) = self.servers.get(&ident.server_id) else {
-                    return Task::none();
-                };
-                let Some(account) = server.accounts.get(&ident.account) else {
-                    return Task::none();
-                };
-                let name = account.name.clone();
-                let Some(char_config) =
-                    self.config.get_char_conf_mut(&name, ident.server_id)
-                else {
-                    return Task::none();
-                };
-                if let Some(auto_battle) = auto_battle {
-                    char_config.auto_battle = auto_battle;
-                }
-                if let Some(auto_lure) = auto_lure {
-                    char_config.auto_lure = auto_lure;
-                }
-                self.config.save();
-            }
-            Msg::ClipboardText(text) => {
-                return iced::clipboard::write(text);
-            }
-        }
-        Task::none()
-    }
-
-    fn handle_crawling(&mut self, message: CrawlingMessage) -> Task<Message> {
-        use CrawlingMessage as Msg;
-        match message {
-            Msg::CrawlerSetMinMax { server, min, max } => {
-                self.runtime
-                    .crawl(server, CrawlCommand::SetMinMax { min, max });
-            }
-            Msg::CrawlerSetOnlyInGuild {
-                server,
-                only_in_guild,
-            } => {
-                self.runtime
-                    .crawl(server, CrawlCommand::SetOnlyInGuild(only_in_guild));
-            }
-            Msg::OrderChange { server, new } => {
-                self.runtime.crawl(server, CrawlCommand::SetOrder(new));
-            }
-            Msg::ClearHof(server_id) => {
-                let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Task::none();
-                };
-
-                let Some(tp) =
-                    server.accounts.iter().find_map(|(_, b)| match &b.status {
-                        AccountStatus::LoggingInAgain
-                        | AccountStatus::LoggingIn
-                        | AccountStatus::FatalError(_) => None,
-                        AccountStatus::Idle | AccountStatus::Busy(_) => {
-                            Some(b.total_players)
-                        }
-                    })
-                else {
-                    return Task::none();
-                };
-
-                let tp = (tp as usize).div_ceil(PER_PAGE);
-                let id = server.ident.id;
-                let settings = match &server.crawling {
-                    CrawlingStatus::Crawling { view } => Some((
-                        view.order, view.min_level, view.max_level,
-                        view.only_in_guild,
-                    )),
-                    _ => None,
-                };
-
-                return Task::perform(
-                    async move {
-                        let mut job =
-                            crate::backup::restore_backup(None, tp).await;
-                        if let Some((order, min, max, only_in_guild)) = settings
-                        {
-                            job.que.order = order;
-                            job.que.min_level = min;
-                            job.que.max_level = max;
-                            job.que.only_in_guild = only_in_guild;
-                            order.apply_order(&mut job.que.todo_pages);
-                        }
-                        Box::new(job)
-                    },
-                    move |res| {
-                        Message::Crawling(Msg::ResetCrawling {
-                            server: id,
-                            status: res,
-                        })
-                    },
-                );
-            }
-            Msg::SaveHoF(server_id) => {
-                let Some(server) = self.servers.get(&server_id) else {
-                    return Task::none();
-                };
-                if !matches!(server.crawling, CrawlingStatus::Crawling { .. }) {
-                    return Task::none();
-                }
-                self.runtime.crawl(
-                    server_id,
-                    CrawlCommand::SaveBackup(server.ident.ident.to_string()),
-                );
-            }
-            Msg::BackupRes { server, error } => {
-                if let Some(error) = error {
-                    warn!("Failed to save backup for {server}: {error}");
-                }
-            }
-            Msg::ResetCrawling {
-                server: server_id,
-                status,
-            } => {
-                let Some(server) = self.servers.get_mut(&server_id) else {
-                    return Task::none();
-                };
-
-                let restored = *status;
-                match &mut server.crawling {
-                    CrawlingStatus::Waiting | CrawlingStatus::Restoring => {
-                        let initial_view = CrawlView::from_job(&restored);
-                        server.crawling =
-                            CrawlingStatus::Crawling { view: initial_view };
-                        self.runtime.send(Command::StartCrawler {
-                            server_id,
-                            job: Box::new(restored),
-                            connection: server.connection.clone(),
-                            base_name: self.config.base_name.clone(),
-                        });
-                    }
-                    CrawlingStatus::Crawling { .. } => {
-                        self.runtime.crawl(
-                            server_id,
-                            CrawlCommand::Restore(Box::new(restored)),
-                        );
-                    }
-                    CrawlingStatus::CrawlingFailed(_) => {}
-                }
-            }
-            Msg::Progress { server, view: new } => {
-                let Some(server) = self.servers.get_mut(&server) else {
-                    return Task::none();
-                };
-                if let CrawlingStatus::Crawling { view, .. } =
-                    &mut server.crawling
-                {
-                    *view = new;
-                }
-            }
-            Msg::CrawlFailed { server, error } => {
-                log::error!("Crawler died on {server} - {error}");
-                if let Some(server) = self.servers.get_mut(&server) {
-                    server.crawling = CrawlingStatus::CrawlingFailed(error);
-                }
-            }
-        }
-        Task::none()
-    }
-
-    fn handle_settings(&mut self, message: SettingsMessage) -> Task<Message> {
-        use SettingsMessage as Msg;
-        match message {
-            Msg::SetBlacklistThr(nv) => {
-                self.config.blacklist_threshold = nv.max(1);
-                self.config.save();
-                self.runtime.send(Command::SetBlacklistThreshold(
-                    self.config.blacklist_threshold,
-                ));
-            }
-            Msg::SetAutoFetch(b) => {
-                self.config.auto_fetch_newest = b;
-                self.config.save();
-            }
-            Msg::SetAutoPoll(new_val) => {
-                self.config.auto_poll = new_val;
-                self.config.save();
-                self.runtime.send(Command::SetAutoPoll(new_val));
-            }
-            Msg::SetSimulationIterations(nv) => {
-                self.config.simulation_iterations = nv.clamp(1_000, 50_000);
-                self.config.save();
-                self.runtime.send(Command::SetSimulationIterations(
-                    self.config.simulation_iterations,
-                ));
-            }
-            Msg::OpenSettings => {
-                self.overview.settings_open = true;
-            }
-            Msg::CloseSettings => {
-                self.overview.settings_open = false;
-            }
-            Msg::ChangeTheme(theme) => {
-                self.config.theme = theme;
-                self.config.save();
-            }
-            Msg::ConfigSetAutoLogin { name, server, nv } => {
-                let Some(char_config) =
-                    self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                char_config.login = nv;
-                self.config.save();
-            }
-            Msg::ConfigSetAutoBattle { name, server, nv } => {
-                let Some(char_config) =
-                    self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                char_config.auto_battle = nv;
-                self.config.save();
-                self.runtime.send(Command::SetPreferenceByName {
-                    server,
-                    name,
-                    auto_battle: Some(nv),
-                    auto_lure: None,
-                });
-            }
-            Msg::ConfigSetAutoLure { name, server, nv } => {
-                let Some(char_config) =
-                    self.config.get_char_conf_mut(&name, server)
-                else {
-                    return Task::none();
-                };
-                char_config.auto_lure = nv;
-                self.config.save();
-                self.runtime.send(Command::SetPreferenceByName {
-                    server,
-                    name,
-                    auto_battle: None,
-                    auto_lure: Some(nv),
-                });
-            }
-        }
-        Task::none()
-    }
-
     fn handle_system(&mut self, message: SystemMessage) -> Task<Message> {
         use SystemMessage as Msg;
         match message {

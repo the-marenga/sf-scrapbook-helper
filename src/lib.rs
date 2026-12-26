@@ -1,25 +1,18 @@
 pub mod app;
-pub mod backend;
-pub mod domain;
-pub mod fs_util;
-pub mod login;
-pub mod message;
-pub mod overview;
-pub mod player;
-pub mod server;
+pub mod core;
+pub mod features;
+pub mod model;
+pub mod persist;
+pub mod runtime;
 pub mod ui;
 
-mod update;
-
-pub use app::{AccountPage, App, ClassIconData, ClassImages, View};
-pub use domain::{
-    backup, config,
+pub use app::{AccountPage, App, ClassIconData, ClassImages, Message, View};
+pub use core::{
     crawl_queue::{
         CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
         FailureOutcome, PagePlayer, WorkerQue,
     },
     hof::{CharacterInfo, HofIndex},
-    ids::{AccountID, AccountIdent, AttemptID, QueID, ServerID},
     ranking::{AttackTarget, calc_per_player_count, find_best},
     summary::CrawlView,
 };
@@ -32,9 +25,10 @@ use log4rs::{
     config::{Appender, Logger, Root},
     encode::pattern::PatternEncoder,
 };
-pub use server::get_server_code;
-use crate::message::Message;
-use player::{AccountInfo, AccountStatus, PlayerAuth};
+pub use model::ids::{AccountID, AccountIdent, AttemptID, QueID, ServerID};
+use model::player::{AccountInfo, AccountStatus, PlayerAuth};
+pub use model::server::get_server_code;
+pub use persist::{backup, config};
 
 pub const PER_PAGE: usize = 51;
 

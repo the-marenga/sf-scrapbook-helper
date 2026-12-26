@@ -7,8 +7,9 @@ use sf_api::gamestate::{
     character::Class, items::EquipmentSlot, unlockables::EquipmentIdent,
 };
 
-use super::{
-    backup::ZHofBackup, crawl_queue::CrawlingOrder, hof::CharacterInfo,
+use crate::{
+    core::{crawl_queue::CrawlingOrder, hof::CharacterInfo},
+    persist::backup::ZHofBackup,
 };
 
 const MAGIC: &[u8; 6] = b"ZHOF3\0";

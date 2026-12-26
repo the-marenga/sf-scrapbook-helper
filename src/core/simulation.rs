@@ -27,7 +27,7 @@ pub enum SimPriority {
 
 #[derive(Debug, Clone)]
 pub struct SimJob {
-    pub ident: crate::domain::ids::AccountIdent,
+    pub ident: crate::model::ids::AccountIdent,
     pub request_id: u64,
     pub target_uid: u32,
     pub key: SimKey,

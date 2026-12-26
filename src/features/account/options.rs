@@ -8,12 +8,11 @@ use super::{
     option_row, style,
 };
 use crate::{
-    ServerID,
-    config::Config,
-    message::{AccountMessage, Message, SettingsMessage},
+    ServerID, app::Message, features::account::AccountMessage,
+    features::settings::SettingsMessage, persist::config::Config,
 };
 
-fn view_options_rows<'a>(
+pub(crate) fn view_options_rows<'a>(
     config: &'a Config,
     server_id: ServerID,
     name: &'a str,
@@ -80,7 +79,7 @@ fn view_options_rows<'a>(
     )
 }
 
-pub(super) fn account_config_modal_content<'a>(
+pub(crate) fn account_config_modal_content<'a>(
     config: &'a Config,
     server_id: ServerID,
     name: &'a str,

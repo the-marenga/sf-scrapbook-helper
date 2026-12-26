@@ -10,10 +10,8 @@ use sf_api::error::SFError;
 
 use crate::{
     PER_PAGE,
-    domain::{
-        hof::{HofIndex, SharedHof, shared_hof},
-        ids::QueID,
-    },
+    core::hof::{HofIndex, SharedHof, shared_hof},
+    model::ids::QueID,
 };
 
 #[derive(Debug, Clone)]
@@ -380,7 +378,7 @@ mod tests {
         FailureOutcome::{Ignore, RecordFailure},
         *,
     };
-    use crate::domain::hof::CharacterInfo;
+    use crate::core::hof::CharacterInfo;
 
     fn queue_with(pages: Vec<usize>, accounts: Vec<String>) -> WorkerQue {
         WorkerQue {

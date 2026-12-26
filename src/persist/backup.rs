@@ -12,12 +12,12 @@ use tokio::task::{spawn_blocking, yield_now};
 const HOF_BASE_URL: &str = "https://files.marenga.dev/sfgame/hof/";
 const BACKUP_DIR: &str = "zhof";
 
-use crate::domain::{
+use crate::core::{
     crawl_queue::{CrawlJobState, CrawlingOrder, WorkerQue},
     hof::{CharacterInfo, HofIndex},
-    ids::QueID,
-    zhof3,
+    hof_codec as zhof3,
 };
+use crate::model::ids::QueID;
 
 pub async fn restore_backup(
     backup: Option<Box<ZHofBackup>>,
@@ -164,7 +164,7 @@ impl ZHofBackup {
         spawn_blocking(move || -> Result<()> {
             ensure_parent(&path)?;
             let encoded = zhof3::encode(&self)?;
-            crate::fs_util::atomic_write(&path, &encoded)
+            crate::persist::fs_util::atomic_write(&path, &encoded)
                 .with_context(|| format!("write {}", path.display()))?;
             Ok(())
         })
@@ -228,7 +228,7 @@ async fn fetch_online_hof(server_ident: &str) -> Result<()> {
     let bytes = resp.bytes().await?;
     let path = backup_path(server_ident);
     ensure_parent(&path)?;
-    crate::fs_util::atomic_write_async(&path, &bytes).await?;
+    crate::persist::fs_util::atomic_write_async(&path, &bytes).await?;
     Ok(())
 }
 
@@ -311,14 +311,17 @@ mod tests {
         let path = dir.path().join("file");
         std::fs::write(&path, b"old").unwrap();
 
-        crate::fs_util::atomic_write(&path, b"new").unwrap();
+        crate::persist::fs_util::atomic_write(&path, b"new").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
 
         // Replacing a directory fails; the temp file must be cleaned up and
         // the directory left intact.
         let dir_as_target = dir.path().join("target-dir");
         std::fs::create_dir(&dir_as_target).unwrap();
-        assert!(crate::fs_util::atomic_write(&dir_as_target, b"x").is_err());
+        assert!(
+            crate::persist::fs_util::atomic_write(&dir_as_target, b"x")
+                .is_err()
+        );
         let leftovers: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())

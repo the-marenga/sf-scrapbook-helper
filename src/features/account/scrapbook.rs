@@ -16,10 +16,11 @@ use super::{
 };
 use crate::{
     ClassImages,
-    config::Config,
-    message::{AccountMessage, Message},
-    player::{AccountInfo, AccountStatus, WinrateState},
-    server::ServerInfo,
+    app::Message,
+    features::account::AccountMessage,
+    model::player::{AccountInfo, AccountStatus, WinrateState},
+    model::server::ServerInfo,
+    persist::config::Config,
 };
 
 pub fn view_scrapbook<'a>(
@@ -54,7 +55,7 @@ pub fn view_scrapbook<'a>(
         _ => "Ready".to_string(),
     };
     let mut sidebar = column!(
-        super::crawler_panel(server, config),
+        crate::features::crawling::crawler_panel(server, config),
         rule::horizontal(1).style(style::separator_style),
         stat_row("Mushrooms", player.mushrooms.to_string()),
         stat_row(

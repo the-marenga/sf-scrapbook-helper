@@ -24,15 +24,17 @@ use super::{
 };
 use crate::{
     AccountIdent, AttackTarget, AttemptID, CharacterInfo, Message, ServerID,
-    config::{CharacterConfig, SFCharIdent},
-    domain::{
+    core::{
         crawl_queue::CrawlJobState,
         hof::{HofIndex, SharedHof},
         ranking::{calc_per_player_count, find_best},
         simulation::{SimJob, SimKey, SimPriority, simulate_winrate},
     },
-    message::{AccountMessage, CrawlingMessage, LoginMessage},
-    player::{AccountInfo, PlayerAuth},
+    features::{
+        account::AccountMessage, crawling::CrawlingMessage, login::LoginMessage,
+    },
+    model::player::{AccountInfo, PlayerAuth},
+    persist::config::{CharacterConfig, SFCharIdent},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1097,11 +1099,11 @@ mod tests {
     use super::*;
     use crate::{
         AccountID,
-        backend::account::ScrapbookCriteria,
-        domain::{
+        core::{
             hof::{CharacterInfo, shared_hof},
             ranking::AttackTarget,
         },
+        runtime::account::ScrapbookCriteria,
     };
 
     fn ident(server: ServerID, _id: u64) -> AccountIdent {
@@ -1287,7 +1289,7 @@ mod tests {
         let path = std::path::Path::new(&path);
 
         let start = Instant::now();
-        let backup = crate::domain::backup::ZHofBackup::read_from(path)
+        let backup = crate::persist::backup::ZHofBackup::read_from(path)
             .await
             .expect("read backup");
         println!(
@@ -1299,7 +1301,7 @@ mod tests {
 
         let start = Instant::now();
         let job =
-            crate::domain::backup::restore_backup(Some(Box::new(backup)), 0)
+            crate::persist::backup::restore_backup(Some(Box::new(backup)), 0)
                 .await;
         println!(
             "restore_backup (parse + HofIndex insert): {:?}",

@@ -3,11 +3,11 @@ use std::{collections::HashMap, hash::Hasher};
 use sf_api::session::ServerConnection;
 
 use crate::{
-    domain::{
+    core::summary::CrawlView,
+    model::{
         ids::{AccountID, AccountIdent, ServerID},
-        summary::CrawlView,
+        player::AccountInfo,
     },
-    player::AccountInfo,
 };
 
 #[derive(Debug, Clone)]

@@ -22,17 +22,17 @@ use tokio::{
     time::{Instant, Interval, MissedTickBehavior, interval_at, sleep},
 };
 
-use super::runtime::RuntimeInput;
+use super::engine::RuntimeInput;
 use crate::{
     AccountIdent, AttackTarget, CharacterInfo, ServerID,
-    config::CharacterConfig,
-    domain::simulation::{
+    core::simulation::{
         SimJob, SimKey, SimPriority, fighter_fingerprint, own_fighter,
     },
-    player::{
+    model::player::{
         AccountInfo, AccountStatus, LureTarget, PlayerAuth, ScrapbookInfo,
         UnderworldInfo, WinrateState,
     },
+    persist::config::CharacterConfig,
 };
 
 const MAX_ATTACK_LOG: usize = 200;

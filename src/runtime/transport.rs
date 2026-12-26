@@ -18,7 +18,7 @@ use tokio::{sync::RwLock, time::sleep};
 
 use crate::{
     PER_PAGE,
-    domain::{
+    core::{
         crawl_queue::{CrawlerError, PagePlayer},
         hof::CharacterInfo,
         simulation::fighter_from_other_player,

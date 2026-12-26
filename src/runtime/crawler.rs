@@ -11,20 +11,20 @@ use tokio::{
     time::{MissedTickBehavior, interval},
 };
 
-use super::runtime::RuntimeInput;
+use super::engine::RuntimeInput;
 use crate::{
     Message,
-    backend::transport::{CrawlTransport, CrawlerState, SfTransport},
-    domain::{
+    core::{
         crawl_queue::{
             CrawlAction, CrawlJobState, CrawlerError, CrawlingOrder,
             FailureOutcome,
         },
         hof::CharacterInfo,
-        ids::ServerID,
         summary::CrawlView,
     },
-    message::CrawlingMessage,
+    features::crawling::CrawlingMessage,
+    model::ids::ServerID,
+    runtime::transport::{CrawlTransport, CrawlerState, SfTransport},
 };
 
 #[derive(Debug)]
@@ -64,7 +64,7 @@ enum WorkerResult {
     NoOp,
     PageDone {
         page: usize,
-        players: Vec<crate::domain::crawl_queue::PagePlayer>,
+        players: Vec<crate::core::crawl_queue::PagePlayer>,
     },
     CharacterDone {
         character: CharacterInfo,
@@ -227,7 +227,7 @@ async fn run_crawler_service(
                     }
                     CrawlCommand::SaveBackup(ident) => {
                         let backup =
-                            crate::domain::backup::ZHofBackup::from_job(&job);
+                            crate::persist::backup::ZHofBackup::from_job(&job);
                         let events = service_tx.clone();
                         tokio::spawn(async move {
                             let error = backup
