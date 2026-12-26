@@ -2308,7 +2308,7 @@ pub(crate) fn add_account_modal_content<'a>(
                     .spacing(10)
                     .align_y(Alignment::Center)
                     .width(Length::Fill),
-                body,
+                container(body).padding([12, 14]).width(Length::Fill).into(),
                 footer,
             )
         };
