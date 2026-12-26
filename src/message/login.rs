@@ -293,11 +293,15 @@ fn start_server_fetch(login_state: &mut LoginState) -> Task<AppMessage> {
     )
 }
 
+fn same_character(a: &SFCharIdent, b: &SFCharIdent) -> bool {
+    ServerIdent::new(&a.server).id == ServerIdent::new(&b.server).id
+        && a.name.trim().eq_ignore_ascii_case(b.name.trim())
+}
+
 fn cached_entry_for(
     login_state: &LoginState,
     ident: &SFCharIdent,
 ) -> Option<ImportEntry> {
-    let server_id = ServerIdent::new(&ident.server).id;
     login_state.active_sso.iter().find_map(|sso| {
         if !matches!(sso.status, SSOLoginStatus::Success) {
             return None;
@@ -306,14 +310,48 @@ fn cached_entry_for(
             .iter()
             .find(|entry| {
                 !login_state.imported_entries.contains(&entry.id)
-                    && ServerIdent::new(&entry.ident.server).id == server_id
-                    && entry
-                        .ident
-                        .name
-                        .trim()
-                        .eq_ignore_ascii_case(ident.name.trim())
+                    && same_character(&entry.ident, ident)
             })
             .cloned()
+    })
+}
+
+fn take_entry_for(
+    login_state: &mut LoginState,
+    ident: &SFCharIdent,
+) -> Option<ImportEntry> {
+    if let Some(id) = login_state.import_id_for(ident) {
+        login_state.take_import_entry(id)
+    } else {
+        cached_entry_for(login_state, ident)
+    }
+}
+
+fn cached_provider_selection(
+    login_state: &LoginState,
+    servers: &Servers,
+    config: &Config,
+    login_typ: LoginType,
+) -> Option<ImportSelection> {
+    let provider_name = |ident: &SSOIdent| match (login_typ, ident) {
+        (LoginType::Steam, SSOIdent::Steam(name))
+        | (LoginType::Google, SSOIdent::Google(name)) => Some(name.clone()),
+        _ => None,
+    };
+    login_state.active_sso.iter().rev().find_map(|sso| {
+        if !matches!(sso.status, SSOLoginStatus::Success) {
+            return None;
+        }
+        let sso_name = provider_name(&sso.ident)?;
+        Some(import_selection(
+            servers,
+            config,
+            sso_name,
+            None,
+            false,
+            sso.entries.clone(),
+            &login_state.imported_entries,
+        ))
     })
 }
 
@@ -677,16 +715,7 @@ pub fn update(
                 })
             });
             if let Some((master, pw_hash, ident)) = sf_char {
-                if let Some(id) = login_state.import_id_for(&ident) {
-                    if let Some(entry) = login_state.take_import_entry(id) {
-                        start_import_login(
-                            entry, login_state, servers, config, view, rt,
-                            false,
-                        );
-                    }
-                } else if let Some(entry) =
-                    cached_entry_for(login_state, &ident)
-                {
+                if let Some(entry) = take_entry_for(login_state, &ident) {
                     start_import_login(
                         entry, login_state, servers, config, view, rt, false,
                     );
@@ -799,6 +828,12 @@ pub fn update(
             login_state.error = None;
             if matches!(a, LoginType::SFAccount | LoginType::Regular) {
                 return focus_first_field();
+            }
+            if login_state.import_select.is_none()
+                && let Some(selection) =
+                    cached_provider_selection(login_state, servers, config, a)
+            {
+                login_state.import_select = Some(selection);
             }
         }
         Message::Login {
@@ -1115,62 +1150,31 @@ pub fn update(
             login_state.active_sso[idx].status = SSOLoginStatus::Success;
             login_state.active_sso[idx].entries = entries.clone();
 
-            if remember {
-                let new_characters = entries
+            if let Some(existing) = config.get_sso_accounts_mut(&name) {
+                let mut returned: HashSet<(ServerIdent, String)> = entries
                     .iter()
-                    .map(|entry| SFAccCharacter {
-                        config: CharacterConfig::default(),
-                        ident: entry.ident.clone(),
+                    .map(|entry| {
+                        (
+                            ServerIdent::new(entry.server()),
+                            entry.name().trim().to_lowercase(),
+                        )
                     })
                     .collect();
-                config.remember_sf_account(name.clone(), pass, new_characters);
-                config.save();
-            }
-
-            if let Some(existing) = config.get_sso_accounts_mut(&name) {
-                let mut new: HashSet<(ServerIdent, String)> = HashSet::new();
-                for entry in &entries {
-                    let name = entry.name().trim().to_lowercase();
-                    new.insert((ServerIdent::new(entry.server()), name));
-                }
-
-                let mut modified = false;
-
+                let before = existing.len();
                 existing.retain(|a| {
-                    let res = new.remove(&(
+                    returned.remove(&(
                         ServerIdent::new(&a.ident.server),
                         a.ident.name.trim().to_lowercase(),
-                    ));
-                    if !res {
-                        modified = true;
-                        info!("Removed a SSO char")
-                    }
-                    res
+                    ))
                 });
-
-                for (server, name) in new {
-                    modified = true;
-                    info!("Registered a a new SSO chars");
-                    existing.push(SFAccCharacter {
-                        config: CharacterConfig::default(),
-                        ident: SFCharIdent {
-                            name,
-                            server: server.url.to_string(),
-                        },
-                    })
-                }
-
-                if modified {
+                if existing.len() != before {
+                    info!("Removed a SSO char");
                     config.save();
                 }
             }
 
-            login_state.import_que.extend(entries);
-
             if let Some(target) = login_state.pending_sf_import.take() {
-                if let Some(id) = login_state.import_id_for(&target)
-                    && let Some(entry) = login_state.take_import_entry(id)
-                {
+                if let Some(entry) = take_entry_for(login_state, &target) {
                     start_import_login(
                         entry, login_state, servers, config, view, rt, false,
                     );
@@ -1283,8 +1287,6 @@ pub fn update(
                     servers, config, auth_name, None, false, entries,
                     &login_state.imported_entries,
                 ));
-            } else {
-                login_state.import_que.extend(entries);
             }
         }
         Message::SSORetry => {
@@ -1306,19 +1308,29 @@ pub fn update(
             );
         }
         Message::ImportEntryAdded(entry) => {
-            if !login_state
-                .import_que
-                .iter()
-                .any(|existing| existing.id == entry.id)
+            let mut updated = false;
+            for sso in &mut login_state.active_sso {
+                if let Some(cached) = sso
+                    .entries
+                    .iter_mut()
+                    .find(|cached| same_character(&cached.ident, &entry.ident))
+                {
+                    cached.id = entry.id;
+                    updated = true;
+                    break;
+                }
+            }
+            if !updated
+                && !login_state
+                    .import_que
+                    .iter()
+                    .any(|existing| existing.id == entry.id)
             {
                 login_state.import_que.push(entry);
             }
         }
         Message::SSOImportAuto { ident } => {
-            let Some(id) = login_state.import_id_for(&ident) else {
-                return Task::none();
-            };
-            let Some(entry) = login_state.take_import_entry(id) else {
+            let Some(entry) = take_entry_for(login_state, &ident) else {
                 return Task::none();
             };
             start_import_login(
@@ -1559,6 +1571,200 @@ mod tests {
                 .accounts
                 .len(),
             1
+        );
+    }
+
+    #[test]
+    fn sf_login_only_imports_requested_character_and_hides_other_sessions() {
+        let bob_ident = SFCharIdent {
+            name: "Bob".to_string(),
+            server: "https://f1.sfgame.net".to_string(),
+        };
+        let mut config = Config::default();
+        config.accounts.push(AccountConfig::SF {
+            name: "master".to_string(),
+            pw_hash: PWHash::new("pw"),
+            characters: vec![SFAccCharacter {
+                ident: bob_ident.clone(),
+                config: CharacterConfig::default(),
+            }],
+        });
+        let mut servers = Servers::default();
+        let mut state = test_login_state();
+        state.active_sso.push(SSOLogin {
+            ident: SSOIdent::SF("master".to_string()),
+            status: SSOLoginStatus::Loading,
+            entries: vec![],
+        });
+        state.pending_sf_import = Some(bob_ident);
+        let alice = entry(10, "Alice", "f1.sfgame.net");
+        let bob = entry(11, "Bob", "https://f1.sfgame.net");
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOLoginSuccess {
+                name: "master".to_string(),
+                pass: PWHash::new("pw"),
+                entries: vec![alice.clone(), bob.clone()],
+                remember: false,
+                auto_login: false,
+                attempt: None,
+            },
+        );
+
+        let AccountConfig::SF { characters, .. } = &config.accounts[0] else {
+            panic!("expected SF account");
+        };
+        assert_eq!(characters.len(), 1);
+        assert_eq!(characters[0].ident.name, "Bob");
+        assert!(state.import_que.is_empty());
+        assert_eq!(state.active_sso[0].entries.len(), 2);
+        assert!(
+            state.active_sso[0]
+                .entries
+                .iter()
+                .any(|entry| entry.id == alice.id)
+        );
+        assert!(state.imported_entries.contains(&bob.id));
+        let server = servers
+            .0
+            .get(&ServerIdent::new("f1.sfgame.net").id)
+            .expect("server");
+        assert_eq!(server.accounts.len(), 1);
+        assert!(
+            server
+                .accounts
+                .values()
+                .any(|account| account.name == "bob")
+        );
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SelectSfAccount("master".to_string()),
+        );
+        let selection = state.import_select.as_ref().expect("import selection");
+        assert_eq!(selection.entries.len(), 2);
+        assert_eq!(
+            selection.unavailable.get(&bob.id),
+            Some(&ImportUnavailable::Active)
+        );
+        assert!(selection.selected.contains(&alice.id));
+        assert!(!selection.selected.contains(&bob.id));
+    }
+
+    #[test]
+    fn released_sso_session_replaces_cached_entry_without_pending_row() {
+        let mut state = test_login_state();
+        state.active_sso.push(SSOLogin {
+            ident: SSOIdent::SF("master".to_string()),
+            status: SSOLoginStatus::Success,
+            entries: vec![entry(1, "Alice", "https://f1.sfgame.net")],
+        });
+        let mut servers = Servers::default();
+        let mut config = Config::default();
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::ImportEntryAdded(entry(9, "Alice", "f1.sfgame.net")),
+        );
+
+        assert!(state.import_que.is_empty());
+        assert_eq!(state.active_sso[0].entries.len(), 1);
+        assert_eq!(state.active_sso[0].entries[0].id, ImportID(9));
+    }
+
+    #[test]
+    fn sso_success_is_hidden_until_import_tab_selected() {
+        let mut state = test_login_state();
+        state.login_typ = LoginType::SFAccount;
+        let entries = vec![entry(5, "Alice", "https://f1.sfgame.net")];
+        let mut servers = Servers::default();
+        let mut config = Config::default();
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOSuccess {
+                auth_name: "google-user".to_string(),
+                entries: entries.clone(),
+                provider: SSOProvider::Google,
+            },
+        );
+        assert!(state.import_que.is_empty());
+        assert_eq!(state.active_sso.len(), 1);
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::LoginViewChanged(LoginType::Google),
+        );
+        let selection = state.import_select.as_ref().expect("import selection");
+        assert_eq!(selection.entries, entries);
+    }
+
+    #[test]
+    fn sso_import_auto_uses_cached_sf_entry() {
+        let mut state = test_login_state();
+        state.active_sso.push(SSOLogin {
+            ident: SSOIdent::SF("master".to_string()),
+            status: SSOLoginStatus::Success,
+            entries: vec![entry(3, "Bob", "https://f1.sfgame.net")],
+        });
+        let mut servers = Servers::default();
+        let mut config = Config::default();
+        let mut view = View::Overview;
+        let rt = test_runtime();
+
+        let _ = update(
+            &mut state,
+            &mut servers,
+            &mut config,
+            &mut view,
+            &rt,
+            Message::SSOImportAuto {
+                ident: SFCharIdent {
+                    name: "Bob".to_string(),
+                    server: "f1.sfgame.net".to_string(),
+                },
+            },
+        );
+
+        assert!(state.import_que.is_empty());
+        assert!(state.imported_entries.contains(&ImportID(3)));
+        let server = servers
+            .0
+            .get(&ServerIdent::new("f1.sfgame.net").id)
+            .expect("server");
+        assert_eq!(server.accounts.len(), 1);
+        assert!(
+            server
+                .accounts
+                .values()
+                .any(|account| account.name == "bob")
         );
     }
 }
