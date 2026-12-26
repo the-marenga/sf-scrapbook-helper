@@ -1049,11 +1049,18 @@ fn view_overview<'a>(
         .spacing(10)
         .align_x(Alignment::Center)
         .padding(40);
-        return container(empty)
-            .height(Length::Fill)
-            .align_y(Alignment::Center)
-            .width(Length::Fill)
-            .into();
+        return container(
+            container(empty)
+                .style(style::card_style)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Horizontal::Center)
+                .align_y(Alignment::Center),
+        )
+        .padding([8, 16])
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into();
     }
 
     let visible = visible_rows(rows.clone(), &overview.search, overview.sort);
