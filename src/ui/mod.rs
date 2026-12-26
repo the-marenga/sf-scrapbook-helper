@@ -10,11 +10,11 @@ use iced::{
 use iced_aw::number_input;
 use iced_fonts::lucide;
 use num_format::ToFormattedString;
-use options::{account_config_modal_content, view_options};
+use options::account_config_modal_content;
 
 use self::{scrapbook::view_scrapbook, underworld::view_underworld};
 use crate::{
-    AccountIdent, AccountPage, ClassImages, ServerID, View,
+    AccountIdent, AccountPage, ClassImages, View,
     config::{AccountConfig, CharacterConfig, Config},
     domain::crawl_queue::CrawlingOrder,
     get_server_code,
@@ -174,7 +174,7 @@ fn app_bar<'a>(
 ) -> Element<'a, Message> {
     let overview_active = matches!(
         current_view,
-        View::Overview | View::Account { .. } | View::SavedConfig { .. }
+        View::Overview | View::Account { .. }
     );
     let settings_active = overview.settings_open;
     let tab = |label: &'static str,
@@ -318,11 +318,6 @@ pub fn view<'a>(
         View::Overview => {
             view_overview(servers, overview, config, login_state)
         }
-        View::SavedConfig {
-            server_id,
-            server_url,
-            name,
-        } => view_saved_config(config, *server_id, server_url, name),
     };
     let view = if overview.settings_open {
         modal::modal(
@@ -420,28 +415,6 @@ pub fn view<'a>(
         ));
     }
     res.push(main_part).into()
-}
-
-fn view_saved_config<'a>(
-    config: &'a Config,
-    server_id: ServerID,
-    server_url: &'a str,
-    name: &'a str,
-) -> Element<'a, Message> {
-    let header = subview_header(
-        format!(
-            "Config · {} ({})",
-            titlecase::titlecase(name),
-            get_server_code(server_url)
-        ),
-        Message::Overview(OverviewMessage::ViewOverview),
-    );
-    let body = container(view_options(config, server_id, name))
-        .padding([12, 16])
-        .width(Length::Fill)
-        .height(Length::Fill)
-        .align_y(Alignment::Start);
-    column!(header, body).height(Length::Fill).into()
 }
 
 fn account_status_indicator(player: &AccountInfo) -> Option<Element<'static, Message>> {

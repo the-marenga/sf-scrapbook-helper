@@ -10,7 +10,7 @@ use iced_aw::number_input;
 use iced_fonts::lucide;
 
 use super::{
-    account_page_message, class_cell, help_icon, muted_text, stat_row, style,
+    account_page_message, class_cell, fixed_cell, help_icon, muted_text, stat_row, style,
     table_action_button, table_header_label, tip,
 };
 use crate::{
@@ -20,16 +20,6 @@ use crate::{
     player::{AccountInfo, AccountStatus, LureTarget},
     server::ServerInfo,
 };
-
-fn centered_cell<'a>(
-    width: f32,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    container(content)
-        .width(Length::Fixed(width))
-        .align_x(Horizontal::Center)
-        .into()
-}
 
 pub fn view_underworld<'a>(
     server: &'a ServerInfo,
@@ -198,16 +188,16 @@ pub fn view_underworld<'a>(
     } else {
         let header = container(
             row!(
-                centered_cell(44.0, table_header_label("")),
-                centered_cell(
+                fixed_cell(44.0, table_header_label("")),
+                fixed_cell(
                     44.0,
                     tip(table_header_label("Class"), "Character class"),
                 ),
-                centered_cell(
+                fixed_cell(
                     52.0,
                     tip(table_header_label("Level"), "Character level"),
                 ),
-                centered_cell(
+                fixed_cell(
                     56.0,
                     tip(
                         table_header_label("Items"),
@@ -260,13 +250,13 @@ pub fn view_underworld<'a>(
             body = body.push(
                 container(
                     row!(
-                        centered_cell(44.0, lure),
+                        fixed_cell(44.0, lure),
                         class_cell(target.class, images, 44.0),
-                        centered_cell(
+                        fixed_cell(
                             52.0,
                             text(target.level.to_string()).size(12),
                         ),
-                        centered_cell(
+                        fixed_cell(
                             56.0,
                             text(target.equipment.len().to_string()).size(12),
                         ),

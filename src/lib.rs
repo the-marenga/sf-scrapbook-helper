@@ -259,11 +259,6 @@ pub enum View {
         page: AccountPage,
     },
     Overview,
-    SavedConfig {
-        server_id: ServerID,
-        server_url: String,
-        name: String,
-    },
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]

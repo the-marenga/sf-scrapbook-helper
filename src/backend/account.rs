@@ -27,8 +27,7 @@ use crate::{
     AccountIdent, AttackTarget, CharacterInfo, ServerID,
     config::CharacterConfig,
     domain::simulation::{
-        SimJob, SimKey, SimPriority, fighter_fingerprint,
-        fighters_fingerprint, own_fighters,
+        SimJob, SimKey, SimPriority, fighter_fingerprint, own_fighter,
     },
     player::{
         AccountInfo, AccountStatus, LureTarget, PlayerAuth, ScrapbookInfo,
@@ -269,7 +268,7 @@ struct AccountActor {
     focused: bool,
     simulation_iterations: u32,
     next_sim_request: u64,
-    own_fighter: Option<(u64, Arc<Vec<Fighter>>)>,
+    own_fighter: Option<(u64, Arc<Fighter>)>,
     last_gs_refresh: Instant,
     events: UnboundedSender<RuntimeInput>,
 }
@@ -354,11 +353,11 @@ impl AccountActor {
         }
     }
 
-    fn ensure_own_fighter(&mut self) -> Option<(u64, Arc<Vec<Fighter>>)> {
+    fn ensure_own_fighter(&mut self) -> Option<(u64, Arc<Fighter>)> {
         if self.own_fighter.is_none() {
-            let fighters = own_fighters(&self.gs);
-            let fingerprint = fighters_fingerprint(&fighters);
-            self.own_fighter = Some((fingerprint, Arc::new(fighters)));
+            let fighter = own_fighter(&self.gs);
+            let fingerprint = fighter_fingerprint(&fighter);
+            self.own_fighter = Some((fingerprint, Arc::new(fighter)));
         }
         self.own_fighter.clone()
     }
@@ -374,7 +373,7 @@ impl AccountActor {
         &mut self,
         target_uid: u32,
         key: SimKey,
-        own: Arc<Vec<Fighter>>,
+        own: Arc<Fighter>,
         target: Arc<Fighter>,
         priority: SimPriority,
     ) {

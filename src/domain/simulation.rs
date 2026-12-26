@@ -32,13 +32,13 @@ pub struct SimJob {
     pub target_uid: u32,
     pub key: SimKey,
     pub priority: SimPriority,
-    pub own: Arc<Vec<Fighter>>,
+    pub own: Arc<Fighter>,
     pub target: Arc<Fighter>,
 }
 
-pub fn own_fighters(gs: &GameState) -> Vec<Fighter> {
+pub fn own_fighter(gs: &GameState) -> Fighter {
     let squad = PlayerFighterSquad::new(gs);
-    vec![Fighter::from(&squad.character)]
+    Fighter::from(&squad.character)
 }
 
 pub fn fighter_from_other_player(other: &OtherPlayer) -> Fighter {
@@ -46,33 +46,27 @@ pub fn fighter_from_other_player(other: &OtherPlayer) -> Fighter {
     Fighter::from(&upgradeable)
 }
 
-pub fn fighters_fingerprint(fighters: &[Fighter]) -> u64 {
+pub fn fighter_fingerprint(fighter: &Fighter) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for fighter in fighters {
-        hash_fighter(fighter, &mut hasher);
-    }
-    hasher.finish()
-}
-
-fn hash_fighter(fighter: &Fighter, hasher: &mut DefaultHasher) {
-    fighter.class.hash(hasher);
-    fighter.level.hash(hasher);
+    fighter.class.hash(&mut hasher);
+    fighter.level.hash(&mut hasher);
     for value in fighter.attributes.as_array() {
-        value.hash(hasher);
+        value.hash(&mut hasher);
     }
-    fighter.max_health.to_bits().hash(hasher);
-    fighter.armor.hash(hasher);
+    fighter.max_health.to_bits().hash(&mut hasher);
+    fighter.armor.hash(&mut hasher);
     for weapon in [&fighter.first_weapon, &fighter.second_weapon] {
-        hash_weapon(weapon, hasher);
+        hash_weapon(weapon, &mut hasher);
     }
-    fighter.has_reaction_enchant.hash(hasher);
-    fighter.crit_dmg_multi.to_bits().hash(hasher);
+    fighter.has_reaction_enchant.hash(&mut hasher);
+    fighter.crit_dmg_multi.to_bits().hash(&mut hasher);
     for value in fighter.resistances.as_array() {
-        value.hash(hasher);
+        value.hash(&mut hasher);
     }
-    fighter.portal_dmg_bonus.to_bits().hash(hasher);
-    fighter.is_companion.hash(hasher);
-    fighter.gladiator_lvl.hash(hasher);
+    fighter.portal_dmg_bonus.to_bits().hash(&mut hasher);
+    fighter.is_companion.hash(&mut hasher);
+    fighter.gladiator_lvl.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn hash_weapon(weapon: &Option<Weapon>, hasher: &mut DefaultHasher) {
@@ -88,17 +82,13 @@ fn hash_weapon(weapon: &Option<Weapon>, hasher: &mut DefaultHasher) {
     }
 }
 
-pub fn fighter_fingerprint(fighter: &Fighter) -> u64 {
-    fighters_fingerprint(std::slice::from_ref(fighter))
-}
-
 pub fn simulate_winrate(
-    own: &[Fighter],
+    own: &Fighter,
     target: &Fighter,
     iterations: u32,
 ) -> u8 {
     let result = simulate_battle(
-        own,
+        std::slice::from_ref(own),
         std::slice::from_ref(target),
         iterations.max(1),
         true,
@@ -148,8 +138,7 @@ mod tests {
     #[test]
     fn simulation_returns_a_percentage() {
         let fighter = fighter_from_other_player(&sample_other());
-        let winrate =
-            simulate_winrate(std::slice::from_ref(&fighter), &fighter, 10);
+        let winrate = simulate_winrate(&fighter, &fighter, 10);
         assert!(winrate <= 100);
     }
 }

@@ -49,7 +49,6 @@ pub enum Message {
     },
     LoginNameInputChange(String),
     LoginPWInputChange(String),
-    LoginServerChange(String),
     LoginSFSubmit,
     LoginRegularSubmit,
     LoginViewChanged(LoginType),
@@ -670,10 +669,6 @@ pub fn update(
         }
         Message::LoginPWInputChange(a) => {
             login_state.password = a;
-            login_state.error = None;
-        }
-        Message::LoginServerChange(a) => {
-            login_state.server = a;
             login_state.error = None;
         }
         Message::LoginSFSubmit => {

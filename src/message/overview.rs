@@ -20,11 +20,6 @@ pub enum Message {
     SearchChanged(String),
     SortBy(SortColumn),
     SetHovered { key: RowKey, hovered: bool },
-    OpenSavedConfig {
-        server_id: ServerID,
-        server_url: String,
-        name: String,
-    },
     BatchLogin,
     BatchLogout,
     BatchForget,
@@ -124,19 +119,6 @@ pub fn update(
             } else if state.hovered.as_ref() == Some(&key) {
                 state.hovered = None;
             }
-        }
-        Message::OpenSavedConfig {
-            server_id,
-            server_url,
-            name,
-        } => {
-            state.confirm_batch_forget = false;
-            state.hovered = None;
-            *view = View::SavedConfig {
-                server_id,
-                server_url,
-                name,
-            };
         }
         Message::BatchLogin => {
             if !matches!(view, View::Overview) {

@@ -104,52 +104,6 @@ fn view_options_rows<'a>(
     )
 }
 
-pub fn view_options<'a>(
-    config: &'a Config,
-    server_id: ServerID,
-    name: &'a str,
-) -> Element<'a, Message> {
-    let Some(rows) = view_options_rows(config, server_id, name) else {
-        let empty = container(
-            super::muted_text("This account has no saved configuration.")
-                .size(13),
-        )
-        .padding(14)
-        .style(style::card_style)
-        .width(Length::Fixed(520.0));
-        return container(empty)
-            .width(Length::Fill)
-            .align_x(Horizontal::Center)
-            .into();
-    };
-
-    let header = container(
-        row!(text("Configuration").size(14))
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
-    )
-    .padding([10, 14])
-    .style(style::table_header_style)
-    .width(Length::Fill);
-
-    let card = container(
-        column![
-            header,
-            rule::horizontal(1).style(style::separator_style),
-            rows,
-        ]
-        .width(Length::Fill),
-    )
-    .style(style::card_style)
-    .width(Length::Fixed(520.0));
-
-    container(card)
-        .width(Length::Fill)
-        .align_x(Horizontal::Center)
-        .into()
-}
-
 pub(super) fn account_config_modal_content<'a>(
     config: &'a Config,
     server_id: ServerID,

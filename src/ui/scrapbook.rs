@@ -11,7 +11,7 @@ use iced_fonts::lucide;
 use num_format::ToFormattedString;
 
 use super::{
-    account_page_message, class_cell, help_icon, muted_text,
+    account_page_message, class_cell, fixed_cell, help_icon, muted_text,
     remaining_minutes, stat_row, style, table_action_button,
     table_header_label, tip,
 };
@@ -22,16 +22,6 @@ use crate::{
     player::{AccountInfo, AccountStatus, WinrateState},
     server::ServerInfo,
 };
-
-fn centered_cell<'a>(
-    width: f32,
-    content: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    container(content)
-        .width(Length::Fixed(width))
-        .align_x(Horizontal::Center)
-        .into()
-}
 
 pub fn view_scrapbook<'a>(
     server: &'a ServerInfo,
@@ -243,30 +233,30 @@ pub fn view_scrapbook<'a>(
     } else {
         let header = container(
             row!(
-                centered_cell(40.0, table_header_label("")),
-                centered_cell(
+                fixed_cell(40.0, table_header_label("")),
+                fixed_cell(
                     38.0,
                     tip(table_header_label("Class"), "Character class"),
                 ),
-                centered_cell(
+                fixed_cell(
                     54.0,
                     tip(
                         table_header_label("Missing"),
                         "Scrapbook items this target is missing",
                     ),
                 ),
-                centered_cell(
+                fixed_cell(
                     48.0,
                     tip(table_header_label("Level"), "Character level"),
                 ),
-                centered_cell(
+                fixed_cell(
                     78.0,
                     tip(
                         table_header_label("Attributes"),
                         "Total attributes of the target",
                     ),
                 ),
-                centered_cell(
+                fixed_cell(
                     60.0,
                     tip(
                         table_header_label("Winrate"),
@@ -315,7 +305,7 @@ pub fn view_scrapbook<'a>(
                 .unwrap_or_else(|| "???".to_string());
             let winrate_cell: Element<'a, Message> =
                 match si.winrates.get(&target.info.uid) {
-                    Some(WinrateState::Ready(value)) => centered_cell(
+                    Some(WinrateState::Ready(value)) => fixed_cell(
                         60.0,
                         tip(
                             text(format!("{value}%")).size(12),
@@ -327,7 +317,7 @@ pub fn view_scrapbook<'a>(
                             ),
                         ),
                     ),
-                    Some(WinrateState::Pending) => centered_cell(
+                    Some(WinrateState::Pending) => fixed_cell(
                         60.0,
                         tip(
                             lucide::loader_circle().size(13.0).style(
@@ -350,7 +340,7 @@ pub fn view_scrapbook<'a>(
                         } else {
                             "Winrate not simulated yet."
                         };
-                        centered_cell(
+                        fixed_cell(
                             60.0,
                             tip(muted_text("—").size(12), hint),
                         )
@@ -359,17 +349,17 @@ pub fn view_scrapbook<'a>(
             body = body.push(
                 container(
                     row!(
-                        centered_cell(40.0, attack),
+                        fixed_cell(40.0, attack),
                         class_cell(target.info.class, images, 38.0),
-                        centered_cell(
+                        fixed_cell(
                             54.0,
                             text(target.missing.to_string()).size(12),
                         ),
-                        centered_cell(
+                        fixed_cell(
                             48.0,
                             text(target.info.level.to_string()).size(12),
                         ),
-                        centered_cell(78.0, text(attributes).size(12)),
+                        fixed_cell(78.0, text(attributes).size(12)),
                         winrate_cell,
                         container(text(&target.info.name).size(12))
                             .width(Length::Fill),

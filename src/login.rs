@@ -162,10 +162,6 @@ impl LoginState {
         self.next_attempt += 1;
         AttemptID(self.next_attempt)
     }
-
-    pub fn modal_login_pending(&self) -> bool {
-        self.add_account_attempt.is_some() || !self.import_attempts.is_empty()
-    }
 }
 
 impl LoginState {
