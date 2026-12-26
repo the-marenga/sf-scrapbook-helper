@@ -87,4 +87,25 @@ impl Servers {
     pub fn get_mut(&mut self, id: &ServerID) -> Option<&mut ServerInfo> {
         self.0.get_mut(id)
     }
+
+    /// Find an active account on `server_id` matching `name` (trimmed,
+    /// case-insensitive).
+    pub fn find_account_by_name(
+        &self,
+        server_id: &ServerID,
+        name: &str,
+    ) -> Option<AccountIdent> {
+        let name = name.trim();
+        self.0
+            .get(server_id)?
+            .accounts
+            .values()
+            .find_map(|account| {
+                account
+                    .name
+                    .trim()
+                    .eq_ignore_ascii_case(name)
+                    .then_some(account.ident)
+            })
+    }
 }
