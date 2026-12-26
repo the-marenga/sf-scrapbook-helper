@@ -451,6 +451,24 @@ impl App {
             self.runtime_key.clone(),
             backend::runtime_stream,
         ));
+        subs.push(iced::keyboard::listen().filter_map(|event| match event {
+            iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(
+                    iced::keyboard::key::Named::Tab,
+                ),
+                modifiers,
+                ..
+            } if modifiers.shift() => Some(Message::System(
+                SystemMessage::FocusPrevious,
+            )),
+            iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(
+                    iced::keyboard::key::Named::Tab,
+                ),
+                ..
+            } => Some(Message::System(SystemMessage::FocusNext)),
+            _ => None,
+        }));
 
         Subscription::batch(subs)
     }

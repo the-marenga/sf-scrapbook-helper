@@ -10,6 +10,8 @@ pub enum Message {
     ClassImagesLoaded(Vec<ClassIconData>),
     UpdateResult(bool),
     OpenLink(String),
+    FocusNext,
+    FocusPrevious,
 }
 
 pub fn update(
@@ -28,6 +30,12 @@ pub fn update(
         }
         Message::OpenLink(url) => {
             _ = open::that(url);
+        }
+        Message::FocusNext => {
+            return iced::widget::operation::focus_next::<AppMessage>();
+        }
+        Message::FocusPrevious => {
+            return iced::widget::operation::focus_previous::<AppMessage>();
         }
     }
     Task::none()
