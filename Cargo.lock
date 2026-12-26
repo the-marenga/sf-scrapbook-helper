@@ -3413,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "sf-scrapbook-helper"
-version = "0.2.10"
+version = "0.3.0"
 dependencies = [
  "ahash",
  "anyhow",
