@@ -2,6 +2,7 @@ pub mod app;
 pub mod core;
 pub mod features;
 pub mod i18n;
+mod logging;
 pub mod model;
 pub mod persist;
 pub mod runtime;
@@ -27,10 +28,6 @@ pub use core::summary::CrawlView;
 
 pub use app::{AccountPage, App, ClassIconData, ClassImages, Message, View};
 use log::info;
-use log4rs::append::console::{ConsoleAppender, Target};
-use log4rs::append::file::FileAppender;
-use log4rs::config::{Appender, Logger, Root};
-use log4rs::encode::pattern::PatternEncoder;
 pub use model::ids::{AccountID, AccountIdent, AttemptID, QueID, ServerID};
 use model::player::{AccountInfo, AccountStatus, PlayerAuth};
 pub use model::server::get_server_code;
@@ -39,8 +36,7 @@ pub use persist::{backup, config};
 pub const PER_PAGE: usize = 51;
 
 pub fn run() -> iced::Result {
-    let config = get_log_config();
-    log4rs::init_config(config).unwrap();
+    logging::init();
     info!("Starting up");
 
     let settings = iced::Settings {
@@ -73,63 +69,6 @@ pub fn run() -> iced::Result {
         .window(window)
         .font(iced_aw::ICED_AW_FONT_BYTES)
         .run()
-}
-
-#[derive(Debug)]
-struct IgnoreUpdateIgnored;
-
-impl log4rs::filter::Filter for IgnoreUpdateIgnored {
-    fn filter(&self, record: &log::Record<'_>) -> log4rs::filter::Response {
-        if record.level() == log::Level::Warn
-            && record.args().to_string().contains("Update ignored")
-        {
-            log4rs::filter::Response::Reject
-        } else {
-            log4rs::filter::Response::Neutral
-        }
-    }
-}
-
-fn get_log_config() -> log4rs::Config {
-    let pattern = PatternEncoder::new(
-        "{d(%Y-%m-%d %H:%M:%S)} | {({l}):5.5} | {M}:{L} | {m}{n}",
-    );
-    let stderr = ConsoleAppender::builder()
-        .target(Target::Stderr)
-        .encoder(Box::new(pattern.clone()))
-        .build();
-
-    let logfile = FileAppender::builder()
-        .encoder(Box::new(pattern.clone()))
-        .build("helper.log")
-        .unwrap();
-
-    let logger = log4rs::Config::builder()
-        .appender(
-            Appender::builder()
-                .filter(Box::new(IgnoreUpdateIgnored))
-                .build("logfile", Box::new(logfile)),
-        )
-        .appender(
-            Appender::builder()
-                .filter(Box::new(IgnoreUpdateIgnored))
-                .build("stderr", Box::new(stderr)),
-        );
-    let root = Root::builder().appender("stderr");
-
-    logger
-        .logger(
-            Logger::builder()
-                .appender("logfile")
-                .build("sf_scrapbook_helper", log::LevelFilter::Debug),
-        )
-        .logger(
-            Logger::builder()
-                .appender("logfile")
-                .build("sf_api", log::LevelFilter::Warn),
-        )
-        .build(root.build(log::LevelFilter::Error))
-        .unwrap()
 }
 
 #[cfg(test)]
