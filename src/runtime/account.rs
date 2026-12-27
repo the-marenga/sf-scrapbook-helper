@@ -90,7 +90,7 @@ pub struct AccountInit {
     pub name: String,
     pub auth: PlayerAuth,
     pub session: Session,
-    pub gs: GameState,
+    pub gs: Box<GameState>,
     pub config: CharacterConfig,
     pub auto_poll: bool,
     pub crawl_active: bool,
@@ -255,7 +255,7 @@ struct AccountActor {
     name: String,
     auth: PlayerAuth,
     session: Session,
-    gs: GameState,
+    gs: Box<GameState>,
     status: AccountStatus,
     scrapbook_info: Option<RuntimeScrapbook>,
     underworld_info: Option<RuntimeUnderworld>,
@@ -713,7 +713,7 @@ impl AccountActor {
         let mut attempt: u64 = 0;
         loop {
             let new_gs = match self.session.login().await {
-                Ok(resp) => GameState::new(resp).ok(),
+                Ok(resp) => GameState::new_boxed(resp).ok(),
                 Err(_) => None,
             };
             let Some(new_gs) = new_gs else {
