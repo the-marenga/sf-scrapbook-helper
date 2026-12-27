@@ -15,7 +15,7 @@ The HoF is initially fetched from a recent snapshot of the server. If you want a
 
 Download for your platform:
 
-[![Download for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-windows-x64.zip)
+[![Download for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078D4?style=for-the-badge&logo=data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI+PHBhdGggZmlsbD0iI2ZmZiIgZD0iTTAgMy40NDlMOS43NSAyLjF2OS40NTFIMG0xMC45NDktOS42MDJMMjQgMHYxMS40SDEwLjk0OU0wIDEyLjZoOS43NXY5LjQ1MUwwIDIwLjY5OU0xMC45NDkgMTIuNkgyNFYyNGwtMTIuOS0xLjgwMSIvPjwvc3ZnPg==)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-windows-x64.zip)
 
 [![Download for Linux x64](https://img.shields.io/badge/Download-Linux%20x64-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-linux-x64.tar.gz)
 
