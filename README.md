@@ -13,9 +13,15 @@ The HoF will initially be fetched from a recent snapshot of the server. If you w
 
 ### Prebuilt binary
 
-<a href="https://github.com/the-marenga/sf-scrapbook-helper/releases/latest">
-  <img src="https://img.shields.io/badge/Download-Latest%20Release-2ea44f?style=for-the-badge&logo=github&logoColor=white" alt="Download latest release">
-</a>
+Download for your platform:
+
+[![Download for Windows x64](https://img.shields.io/badge/Download-Windows%20x64-0078D4?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-windows-x64.zip)
+
+[![Download for Linux x64](https://img.shields.io/badge/Download-Linux%20x64-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-linux-x64.tar.gz)
+
+[![Download for macOS Apple Silicon](https://img.shields.io/badge/Download-macOS%20Apple%20Silicon-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-macos-arm64.zip)
+
+[![Download for macOS Intel](https://img.shields.io/badge/Download-macOS%20Intel-000000?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest/download/sf-scrapbook-helper-macos-x64.zip)
 
 Extract the archive and run the binary.
 

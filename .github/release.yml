@@ -1,0 +1,18 @@
+changelog:
+  categories:
+    - title: Features
+      labels:
+        - enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Dependencies
+      labels:
+        - dependencies
+    - title: CI & Tooling
+      labels:
+        - github_actions
+        - documentation
+    - title: Other Changes
+      labels:
+        - "*"

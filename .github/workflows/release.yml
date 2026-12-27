@@ -20,21 +20,25 @@ jobs:
         include:
           - target: x86_64-pc-windows-msvc
             archive: zip
+            asset: sf-scrapbook-helper-windows-x64.zip
             os: windows-latest
             exe_name: sf-scrapbook-helper.exe
             rustflags: "-D warnings -C target-feature=+crt-static"
           - target: x86_64-unknown-linux-gnu
             archive: tar.gz
+            asset: sf-scrapbook-helper-linux-x64.tar.gz
             os: ubuntu-latest
             exe_name: sf-scrapbook-helper
             rustflags: "-D warnings"
           - target: x86_64-apple-darwin
             archive: zip
+            asset: sf-scrapbook-helper-macos-x64.zip
             os: macos-latest
             exe_name: sf-scrapbook-helper
             rustflags: "-D warnings"
           - target: aarch64-apple-darwin
             archive: zip
+            asset: sf-scrapbook-helper-macos-arm64.zip
             os: macos-latest
             exe_name: sf-scrapbook-helper
             rustflags: "-D warnings"
@@ -60,7 +64,7 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          artifact="sf-scrapbook-helper_${TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          artifact="${{ matrix.asset }}"
           cd "target/${{ matrix.target }}/release"
           if [ "${{ matrix.archive }}" = "tar.gz" ]; then
             tar -czf "$GITHUB_WORKSPACE/dist/$artifact" "${{ matrix.exe_name }}"
@@ -72,12 +76,37 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $artifact = "sf-scrapbook-helper_${env:TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          $artifact = "${{ matrix.asset }}"
           Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.exe_name }}" -DestinationPath "dist/$artifact"
       - name: Upload to release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          artifact="sf-scrapbook-helper_${TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          artifact="${{ matrix.asset }}"
           gh release upload "$TAG_NAME" "dist/$artifact" --clobber
+
+  release-notes:
+    name: Prepend download links to release notes
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update release body
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          body=$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+          # Drop any previously prepended downloads block so reruns stay idempotent.
+          cleaned=$(printf '%s\n' "$body" | awk '
+            /<!-- downloads:start -->/ { skip=1; next }
+            /<!-- downloads:end -->/ { skip=0; next }
+            !skip
+          ')
+          {
+            cat .github/release-notes/downloads.md
+            printf '\n'
+            printf '%s\n' "$cleaned"
+          } > notes.md
+          gh release edit "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
