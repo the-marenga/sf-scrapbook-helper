@@ -1,13 +1,13 @@
 # <img src="https://github.com/the-marenga/sf-scrapbook-helper/assets/107524538/e7bb7198-8f3f-434b-af4b-060269977d33" width="75" alt="Logo">  S&F Scrapbook Helper
 ![Build Status](https://img.shields.io/github/actions/workflow/status/the-marenga/sf-scrapbook-helper/rust.yml?branch=main)  [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) [![Github All Releases](https://img.shields.io/github/downloads/the-marenga/sf-scrapbook-helper/total?logo=github)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest) [<img src='https://storage.ko-fi.com/cdn/kofi3.png?v=3' height='20'>](https://ko-fi.com/J3J0ULD4J)
 
-Find the players with the most items, that you have not yet collected. You can either attack the best players manually (which might cost a mushroom), or click the automate button to battle the best character as soon as it is free.
-
-Supports multiple normal, SF, Google and Steam accounts simultaneously.
-
-The HoF will initially be fetched from a recent snapshot of the server. If you want a more recent version, you can crawl the server data yourself via the buttons on the left side. If you want to pause the progress, you can store this crawling progress to disk and restore it at a later date.
+Find players wearing items you haven't collected yet. Attack the best target manually (which may cost a mushroom), or enable auto-battle to attack automatically whenever your arena fight is free. Supports multiple normal, SF, Google and Steam accounts simultaneously.
 
 <img width="912" alt="Scrapbook view for a character, showing targets and filters" src="assets/account_view.png">
+
+## Hall of Fame Data
+
+The HoF is initially fetched from a recent snapshot of the server. If you want a more recent version, you can crawl the server data yourself via the gear icon in the top-left corner. From there, you may clear the existing data, which will start re-crawling the server. You can also filter which players to crawl from that interface. Note that the S&F servers limit crawling to 200 req/min, so crawling an entire server might take a while.
 
 ## Install
 
