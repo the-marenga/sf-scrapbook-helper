@@ -191,10 +191,10 @@ pub enum ImportUnavailable {
 }
 
 impl ImportUnavailable {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            Self::Active => "Already active",
-            Self::Configured => "Already added",
+            Self::Active => crate::t!("login-already-active"),
+            Self::Configured => crate::t!("login-already-added"),
         }
     }
 }
@@ -383,7 +383,7 @@ pub fn prepare_login(
 ) -> Option<LoginTarget> {
     let server = server.trim();
     let Some(connection) = ServerConnection::new(server) else {
-        login_state.error = Some("Invalid Server URL".to_string());
+        login_state.error = Some(crate::t!("login-error-invalid-server"));
         return None;
     };
     let server_ident = ServerIdent::new(server);
@@ -614,7 +614,7 @@ fn start_server_fetch(login_state: &mut LoginState) -> Task<AppMessage> {
                     });
                     options.dedup_by(|a, b| a.url == b.url);
                     if options.is_empty() {
-                        Err("No servers returned".to_string())
+                        Err(crate::t!("login-error-no-servers"))
                     } else {
                         Ok(options)
                     }
@@ -754,7 +754,7 @@ fn register_account(
 ) -> Result<(), String> {
     let server_ident = ServerIdent::new(server_url);
     let Some(connection) = ServerConnection::new(&server_ident.url) else {
-        return Err("Failed to register account".to_string());
+        return Err(crate::t!("login-error-register-failed"));
     };
     let server = servers.get_or_insert_default(server_ident, connection);
     let duplicate = server.accounts.iter().any(|(account_id, account)| {
@@ -917,7 +917,7 @@ impl App {
                     });
                 } else {
                     login_state.error =
-                        Some("Login already in progress".to_string());
+                        Some(crate::t!("login-error-in-progress"));
                 }
             }
             LoginMsg::ToggleImportEntry { id, selected } => {
@@ -1114,7 +1114,7 @@ impl App {
                 let name = login_state.name.trim().to_string();
                 if name.is_empty() || login_state.password.is_empty() {
                     login_state.error =
-                        Some("Enter username and password".to_string());
+                        Some(crate::t!("login-error-credentials"));
                     return Task::none();
                 }
                 login_state.error = None;
@@ -1133,7 +1133,7 @@ impl App {
                         Some(ModalAttempt::Sf { id: attempt, name });
                 } else {
                     login_state.error =
-                        Some("Login already in progress".to_string());
+                        Some(crate::t!("login-error-in-progress"));
                 }
             }
             LoginMsg::LoginRegularSubmit => {
@@ -1147,15 +1147,17 @@ impl App {
                 let password = login_state.password.clone();
                 if username.is_empty() || password.is_empty() {
                     login_state.error =
-                        Some("Enter username and password".to_string());
+                        Some(crate::t!("login-error-credentials"));
                     return Task::none();
                 }
                 if server.is_empty() {
-                    login_state.error = Some("Select a server".to_string());
+                    login_state.error =
+                        Some(crate::t!("login-error-select-server"));
                     return Task::none();
                 }
                 if ServerConnection::new(&server).is_none() {
-                    login_state.error = Some("Invalid Server URL".to_string());
+                    login_state.error =
+                        Some(crate::t!("login-error-invalid-server"));
                     return Task::none();
                 }
                 let server_ident = ServerIdent::new(&server);
@@ -1165,7 +1167,7 @@ impl App {
                     entry.accounts.values().any(|acc| acc.name == name)
                 }) {
                     login_state.error =
-                        Some("Account is already added".to_string());
+                        Some(crate::t!("login-error-already-added"));
                     return Task::none();
                 }
                 let pw_hash = PWHash::new(&password);
@@ -1826,7 +1828,7 @@ fn import_entry_line<'a>(
                 .size(14.0)
                 .style(style::success_text_style),
             text(name).size(12).style(style::muted_text_style),
-            muted_text(format!("{code} · Added")).size(11),
+            muted_text(crate::t!("login-import-added", code = code)).size(11),
         )
     } else if let Some(reason) = selection.unavailable.get(&entry.id) {
         import_line(
@@ -1840,7 +1842,8 @@ fn import_entry_line<'a>(
         import_line(
             lucide::loader().size(14.0),
             text(name).size(12),
-            muted_text(format!("{code} · Logging in...")).size(11),
+            muted_text(crate::t!("login-import-logging-in", code = code))
+                .size(11),
         )
     } else if let Some(error) = selection.errors.get(&entry.id) {
         column!(
@@ -1855,7 +1858,7 @@ fn import_entry_line<'a>(
             .spacing(8)
             .align_y(Alignment::Center)
             .width(Length::Fill),
-            text(format!("Failed: {error}"))
+            text(crate::t!("login-import-failed", error = error.clone()))
                 .size(11)
                 .style(style::danger_text_style),
         )
@@ -1895,11 +1898,9 @@ fn import_selection_modal<'a>(
     });
 
     let body: Element<'a, Message> = if sorted.is_empty() {
-        container(
-            muted_text("No accounts were found for this account.").size(12),
-        )
-        .width(Length::Fill)
-        .into()
+        container(muted_text(crate::t!("login-import-none-found")).size(12))
+            .width(Length::Fill)
+            .into()
     } else {
         let mut list = column!().width(Length::Fill);
         for (index, entry) in sorted.iter().enumerate() {
@@ -1932,7 +1933,8 @@ fn import_selection_modal<'a>(
             && selectable
                 .iter()
                 .all(|entry| selection.selected.contains(&entry.id));
-        let mut select_all = checkbox(all_selected).label("Select all");
+        let mut select_all =
+            checkbox(all_selected).label(crate::t!("login-import-select-all"));
         if available_count > 0 {
             select_all = select_all.on_toggle(|value| {
                 Message::Login(LoginMessage::SetAllImportEntries {
@@ -1944,22 +1946,25 @@ fn import_selection_modal<'a>(
         let height = (sorted.len().clamp(1, 7) as f32) * 33.0
             + failed_count as f32 * 16.0;
         let mut summary = row!(
-            text(format!(
-                "{total} account{} found",
-                if total == 1 { "" } else { "s" }
-            ))
-            .size(12),
+            text(crate::t!("login-import-found", count = total)).size(12),
             space::horizontal(),
-            muted_text(format!("{selected_count} selected")).size(11),
+            muted_text(crate::t!(
+                "login-import-selected",
+                count = selected_count
+            ))
+            .size(11),
         )
         .spacing(8)
         .align_y(Alignment::Center)
         .width(Length::Fill);
         if failed_count > 0 {
             summary = summary.push(
-                text(format!("{failed_count} failed"))
-                    .size(11)
-                    .style(style::danger_text_style),
+                text(crate::t!(
+                    "login-import-failed-count",
+                    count = failed_count
+                ))
+                .size(11)
+                .style(style::danger_text_style),
             );
         }
         summary = summary.push(select_all);
@@ -1979,25 +1984,26 @@ fn import_selection_modal<'a>(
     };
 
     let back = button(
-        row!(lucide::arrow_left().size(14.0), text("Back"))
-            .spacing(4)
-            .align_y(Alignment::Center),
+        row!(
+            lucide::arrow_left().size(14.0),
+            text(crate::t!("common-back"))
+        )
+        .spacing(4)
+        .align_y(Alignment::Center),
     )
     .padding([4, 10])
     .style(style::toolbar_button_style)
     .on_press(Message::Login(LoginMessage::BackToLogin));
     let cancel = modal_button(
-        "Cancel",
+        crate::t!("common-cancel"),
         style::toolbar_button_style,
         Message::Login(LoginMessage::CloseAddAccount),
     );
     let pending_count = selection.pending.len();
     let add_label = if pending_count > 0 {
-        format!("Adding {pending_count}...")
-    } else if selected_count == 1 {
-        "Add 1 account".to_string()
+        crate::t!("login-import-adding", count = pending_count)
     } else {
-        format!("Add {selected_count} accounts")
+        crate::t!("login-import-add", count = selected_count)
     };
     let add = modal_primary_button(
         add_label,
@@ -2013,9 +2019,7 @@ fn login_entry_modal<'a>(
     login_state: &'a LoginState,
 ) -> (Element<'a, Message>, Element<'a, Message>) {
     let logging_in = login_state.add_account_attempt.is_some();
-    let tab = |kind: LoginType,
-               label: &'static str|
-     -> Element<'static, Message> {
+    let tab = |kind: LoginType, label: String| -> Element<'static, Message> {
         let tab = button(text(label).size(12))
             .padding([4, 10])
             .style(active_toolbar_button_style(kind == login_state.login_typ));
@@ -2027,10 +2031,10 @@ fn login_entry_modal<'a>(
         }
     };
     let tabs = row!(
-        tab(LoginType::SFAccount, "S&F Account"),
-        tab(LoginType::Regular, "Regular"),
-        tab(LoginType::Steam, "Steam"),
-        tab(LoginType::Google, "Google"),
+        tab(LoginType::SFAccount, crate::t!("login-tab-sf")),
+        tab(LoginType::Regular, crate::t!("login-tab-regular")),
+        tab(LoginType::Steam, crate::t!("login-tab-steam")),
+        tab(LoginType::Google, crate::t!("login-tab-google")),
     )
     .spacing(6)
     .align_y(Alignment::Center)
@@ -2049,8 +2053,8 @@ fn login_entry_modal<'a>(
     });
 
     let input_style = style::search_input_style;
-    let login_input = |placeholder: &'static str, value: &'a str| {
-        text_input(placeholder, value)
+    let login_input = |placeholder: String, value: &'a str| {
+        text_input(&placeholder, value)
             .id(ADD_ACCOUNT_USERNAME_ID)
             .on_input(|value| {
                 Message::Login(LoginMessage::LoginNameInputChange(value))
@@ -2061,25 +2065,28 @@ fn login_entry_modal<'a>(
             .width(Length::Fill)
     };
     let password_input = |on_submit: LoginMessage| {
-        text_input("Password", &login_state.password)
-            .on_input(|value| {
-                Message::Login(LoginMessage::LoginPWInputChange(value))
-            })
-            .on_submit(Message::Login(on_submit))
-            .secure(true)
-            .padding([7, 10])
-            .size(12)
-            .style(input_style)
-            .width(Length::Fill)
+        text_input(
+            &crate::t!("login-password-placeholder"),
+            &login_state.password,
+        )
+        .on_input(|value| {
+            Message::Login(LoginMessage::LoginPWInputChange(value))
+        })
+        .on_submit(Message::Login(on_submit))
+        .secure(true)
+        .padding([7, 10])
+        .size(12)
+        .style(input_style)
+        .width(Length::Fill)
     };
 
     let content: Element<'a, Message> = match login_state.login_typ {
         LoginType::SFAccount => {
             let saved = saved_sf_accounts(config);
             let placeholder = if saved.is_empty() {
-                "No saved S&F accounts"
+                crate::t!("login-no-saved-sf")
             } else {
-                "Select saved S&F account..."
+                crate::t!("login-select-saved-sf")
             };
             let picker =
                 pick_list(saved, login_state.selected_sf.clone(), |name| {
@@ -2088,8 +2095,8 @@ fn login_entry_modal<'a>(
                 .placeholder(placeholder)
                 .width(Length::Fill);
             let mut sf = column!(
-                header_label("Log in with username"),
-                login_input("S&F username", &login_state.name),
+                header_label(crate::t!("login-login-with-username")),
+                login_input(crate::t!("login-sf-username"), &login_state.name),
                 password_input(LoginMessage::LoginSFSubmit),
             )
             .spacing(8)
@@ -2100,7 +2107,7 @@ fn login_entry_modal<'a>(
                         rule::horizontal(1).style(style::separator_style)
                     )
                     .width(Length::Fill),
-                    muted_text("or").size(11),
+                    muted_text(crate::t!("login-or")).size(11),
                     container(
                         rule::horizontal(1).style(style::separator_style)
                     )
@@ -2110,9 +2117,14 @@ fn login_entry_modal<'a>(
                 .align_y(Alignment::Center)
                 .width(Length::Fill),
             );
-            sf = sf.push(header_label("Saved accounts")).push(picker);
+            sf = sf
+                .push(header_label(crate::t!("login-saved-accounts")))
+                .push(picker);
             if let Some(name) = sf_loading_name(login_state) {
-                sf = sf.push(loader_row(format!("Logging in as {name}...")));
+                sf = sf.push(loader_row(crate::t!(
+                    "login-logging-in-as",
+                    name = name
+                )));
             }
             sf.into()
         }
@@ -2131,7 +2143,7 @@ fn login_entry_modal<'a>(
                     .cloned();
                 combo_box(
                     &login_state.server_combo,
-                    "Search servers...",
+                    &crate::t!("login-search-servers"),
                     selected.as_ref(),
                     |option: ServerOption| {
                         Message::Login(LoginMessage::SelectServer(option.url))
@@ -2144,17 +2156,20 @@ fn login_entry_modal<'a>(
                 .menu_height(Length::Fixed(220.0))
                 .into()
             } else if login_state.server_list_loading {
-                loader_row("Loading servers...")
+                loader_row(crate::t!("login-loading-servers"))
             } else {
                 let retry = || {
-                    button(text("Retry").size(12))
+                    button(text(crate::t!("common-retry")).size(12))
                         .padding([4, 10])
                         .style(style::toolbar_button_style)
                         .on_press(Message::Login(LoginMessage::LoadServers))
                 };
                 if let Some(error) = &login_state.server_list_error {
                     column!(
-                        error_row(format!("Could not load servers: {error}")),
+                        error_row(crate::t!(
+                            "login-could-not-load-servers",
+                            error = error.clone()
+                        )),
                         retry(),
                     )
                     .spacing(6)
@@ -2162,7 +2177,8 @@ fn login_entry_modal<'a>(
                     .into()
                 } else {
                     row!(
-                        muted_text("No servers available.").size(12),
+                        muted_text(crate::t!("login-no-servers-available"))
+                            .size(12),
                         space::horizontal(),
                         retry(),
                     )
@@ -2173,9 +2189,9 @@ fn login_entry_modal<'a>(
                 }
             };
             let mut regular = column!(
-                login_input("Username", &login_state.name),
+                login_input(crate::t!("login-username"), &login_state.name),
                 password_input(LoginMessage::LoginRegularSubmit),
-                header_label("Server"),
+                header_label(crate::t!("login-server")),
                 server_picker,
             )
             .spacing(8)
@@ -2184,9 +2200,9 @@ fn login_entry_modal<'a>(
                 login_state.add_account_attempt,
                 Some(ModalAttempt::Regular { .. })
             ) {
-                regular = regular.push(loader_row(format!(
-                    "Logging in as {}...",
-                    login_state.name
+                regular = regular.push(loader_row(crate::t!(
+                    "login-logging-in-as",
+                    name = login_state.name.clone()
                 )));
             }
             regular.into()
@@ -2198,35 +2214,34 @@ fn login_entry_modal<'a>(
             };
             match status {
                 SSOStatus::Waiting { .. } => column!(
-                    text(format!(
-                        "Sign in through {provider} in your browser."
+                    text(crate::t!(
+                        "login-sign-in-browser",
+                        provider = provider
                     ))
                     .size(12),
-                    muted_text(
-                        "This step finishes automatically once authorization \
-                         completes."
-                    )
-                    .size(11),
+                    muted_text(crate::t!("login-sso-auto-finish")).size(11),
                 )
                 .spacing(4)
                 .width(Length::Fill)
                 .into(),
-                SSOStatus::Initializing => {
-                    loader_row(format!("Preparing {provider} login..."))
-                }
+                SSOStatus::Initializing => loader_row(crate::t!(
+                    "login-preparing-sso",
+                    provider = provider
+                )),
                 SSOStatus::Failed { error } => column!(
-                    error_row(format!("{provider} login failed")),
+                    error_row(crate::t!(
+                        "login-sso-failed",
+                        provider = provider
+                    )),
                     muted_text(error.clone()).size(11),
                 )
                 .spacing(4)
                 .width(Length::Fill)
                 .into(),
                 SSOStatus::Authenticated => column!(
-                    text(format!("Signed in through {provider}.")).size(12),
-                    muted_text(
-                        "Open the account list to choose characters to import."
-                    )
-                    .size(11),
+                    text(crate::t!("login-signed-in", provider = provider))
+                        .size(12),
+                    muted_text(crate::t!("login-sso-open-list")).size(11),
                 )
                 .spacing(4)
                 .width(Length::Fill)
@@ -2242,7 +2257,7 @@ fn login_entry_modal<'a>(
     body_col = body_col.push(content);
 
     let cancel = modal_button(
-        "Cancel",
+        crate::t!("common-cancel"),
         style::toolbar_button_style,
         Message::Login(LoginMessage::CloseAddAccount),
     );
@@ -2250,9 +2265,9 @@ fn login_entry_modal<'a>(
         && !login_state.name.trim().is_empty()
         && !login_state.password.is_empty();
     let login_label = if logging_in {
-        "Logging in..."
+        crate::t!("login-logging-in")
     } else {
-        "Log in"
+        crate::t!("login-log-in")
     };
     let action: Element<'a, Message> = match login_state.login_typ {
         LoginType::SFAccount => modal_primary_button(
@@ -2275,18 +2290,20 @@ fn login_entry_modal<'a>(
             let retry = Message::Login(LoginMessage::SSORetry { provider });
             match status {
                 SSOStatus::Waiting { url } => modal_primary_button(
-                    "Open login page",
+                    crate::t!("login-open-login-page"),
                     true,
                     Message::System(SystemMessage::OpenLink(url.clone())),
                 ),
-                SSOStatus::Initializing => {
-                    modal_primary_button("Waiting...", false, retry)
-                }
+                SSOStatus::Initializing => modal_primary_button(
+                    crate::t!("login-waiting"),
+                    false,
+                    retry,
+                ),
                 SSOStatus::Failed { .. } => {
-                    modal_primary_button("Retry", true, retry)
+                    modal_primary_button(crate::t!("common-retry"), true, retry)
                 }
                 SSOStatus::Authenticated => modal_primary_button(
-                    "View accounts",
+                    crate::t!("login-view-accounts"),
                     true,
                     Message::Login(LoginMessage::LoginViewChanged(
                         login_state.login_typ,
@@ -2308,7 +2325,7 @@ pub(crate) fn add_account_modal_content<'a>(
             let (body, footer) = import_selection_modal(login_state, selection);
             (
                 row!(
-                    text("Import Accounts").size(14),
+                    text(crate::t!("login-import-title")).size(14),
                     space::horizontal(),
                     muted_text(selection.sso_name.clone()).size(12),
                 )
@@ -2321,7 +2338,7 @@ pub(crate) fn add_account_modal_content<'a>(
         } else {
             let (body, footer) = login_entry_modal(config, login_state);
             (
-                row!(text("Add Account").size(14))
+                row!(text(crate::t!("login-add-account-title")).size(14))
                     .spacing(10)
                     .align_y(Alignment::Center)
                     .width(Length::Fill),

@@ -53,11 +53,10 @@ impl CrawlingOrder {
 impl ToString for CrawlingOrder {
     fn to_string(&self) -> String {
         match self {
-            CrawlingOrder::Random => "Random",
-            CrawlingOrder::TopDown => "Top Down",
-            CrawlingOrder::BottomUp => "Bottom Up",
+            CrawlingOrder::Random => crate::t!("crawling-order-random"),
+            CrawlingOrder::TopDown => crate::t!("crawling-order-top-down"),
+            CrawlingOrder::BottomUp => crate::t!("crawling-order-bottom-up"),
         }
-        .to_string()
     }
 }
 

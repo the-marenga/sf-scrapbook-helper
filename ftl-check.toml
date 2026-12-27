@@ -1,0 +1,28 @@
+base = "en"
+path = "i18n/{locale}/*.ftl"
+locales = ["en", "de", "cs", "fr"]
+
+# Names, loanwords and brand terms that are intentionally identical in some
+# languages (e.g. "SERVER", "Steam", "Druid" in Czech) are not untranslated
+# bugs.
+[allow]
+untranslated = [
+    "app-window-title",
+    "common-accounts",
+    "table-col-name",
+    "class-mage",
+    "class-assassin",
+    "class-berserker",
+    "class-druid",
+    "class-bard",
+    "class-paladin",
+    "account-tab-scrapbook",
+    "account-tab-underworld",
+    "overview-col-status",
+    "overview-col-server",
+    "overview-col-arena",
+    "overview-col-crawl",
+    "login-server",
+    "login-tab-steam",
+    "login-tab-google",
+]

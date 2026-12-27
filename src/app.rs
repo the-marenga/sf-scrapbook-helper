@@ -209,6 +209,7 @@ impl ClassImages {
 impl App {
     pub fn new() -> (Self, Task<Message>) {
         let config = Config::load();
+        crate::i18n::init(config.language.as_deref());
         let (runtime, runtime_key) = crate::runtime::start_runtime(
             config.blacklist_threshold, config.auto_poll,
             config.simulation_iterations,
@@ -322,7 +323,7 @@ impl App {
     }
 
     pub fn title(&self) -> String {
-        format!("Scrapbook Helper v{}", env!("CARGO_PKG_VERSION"))
+        crate::t!("app-window-title", version = env!("CARGO_PKG_VERSION"))
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {

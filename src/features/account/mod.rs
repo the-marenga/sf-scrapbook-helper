@@ -224,9 +224,8 @@ impl App {
 fn account_status_indicator(
     player: &AccountInfo,
 ) -> Option<Element<'static, Message>> {
-    let muted = |content: &'static str| {
-        text(content).size(12).style(style::muted_text_style)
-    };
+    let muted =
+        |content: String| text(content).size(12).style(style::muted_text_style);
     let line = |icon: Element<'static, Message>,
                 label: Element<'static, Message>| {
         row!(icon, label)
@@ -238,16 +237,16 @@ fn account_status_indicator(
         AccountStatus::Idle => None,
         AccountStatus::LoggingIn => Some(line(
             lucide::loader().size(14.0).into(),
-            muted("Logging in").into(),
+            muted(crate::t!("account-status-logging-in")).into(),
         )),
         AccountStatus::LoggingInAgain => Some(line(
             lucide::loader().size(14.0).into(),
-            muted("Logging in again").into(),
+            muted(crate::t!("account-status-logging-in-again")).into(),
         )),
         AccountStatus::Busy(label) => Some(tip(
             line(
                 lucide::loader_circle().size(14.0).into(),
-                muted("Busy").into(),
+                muted(crate::t!("account-status-busy")).into(),
             ),
             label.clone(),
         )),
@@ -257,7 +256,7 @@ fn account_status_indicator(
                     .size(14.0)
                     .style(style::danger_text_style)
                     .into(),
-                text("Error")
+                text(crate::t!("account-status-error"))
                     .size(12)
                     .style(style::danger_text_style)
                     .into(),
@@ -280,7 +279,11 @@ pub(crate) fn view_account<'a>(
     };
 
     let selection = |this_page: AccountPage| -> Element<Message> {
-        button(text(format!("{this_page:?}")).size(12))
+        let label = match this_page {
+            AccountPage::Scrapbook => crate::t!("account-tab-scrapbook"),
+            AccountPage::Underworld => crate::t!("account-tab-underworld"),
+        };
+        button(text(label).size(12))
             .on_press(Message::Account(AccountMessage::ViewSubPage {
                 player: player.ident,
                 page: this_page,
@@ -292,7 +295,7 @@ pub(crate) fn view_account<'a>(
 
     let mut header_row = row!(
         back_button(
-            "Accounts",
+            crate::t!("common-accounts"),
             Message::Overview(OverviewMessage::ViewOverview)
         ),
         text(titlecase::titlecase(&player.name).to_string()).size(18),
@@ -321,7 +324,7 @@ pub(crate) fn view_account<'a>(
                     open: true,
                 }),
             ),
-            "Account configuration",
+            crate::t!("account-config-tooltip"),
         ));
 
     let header = container(header_row).padding([8, 16]).width(Length::Fill);

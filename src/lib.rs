@@ -1,10 +1,24 @@
 pub mod app;
 pub mod core;
 pub mod features;
+pub mod i18n;
 pub mod model;
 pub mod persist;
 pub mod runtime;
 pub mod ui;
+
+/// Translate a Fluent message id, optionally with `name = value` arguments.
+/// Missing ids and arguments are checked at compile time against the `en`
+/// fallback catalog; `ftl-check` checks the other locales in CI.
+#[macro_export]
+macro_rules! t {
+    ($id:literal) => {
+        i18n_embed_fl::fl!(&*$crate::i18n::LOADER, $id)
+    };
+    ($id:literal, $($args:tt)*) => {
+        i18n_embed_fl::fl!(&*$crate::i18n::LOADER, $id, $($args)*)
+    };
+}
 
 pub use core::crawl_queue::*;
 pub use core::hof::{CharacterInfo, HofIndex};

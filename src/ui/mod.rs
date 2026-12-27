@@ -20,12 +20,12 @@ pub(crate) mod widgets;
 use widgets::*;
 
 pub(crate) fn back_button(
-    label: &'static str,
+    label: impl Into<String>,
     message: Message,
 ) -> Element<'static, Message> {
     toolbar_action(
         lucide::arrow_left().size(16.0),
-        text(label),
+        text(label.into()),
         style::toolbar_button_style,
         Some(message),
     )
@@ -38,7 +38,7 @@ pub(crate) fn subview_header<'a>(
     column![
         container(
             row!(
-                back_button("Accounts", back_message),
+                back_button(crate::t!("common-accounts"), back_message),
                 text(title.into()).size(20),
                 space::horizontal(),
                 button(lucide::settings().size(16.0))
@@ -134,17 +134,17 @@ pub fn view<'a>(
     let mut res = column!().height(Length::Fill);
 
     if should_update {
-        let dl_button =  button("Download").on_press(
+        let dl_button = button(text(crate::t!("app-download"))).on_press(
                 Message::System(SystemMessage::OpenLink("https://github.com/the-marenga/sf-scrapbook-helper/releases/latest".to_string()))
             );
 
-        let ignore_button = button("Ignore")
+        let ignore_button = button(text(crate::t!("app-ignore")))
             .on_press(Message::System(SystemMessage::UpdateResult(false)))
             .style(button::danger);
 
         let update_msg = row!(
             space::horizontal(),
-            text("A new Version is available!").size(20),
+            text(crate::t!("app-update-available")).size(20),
             dl_button,
             space::horizontal(),
             ignore_button,

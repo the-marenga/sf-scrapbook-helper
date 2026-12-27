@@ -20,22 +20,24 @@ pub(crate) fn view_options_rows<'a>(
     let input_name = name.to_string();
 
     let login_row = option_row(
-        checkbox(char_config.login).label("Auto-login").on_toggle({
-            let name = input_name.clone();
-            move |nv| {
-                Message::Settings(SettingsMessage::ConfigSetAutoLogin {
-                    name: name.clone(),
-                    server: server_id,
-                    nv,
-                })
-            }
-        }),
-        "Log in automatically when the helper starts.",
+        checkbox(char_config.login)
+            .label(crate::t!("account-option-auto-login"))
+            .on_toggle({
+                let name = input_name.clone();
+                move |nv| {
+                    Message::Settings(SettingsMessage::ConfigSetAutoLogin {
+                        name: name.clone(),
+                        server: server_id,
+                        nv,
+                    })
+                }
+            }),
+        crate::t!("account-option-auto-login-hint"),
     );
 
     let battle_row = option_row(
         checkbox(char_config.auto_battle)
-            .label("Auto-battle")
+            .label(crate::t!("account-option-auto-battle"))
             .on_toggle({
                 let name = input_name.clone();
                 move |nv| {
@@ -46,13 +48,12 @@ pub(crate) fn view_options_rows<'a>(
                     })
                 }
             }),
-        "Enables auto-battle for future logins and immediately while the \
-         account is online.",
+        crate::t!("account-option-auto-battle-hint"),
     );
 
     let lure_row = option_row(
         checkbox(char_config.auto_lure)
-            .label("Auto-lure")
+            .label(crate::t!("account-option-auto-lure"))
             .on_toggle({
                 let name = input_name;
                 move |nv| {
@@ -63,8 +64,7 @@ pub(crate) fn view_options_rows<'a>(
                     })
                 }
             }),
-        "Enables auto-lure for future logins and immediately while the \
-         account is online.",
+        crate::t!("account-option-auto-lure-hint"),
     );
 
     Some(
@@ -87,7 +87,7 @@ pub(crate) fn account_config_modal_content<'a>(
 ) -> Element<'a, Message> {
     let header = modal_header(
         row!(
-            text("Account Configuration").size(14),
+            text(crate::t!("account-config-title")).size(14),
             space::horizontal(),
             muted_text(titlecase::titlecase(name).to_string()).size(12),
         )
@@ -100,12 +100,10 @@ pub(crate) fn account_config_modal_content<'a>(
         if let Some(rows) = view_options_rows(config, server_id, name) {
             rows
         } else {
-            container(
-                muted_text("This account has no saved configuration.").size(12),
-            )
-            .padding([12, 14])
-            .width(Length::Fill)
-            .into()
+            container(muted_text(crate::t!("account-config-empty")).size(12))
+                .padding([12, 14])
+                .width(Length::Fill)
+                .into()
         };
 
     let done =
