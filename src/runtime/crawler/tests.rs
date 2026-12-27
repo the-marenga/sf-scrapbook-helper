@@ -344,7 +344,7 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
     initial_job
         .que
         .lvl_skipped_accounts
-        .insert(5, vec!["low".to_string()]);
+        .insert(50, vec!["eligible".to_string()]);
     let job_hof = initial_job.hof.clone();
     let mut h = start_service(initial_job, transport);
 
@@ -357,12 +357,13 @@ async fn service_applies_typed_commands_and_replaces_hof_on_restore() {
     .await;
     assert_eq!(view.min_level, 20);
 
-    // The re-queued low-level account gets fetched and completes.
+    // The skipped account that now matches the range gets fetched and
+    // completes.
     collect_until_finished(&mut h.events).await;
     {
         let hof = job_hof.read().unwrap();
         assert_eq!(hof.player_info.len(), 1);
-        assert!(hof.player_info.values().any(|c| c.name == "low"));
+        assert!(hof.player_info.values().any(|c| c.name == "eligible"));
     }
 
     // Restore replaces the shared job HOF and emits a full HofReset event.

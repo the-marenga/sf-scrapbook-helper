@@ -259,6 +259,8 @@ impl WorkerQue {
         }
     }
 
+    /// Update the level bounds and re-queue previously skipped accounts that
+    /// now fall within the new range.
     pub fn set_min_max(&mut self, min: u32, max: u32) {
         self.min_level = min.max(1);
         self.max_level = max.max(min).min(9999);
@@ -267,9 +269,9 @@ impl WorkerQue {
 
         for (lvl, mut todo) in std::mem::take(&mut self.lvl_skipped_accounts) {
             if (self.min_level..=self.max_level).contains(&lvl) {
-                self.lvl_skipped_accounts.insert(lvl, todo);
-            } else {
                 self.todo_accounts.append(&mut todo);
+            } else {
+                self.lvl_skipped_accounts.insert(lvl, todo);
             }
         }
     }
@@ -467,7 +469,6 @@ mod tests {
         que.max_level = 100;
         que.lvl_skipped_accounts = BTreeMap::from([
             (10, names(&["a"])),
-            (60, names(&["b"])),
             (120, names(&["c"])),
             (200, names(&["d"])),
         ]);
@@ -476,9 +477,10 @@ mod tests {
         assert_eq!(que.max_level, 150);
         let mut todo = que.todo_accounts.clone();
         todo.sort();
-        assert_eq!(todo, names(&["a", "b", "d"]));
-        assert!(que.lvl_skipped_accounts.contains_key(&120));
-        assert!(!que.lvl_skipped_accounts.contains_key(&10));
+        assert_eq!(todo, names(&["c"]));
+        assert!(que.lvl_skipped_accounts.contains_key(&10));
+        assert!(que.lvl_skipped_accounts.contains_key(&200));
+        assert!(!que.lvl_skipped_accounts.contains_key(&120));
         que.min_level = 50;
         que.max_level = 100;
         que.only_in_guild = true;
@@ -488,7 +490,7 @@ mod tests {
         assert!(!que.only_in_guild);
         let mut todo = que.todo_accounts.clone();
         todo.sort();
-        assert_eq!(todo, names(&["a", "b", "d", "g1"]));
+        assert_eq!(todo, names(&["c", "g1"]));
         assert_eq!(que.lvl_skipped_accounts[&150], names(&["g2"]));
         assert!(que.guild_skipped_accounts.is_empty());
     }
