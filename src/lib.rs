@@ -47,6 +47,7 @@ pub fn run() -> iced::Result {
     };
 
     let mut window = iced::window::Settings {
+        size: iced::Size::new(1280.0, 800.0),
         min_size: Some(iced::Size::new(700.0, 700.0)),
         ..Default::default()
     };

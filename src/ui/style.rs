@@ -298,6 +298,45 @@ pub fn table_action_button_style(
     }
 }
 
+pub fn primary_action_button_style(
+    theme: &Theme,
+    status: button::Status,
+) -> button::Style {
+    let palette = theme.extended_palette();
+    let base = palette.primary.base;
+    let strong = palette.primary.strong;
+    let disabled_text = palette.background.base.text.scale_alpha(0.3);
+    let (background, text_color, border_color) = match status {
+        button::Status::Active => {
+            (Some(Background::Color(base.color)), base.text, base.color)
+        }
+        button::Status::Hovered => (
+            Some(Background::Color(strong.color)),
+            strong.text,
+            strong.color,
+        ),
+        button::Status::Pressed => (
+            Some(Background::Color(strong.color.scale_alpha(0.85))),
+            strong.text,
+            strong.color,
+        ),
+        button::Status::Disabled => {
+            (None, disabled_text, palette.background.strong.color)
+        }
+    };
+    button::Style {
+        background,
+        text_color,
+        border: Border {
+            color: border_color,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        shadow: Shadow::default(),
+        ..Default::default()
+    }
+}
+
 pub fn toolbar_active_button_style(
     theme: &Theme,
     _status: button::Status,
