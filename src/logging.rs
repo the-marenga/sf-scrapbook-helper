@@ -28,6 +28,8 @@ const LOG_PATTERN: &str =
 const NOISY_MESSAGES: &[&str] = &[
     "Update ignored ", "Untested S&F Server version: ",
     "Unknown reward type: ", " is not available at ",
+    // Upstream sf-api misspells "Unknown" in this warning.
+    "Unkown escape sequence",
 ];
 
 fn is_noise(message: &str) -> bool {
