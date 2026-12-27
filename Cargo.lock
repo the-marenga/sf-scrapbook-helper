@@ -2198,7 +2198,6 @@ dependencies = [
  "log",
  "log-mdc",
  "mock_instant",
- "parking_lot",
  "thiserror 2.0.24",
  "thread-id",
  "unicode-segmentation",

@@ -30,8 +30,8 @@ image = { version = "0.25", default-features = false, features = [
 log = "0.4.35"
 log4rs = { version = "1.4.0", default-features = false, features = [
     "console_appender",
-    "file_appender",
     "pattern_encoder",
+    "simple_writer",
 ] }
 nohash-hasher = "0.2"
 num-format = "0.4.4"
