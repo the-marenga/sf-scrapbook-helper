@@ -1,29 +1,23 @@
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
-};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use chrono::Utc;
 use log::{debug, error};
-use sf_api::{
-    command::Command,
-    error::SFError,
-    gamestate::{GameState, character::*},
-    response::Response,
-    session::*,
-};
-use tokio::{sync::RwLock, time::sleep};
+use sf_api::command::Command;
+use sf_api::error::SFError;
+use sf_api::gamestate::GameState;
+use sf_api::gamestate::character::*;
+use sf_api::response::Response;
+use sf_api::session::*;
+use tokio::sync::RwLock;
+use tokio::time::sleep;
 
-use crate::{
-    PER_PAGE,
-    core::{
-        crawl_queue::{CrawlerError, PagePlayer},
-        hof::CharacterInfo,
-        simulation::fighter_from_other_player,
-    },
-};
+use crate::PER_PAGE;
+use crate::core::crawl_queue::{CrawlerError, PagePlayer};
+use crate::core::hof::CharacterInfo;
+use crate::core::simulation::fighter_from_other_player;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

@@ -8,9 +8,9 @@ use num_format::CustomFormat;
 use serde::{Deserialize, Serialize};
 use sf_api::session::PWHash;
 
-use crate::{
-    ServerID, model::server::ServerIdent, persist::fs_util::atomic_write,
-};
+use crate::ServerID;
+use crate::model::server::ServerIdent;
+use crate::persist::fs_util::atomic_write;
 
 pub const CONFIG_FILE: &str = "helper.toml";
 
@@ -214,7 +214,8 @@ impl Config {
                         ),
                         Ok(None) => {}
                         Err(backup_err) => error!(
-                            "Failed to preserve unreadable config {}: {backup_err}",
+                            "Failed to preserve unreadable config {}: \
+                             {backup_err}",
                             path.display()
                         ),
                     }

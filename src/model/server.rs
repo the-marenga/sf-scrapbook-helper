@@ -1,14 +1,11 @@
-use std::{collections::HashMap, hash::Hasher};
+use std::collections::HashMap;
+use std::hash::Hasher;
 
 use sf_api::session::ServerConnection;
 
-use crate::{
-    core::summary::CrawlView,
-    model::{
-        ids::{AccountID, AccountIdent, ServerID},
-        player::AccountInfo,
-    },
-};
+use crate::core::summary::CrawlView;
+use crate::model::ids::{AccountID, AccountIdent, ServerID};
+use crate::model::player::AccountInfo;
 
 #[derive(Debug, Clone)]
 #[allow(clippy::large_enum_variant)]

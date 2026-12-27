@@ -1,9 +1,7 @@
-use iced::{
-    Alignment, Element, Length,
-    widget::{
-        button, checkbox, column, container, row, rule, scrollable, space, text,
-    },
+use iced::widget::{
+    button, checkbox, column, container, row, rule, scrollable, space, text,
 };
+use iced::{Alignment, Element, Length};
 use iced_aw::number_input;
 use iced_fonts::lucide;
 
@@ -12,14 +10,12 @@ use super::{
     empty_card, fixed_cell, header_tip, muted_text, scrollable_card, stat_row,
     style, table_action_button, table_header, table_header_label, tip,
 };
-use crate::{
-    ClassImages,
-    app::Message,
-    features::account::AccountMessage,
-    model::player::{AccountInfo, AccountStatus, LureTarget},
-    model::server::ServerInfo,
-    persist::config::Config,
-};
+use crate::ClassImages;
+use crate::app::Message;
+use crate::features::account::AccountMessage;
+use crate::model::player::{AccountInfo, AccountStatus, LureTarget};
+use crate::model::server::ServerInfo;
+use crate::persist::config::Config;
 
 pub fn view_underworld<'a>(
     server: &'a ServerInfo,
@@ -97,7 +93,8 @@ pub fn view_underworld<'a>(
                     state,
                 })
             }),
-        "Automatically lures a fresh target from the list while daily lures remain.",
+        "Automatically lures a fresh target from the list while daily lures \
+         remain.",
     ));
     sidebar = sidebar.push(tip(
         button(text("Copy best lures").size(12))

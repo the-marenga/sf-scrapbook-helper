@@ -1,11 +1,6 @@
-use iced::{
-    Element, Event, Rectangle, Size, Theme, Vector,
-    advanced::{
-        Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer,
-        widget::{Operation, Tree},
-    },
-    keyboard, touch,
-};
+use iced::advanced::widget::{Operation, Tree};
+use iced::advanced::*;
+use iced::{Element, Event, Rectangle, Size, Theme, Vector, keyboard, touch};
 
 pub fn modal<'a, Message: Clone + 'a>(
     content: impl Into<Element<'a, Message>>,

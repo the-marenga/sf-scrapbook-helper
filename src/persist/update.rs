@@ -74,8 +74,9 @@ pub(crate) async fn check_update() -> anyhow::Result<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::latest_tag_version;
     use semver::Version;
+
+    use super::latest_tag_version;
 
     #[test]
     fn latest_tag_version_picks_highest_semver() {

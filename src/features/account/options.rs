@@ -1,16 +1,15 @@
-use iced::{
-    Alignment, Element, Length,
-    widget::{checkbox, column, container, row, rule, space, text},
-};
+use iced::widget::{checkbox, column, container, row, rule, space, text};
+use iced::{Alignment, Element, Length};
 
 use super::{
     done_button, modal_card, modal_footer, modal_header, muted_text,
     option_row, style,
 };
-use crate::{
-    ServerID, app::Message, features::account::AccountMessage,
-    features::settings::SettingsMessage, persist::config::Config,
-};
+use crate::ServerID;
+use crate::app::Message;
+use crate::features::account::AccountMessage;
+use crate::features::settings::SettingsMessage;
+use crate::persist::config::Config;
 
 pub(crate) fn view_options_rows<'a>(
     config: &'a Config,
@@ -47,7 +46,8 @@ pub(crate) fn view_options_rows<'a>(
                     })
                 }
             }),
-        "Enables auto-battle for future logins and immediately while the account is online.",
+        "Enables auto-battle for future logins and immediately while the \
+         account is online.",
     );
 
     let lure_row = option_row(
@@ -63,7 +63,8 @@ pub(crate) fn view_options_rows<'a>(
                     })
                 }
             }),
-        "Enables auto-lure for future logins and immediately while the account is online.",
+        "Enables auto-lure for future logins and immediately while the \
+         account is online.",
     );
 
     Some(

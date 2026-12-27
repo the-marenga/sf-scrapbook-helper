@@ -2,11 +2,12 @@ use iced::Task;
 use log::warn;
 
 use crate::app::{App, Message};
+use crate::model::server::CrawlingStatus;
+use crate::persist::backup::restore_backup;
+use crate::runtime::Command;
+use crate::runtime::crawler::CrawlCommand;
 use crate::{
     AccountStatus, CrawlJobState, CrawlView, CrawlingOrder, PER_PAGE, ServerID,
-    model::server::CrawlingStatus,
-    persist::backup::restore_backup,
-    runtime::{Command, crawler::CrawlCommand},
 };
 
 #[derive(Debug, Clone)]
@@ -184,19 +185,21 @@ impl App {
 
 // --- View ---------------------------------------------------------------
 
-use crate::features::account::AccountMessage;
-use crate::ui::{style, widgets::*};
-use crate::{
-    get_server_code, model::server::ServerInfo, persist::config::Config,
+use iced::alignment::Horizontal;
+use iced::widget::{
+    checkbox, column, container, pick_list, row, rule, space, text,
 };
-use iced::{
-    Alignment, Element, Length,
-    alignment::Horizontal,
-    widget::{checkbox, column, container, pick_list, row, rule, space, text},
-};
+use iced::{Alignment, Element, Length};
 use iced_aw::number_input;
 use iced_fonts::lucide;
 use num_format::ToFormattedString;
+
+use crate::features::account::AccountMessage;
+use crate::get_server_code;
+use crate::model::server::ServerInfo;
+use crate::persist::config::Config;
+use crate::ui::style;
+use crate::ui::widgets::*;
 
 pub(crate) fn crawler_panel<'a>(
     server: &'a ServerInfo,
@@ -424,7 +427,8 @@ pub(crate) fn crawler_modal_content<'a>(
                     style::toolbar_danger_button_style,
                     Message::Crawling(CrawlingMessage::ClearHof(sid)),
                 ),
-                "Discard local crawl progress and start over from the server's player list.",
+                "Discard local crawl progress and start over from the \
+                 server's player list.",
             ));
             footer_actions.push(tip(
                 modal_button(

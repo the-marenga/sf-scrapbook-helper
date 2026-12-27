@@ -1,16 +1,10 @@
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-    sync::Arc,
-};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-use sf_api::{
-    gamestate::{GameState, social::OtherPlayer},
-    simulate::{
-        Fighter, PlayerFighterSquad, UpgradeableFighter, Weapon,
-        simulate_battle,
-    },
-};
+use sf_api::gamestate::GameState;
+use sf_api::gamestate::social::OtherPlayer;
+use sf_api::simulate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SimKey {
@@ -98,11 +92,10 @@ pub fn simulate_winrate(
 
 #[cfg(test)]
 mod tests {
-    use sf_api::{
-        command::AttributeType,
-        gamestate::{character::Class, social::OtherPlayer},
-        misc::EnumMapGet,
-    };
+    use sf_api::command::AttributeType;
+    use sf_api::gamestate::character::Class;
+    use sf_api::gamestate::social::OtherPlayer;
+    use sf_api::misc::EnumMapGet;
 
     use super::*;
 

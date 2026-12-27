@@ -1,31 +1,27 @@
-use crate::ui::{style, widgets::*};
-use iced::Task;
-use iced::{
-    Alignment, Element, Length,
-    widget::{button, column, container, row, rule, space, text},
-};
+use iced::widget::{button, column, container, row, rule, space, text};
+use iced::{Alignment, Element, Length, Task};
 use iced_fonts::lucide;
+
+use crate::ui::style;
+use crate::ui::widgets::*;
 
 mod options;
 mod scrapbook;
 mod underworld;
 pub(crate) use options::account_config_modal_content;
 
-use self::{scrapbook::view_scrapbook, underworld::view_underworld};
-use crate::{
-    ClassImages,
-    features::overview::{OverviewMessage, view_overview_empty_hint},
-    get_server_code,
-    model::{player::AccountStatus, server::Servers},
-    persist::config::Config,
-    ui::back_button,
-};
-
+use self::scrapbook::view_scrapbook;
+use self::underworld::view_underworld;
 use crate::app::{App, Message};
+use crate::features::overview::{OverviewMessage, view_overview_empty_hint};
+use crate::model::player::{AccountInfo, AccountStatus, LureTarget};
+use crate::model::server::Servers;
+use crate::persist::config::Config;
+use crate::runtime::Command;
+use crate::runtime::account::AccountCommand;
+use crate::ui::back_button;
 use crate::{
-    AccountIdent, AccountPage, AttackTarget, View,
-    model::player::{AccountInfo, LureTarget},
-    runtime::{Command, account::AccountCommand},
+    AccountIdent, AccountPage, AttackTarget, ClassImages, View, get_server_code,
 };
 
 #[derive(Debug, Clone)]

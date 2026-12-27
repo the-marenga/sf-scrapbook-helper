@@ -1,9 +1,7 @@
-use iced::{
-    Alignment, Element, Length,
-    widget::{
-        button, checkbox, column, container, row, rule, scrollable, space, text,
-    },
+use iced::widget::{
+    button, checkbox, column, container, row, rule, scrollable, space, text,
 };
+use iced::{Alignment, Element, Length};
 use iced_aw::number_input;
 use iced_fonts::lucide;
 use num_format::ToFormattedString;
@@ -13,14 +11,12 @@ use super::{
     empty_card, fixed_cell, header_tip, muted_text, scrollable_card, stat_row,
     style, table_action_button, table_header, table_header_label, tip,
 };
-use crate::{
-    ClassImages,
-    app::Message,
-    features::account::AccountMessage,
-    model::player::{AccountInfo, AccountStatus, WinrateState},
-    model::server::ServerInfo,
-    persist::config::Config,
-};
+use crate::ClassImages;
+use crate::app::Message;
+use crate::features::account::AccountMessage;
+use crate::model::player::{AccountInfo, AccountStatus, WinrateState};
+use crate::model::server::ServerInfo;
+use crate::persist::config::Config;
 
 pub fn view_scrapbook<'a>(
     server: &'a ServerInfo,
@@ -126,7 +122,8 @@ pub fn view_scrapbook<'a>(
                     state,
                 })
             }),
-        "Automatically attacks a fresh target from the list when your arena fight is ready.",
+        "Automatically attacks a fresh target from the list when your arena \
+         fight is ready.",
     ));
     sidebar = sidebar.push(tip(
         button(text("Copy optimal battle order").size(12))
@@ -186,24 +183,21 @@ pub fn view_scrapbook<'a>(
                 fixed_cell(
                     54.0,
                     header_tip(
-                        "Missing",
-                        "Scrapbook items this target is missing",
+                        "Missing", "Scrapbook items this target is missing",
                     ),
                 ),
                 fixed_cell(48.0, header_tip("Level", "Character level")),
                 fixed_cell(
                     78.0,
-                    header_tip(
-                        "Attributes",
-                        "Total attributes of the target",
-                    ),
+                    header_tip("Attributes", "Total attributes of the target",),
                 ),
                 fixed_cell(
                     60.0,
                     header_tip(
                         "Winrate",
                         format!(
-                            "Estimated chance to win an arena fight over {} simulated fights.",
+                            "Estimated chance to win an arena fight over {} \
+                             simulated fights.",
                             config
                                 .simulation_iterations
                                 .to_formatted_string(&config.num_format)
@@ -257,40 +251,39 @@ pub fn view_scrapbook<'a>(
                 .stats
                 .map(|value| value.to_formatted_string(&config.num_format))
                 .unwrap_or_else(|| "???".to_string());
-            let winrate_cell: Element<'a, Message> = match si
-                .winrates
-                .get(&target.info.uid)
-            {
-                Some(WinrateState::Ready(value)) => fixed_cell(
-                    60.0,
-                    tip(
-                        text(format!("{value}%")).size(12),
-                        format!(
-                            "Estimated winrate: {value}% over {} simulated fights.",
-                            config
-                                .simulation_iterations
-                                .to_formatted_string(&config.num_format)
+            let winrate_cell: Element<'a, Message> =
+                match si.winrates.get(&target.info.uid) {
+                    Some(WinrateState::Ready(value)) => fixed_cell(
+                        60.0,
+                        tip(
+                            text(format!("{value}%")).size(12),
+                            format!(
+                                "Estimated winrate: {value}% over {} \
+                                 simulated fights.",
+                                config
+                                    .simulation_iterations
+                                    .to_formatted_string(&config.num_format)
+                            ),
                         ),
                     ),
-                ),
-                Some(WinrateState::Pending) => fixed_cell(
-                    60.0,
-                    tip(
-                        lucide::loader_circle()
-                            .size(13.0)
-                            .style(style::primary_text_style),
-                        "Simulating fights...",
+                    Some(WinrateState::Pending) => fixed_cell(
+                        60.0,
+                        tip(
+                            lucide::loader_circle()
+                                .size(13.0)
+                                .style(style::primary_text_style),
+                            "Simulating fights...",
+                        ),
                     ),
-                ),
-                None => {
-                    let hint = if target.info.fighter.is_none() {
-                        "Target combat data is not available yet."
-                    } else {
-                        "Winrate not simulated yet."
-                    };
-                    fixed_cell(60.0, tip(muted_text("—").size(12), hint))
-                }
-            };
+                    None => {
+                        let hint = if target.info.fighter.is_none() {
+                            "Target combat data is not available yet."
+                        } else {
+                            "Winrate not simulated yet."
+                        };
+                        fixed_cell(60.0, tip(muted_text("—").size(12), hint))
+                    }
+                };
             body = body.push(
                 container(
                     row!(

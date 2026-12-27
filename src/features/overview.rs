@@ -3,14 +3,12 @@ use std::collections::HashSet;
 use chrono::{DateTime, Local};
 use num_format::ToFormattedString;
 
-use crate::{
-    AccountIdent, ServerID,
-    features::login::LoginState,
-    model::player::{AccountInfo, AccountStatus},
-    model::server::{CrawlingStatus, ServerIdent, ServerInfo, Servers},
-    persist::config::{AccountConfig, CharacterConfig, Config},
-    runtime::{ImportEntry, ImportID},
-};
+use crate::features::login::LoginState;
+use crate::model::player::{AccountInfo, AccountStatus};
+use crate::model::server::{CrawlingStatus, ServerIdent, ServerInfo, Servers};
+use crate::persist::config::{AccountConfig, CharacterConfig, Config};
+use crate::runtime::{ImportEntry, ImportID};
+use crate::{AccountIdent, ServerID};
 
 #[derive(Debug, Clone)]
 pub enum OverviewMessage {
@@ -545,12 +543,11 @@ fn compact_count(count: usize) -> String {
 
 use iced::Task;
 
-use crate::{
-    App, View,
-    app::Message as AppMessage,
-    features::login::LoginMessage,
-    runtime::{Command, crawler::CrawlCommand},
-};
+use crate::app::Message as AppMessage;
+use crate::features::login::LoginMessage;
+use crate::runtime::Command;
+use crate::runtime::crawler::CrawlCommand;
+use crate::{App, View};
 
 impl App {
     pub(crate) fn handle_overview(
@@ -887,19 +884,20 @@ impl App {
 
 // --- View ---------------------------------------------------------------
 
-use crate::app::Message;
-use crate::features::{account::AccountMessage, settings::SettingsMessage};
-use crate::ui::{style, widgets::*};
-use crate::{get_server_code, ui::subview_header};
-use iced::{
-    Alignment, Element, Font, Length, Theme,
-    alignment::Horizontal,
-    widget::{
-        button, checkbox, column, container, mouse_area, row, rule, space,
-        text, text_input,
-    },
+use iced::alignment::Horizontal;
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, row, rule, space, text,
+    text_input,
 };
+use iced::{Alignment, Element, Font, Length, Theme};
 use iced_fonts::lucide;
+
+use crate::app::Message;
+use crate::features::account::AccountMessage;
+use crate::features::settings::SettingsMessage;
+use crate::get_server_code;
+use crate::ui::widgets::*;
+use crate::ui::{style, subview_header};
 struct OverviewBarState {
     login_enabled: bool,
     logout_enabled: bool,
@@ -1785,19 +1783,17 @@ pub(crate) fn view_overview_empty_hint() -> Element<'static, Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use sf_api::session::{PWHash, ServerConnection};
 
-    use crate::{
-        features::login::{LoginState, LoginType, SSOStatus},
-        model::ids::AccountID,
-        model::player::AccountInfo,
-        model::server::ServerIdent,
-        persist::config::{
-            AccountConfig, CharacterConfig, SFAccCharacter, SFCharIdent,
-        },
-        runtime::{ImportEntry, ImportID},
+    use super::*;
+    use crate::features::login::{LoginState, LoginType, SSOStatus};
+    use crate::model::ids::AccountID;
+    use crate::model::player::AccountInfo;
+    use crate::model::server::ServerIdent;
+    use crate::persist::config::{
+        AccountConfig, CharacterConfig, SFAccCharacter, SFCharIdent,
     };
+    use crate::runtime::{ImportEntry, ImportID};
 
     fn login_state() -> LoginState {
         LoginState {

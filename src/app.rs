@@ -1,28 +1,22 @@
-use std::{collections::HashMap, time::Duration};
+use std::collections::HashMap;
+use std::time::Duration;
 
-use crate::{
-    AccountIdent,
-    features::{
-        account::AccountMessage,
-        crawling::CrawlingMessage,
-        login::{LoginMessage, LoginState, LoginType, SSOStatus},
-        overview::{OverviewMessage, OverviewState},
-        settings::SettingsMessage,
-    },
-    model::server::Servers,
-    persist::{
-        config::{AccountConfig, Config},
-        update,
-    },
-    runtime::{RuntimeHandle, RuntimeKey},
-};
-use iced::{
-    Element, Subscription, Task, Theme,
-    futures::{Stream, stream},
-};
+use iced::futures::{Stream, stream};
+use iced::{Element, Subscription, Task, Theme};
 use log::{debug, warn};
 use sf_api::gamestate::character::Class;
 use tokio::time::sleep;
+
+use crate::AccountIdent;
+use crate::features::account::AccountMessage;
+use crate::features::crawling::CrawlingMessage;
+use crate::features::login::{LoginMessage, LoginState, LoginType, SSOStatus};
+use crate::features::overview::{OverviewMessage, OverviewState};
+use crate::features::settings::SettingsMessage;
+use crate::model::server::Servers;
+use crate::persist::config::{AccountConfig, Config};
+use crate::persist::update;
+use crate::runtime::{RuntimeHandle, RuntimeKey};
 
 #[derive(Debug, Clone)]
 pub enum SystemMessage {

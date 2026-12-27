@@ -1,8 +1,6 @@
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::{Duration, SystemTime},
-};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -12,11 +10,9 @@ use tokio::task::{spawn_blocking, yield_now};
 const HOF_BASE_URL: &str = "https://files.marenga.dev/sfgame/hof/";
 const BACKUP_DIR: &str = "zhof";
 
-use crate::core::{
-    crawl_queue::{CrawlJobState, CrawlingOrder, WorkerQue},
-    hof::{CharacterInfo, HofIndex},
-    hof_codec as zhof3,
-};
+use crate::core::crawl_queue::{CrawlJobState, CrawlingOrder, WorkerQue};
+use crate::core::hof::{CharacterInfo, HofIndex};
+use crate::core::hof_codec as zhof3;
 use crate::model::ids::QueID;
 
 pub async fn restore_backup(

@@ -1,26 +1,17 @@
-use iced::{
-    Alignment, Element, Length,
-    alignment::Horizontal,
-    widget::{button, column, container, row, rule, space, text},
-};
+use iced::alignment::Horizontal;
+use iced::widget::{button, column, container, row, rule, space, text};
+use iced::{Alignment, Element, Length};
 use iced_fonts::lucide;
 
-use crate::{
-    ClassImages, View,
-    app::{Message, SystemMessage},
-    features::{
-        account::{AccountMessage, account_config_modal_content, view_account},
-        crawling::crawler_modal_content,
-        login::{LoginMessage, LoginState, add_account_modal_content},
-        overview::{
-            OverviewMessage, OverviewState, account_settings_modal_content,
-            app_bar, view_overview,
-        },
-        settings::{SettingsMessage, settings_modal_content},
-    },
-    model::server::Servers,
-    persist::config::Config,
-};
+use crate::app::{Message, SystemMessage};
+use crate::features::account::*;
+use crate::features::crawling::crawler_modal_content;
+use crate::features::login::*;
+use crate::features::overview::*;
+use crate::features::settings::{SettingsMessage, settings_modal_content};
+use crate::model::server::Servers;
+use crate::persist::config::Config;
+use crate::{ClassImages, View};
 
 pub(crate) mod modal;
 pub(crate) mod style;

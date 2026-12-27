@@ -1,7 +1,5 @@
-use std::{
-    fmt,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 macro_rules! impl_unique_id {
     ($type:ty) => {
