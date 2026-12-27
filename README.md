@@ -34,7 +34,7 @@ xattr -d com.apple.quarantine ./sf-scrapbook-helper
 
 ### Build from source
 
-Requires a recent Rust toolchain (edition 2024, i.e. Rust 1.85+).
+Requires a recent Rust toolchain.
 
 ```sh
 git clone https://github.com/the-marenga/sf-scrapbook-helper.git
@@ -47,3 +47,9 @@ cargo build --release --locked
 If you want to have your account data (username+equipment) removed from the online HoF data set, or you represent playagames and you have an issue with the HoF data being shared at all, feel free to open an issue, or contact me via:
 
 `remove_hof@marenga.dev`
+
+## Support
+Found a bug or have a feature request? Open an [issue](https://github.com/the-marenga/sf-scrapbook-helper/issues).
+
+## Disclaimer
+Not affiliated with Shakes & Fidget or Playa Games.
