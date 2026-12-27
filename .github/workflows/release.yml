@@ -98,6 +98,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           body=$(gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" --json body -q .body)
+          downloads=$(sed "s/{{TAG_NAME}}/$TAG_NAME/g" .github/release-notes/downloads.md)
           # Drop any previously prepended downloads block so reruns stay idempotent.
           cleaned=$(printf '%s\n' "$body" | awk '
             /<!-- downloads:start -->/ { skip=1; next }
@@ -105,7 +106,7 @@ jobs:
             !skip
           ')
           {
-            cat .github/release-notes/downloads.md
+            printf '%s\n' "$downloads"
             printf '\n'
             printf '%s\n' "$cleaned"
           } > notes.md
