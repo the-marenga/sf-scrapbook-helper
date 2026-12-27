@@ -218,7 +218,7 @@ pub(super) async fn finish_login(
             }
         };
         let resp = session.login().await?;
-        let gs = GameState::new(resp)?;
+        let gs = GameState::new_boxed(resp)?;
         let total_pages =
             (gs.hall_of_fames.players_total as usize).div_ceil(PER_PAGE);
         let _ = commands.send(Command::AddAccount(Box::new(AccountInit {

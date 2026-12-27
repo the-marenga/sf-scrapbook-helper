@@ -44,7 +44,7 @@ pub trait CrawlTransport: Send + Sync + 'static {
 #[derive(Debug)]
 pub struct CrawlerState {
     pub session: RwLock<Session>,
-    pub gs: Mutex<GameState>,
+    pub gs: Mutex<Box<GameState>>,
 }
 
 impl CrawlerState {
@@ -57,7 +57,7 @@ impl CrawlerState {
         debug!("Logging in {name} on {}", session.server_url());
         if let Ok(resp) = session.login().await {
             debug!("Successfully logged in {name} on {}", session.server_url());
-            let gs = GameState::new(resp)?;
+            let gs = GameState::new_boxed(resp)?;
             sleep(Duration::from_secs(3)).await;
             return Ok(Self {
                 session: RwLock::new(session),
@@ -111,7 +111,7 @@ impl CrawlerState {
             class,
         )
         .await?;
-        let gs = GameState::new(resp)?;
+        let gs = GameState::new_boxed(resp)?;
 
         debug!("Registered {name} successfull {}", session.server_url());
 
@@ -230,7 +230,7 @@ impl CrawlTransport for SfTransport {
                         .await;
                     continue;
                 };
-                let Ok(new_gs) = GameState::new(resp) else {
+                let Ok(new_gs) = GameState::new_boxed(resp) else {
                     error!("Could not parse GS for crawler");
                     sleep(Duration::from_millis(fastrand::u64(1000..3000)))
                         .await;
