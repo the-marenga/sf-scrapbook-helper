@@ -41,7 +41,7 @@ jobs:
     steps:
     - uses: actions/checkout@v7
     - uses: actions-rust-lang/setup-rust-toolchain@v2
-    - name: Install ftl-check
-      run: cargo install ftl-check --locked
     - name: Check Fluent catalogs are complete
-      run: ftl-check check --fail-on warn
+      uses: lovelygenerator/ftl-check@v0.1.0
+      with:
+        args: check --fail-on warn
