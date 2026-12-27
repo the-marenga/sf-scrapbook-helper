@@ -11,11 +11,15 @@ use unic_langid::LanguageIdentifier;
 struct Localizations;
 
 /// Languages shipped with the app, as `(code, native name)`.
-pub const SUPPORTED_LANGUAGES: [(&str, &str); 4] = [
+pub const SUPPORTED_LANGUAGES: [(&str, &str); 8] = [
     ("en", "English"),
     ("de", "Deutsch"),
     ("cs", "Čeština"),
     ("fr", "Français"),
+    ("it", "Italiano"),
+    ("es", "Español"),
+    ("pl", "Polski"),
+    ("hu", "Magyar"),
 ];
 
 pub const DEFAULT_LANGUAGE: &str = "en";
@@ -90,6 +94,10 @@ mod tests {
             ("de", "Erledigt"),
             ("cs", "Hotovo"),
             ("fr", "Terminé"),
+            ("it", "Fatto"),
+            ("es", "Hecho"),
+            ("pl", "Gotowe"),
+            ("hu", "Kész"),
         ];
         for (code, done) in expected {
             let loader = loader_for(code);
@@ -147,6 +155,42 @@ mod tests {
             render("fr", "overview-selected-accounts", 2),
             "2 comptes sélectionnés"
         );
+        assert_eq!(
+            render("it", "overview-selected-accounts", 1),
+            "1 account selezionato"
+        );
+        assert_eq!(
+            render("it", "overview-selected-accounts", 2),
+            "2 account selezionati"
+        );
+        assert_eq!(
+            render("es", "overview-selected-accounts", 1),
+            "1 cuenta seleccionada"
+        );
+        assert_eq!(
+            render("es", "overview-selected-accounts", 3),
+            "3 cuentas seleccionadas"
+        );
+        assert_eq!(
+            render("pl", "overview-selected-accounts", 1),
+            "1 wybrane konto"
+        );
+        assert_eq!(
+            render("pl", "overview-selected-accounts", 3),
+            "3 wybrane konta"
+        );
+        assert_eq!(
+            render("pl", "overview-selected-accounts", 5),
+            "5 wybranych kont"
+        );
+        assert_eq!(
+            render("hu", "overview-selected-accounts", 1),
+            "1 kijelölt fiók"
+        );
+        assert_eq!(
+            render("hu", "overview-selected-accounts", 5),
+            "5 kijelölt fiók"
+        );
     }
 
     #[test]
@@ -178,6 +222,10 @@ mod tests {
                 "de" => include_str!("../i18n/de/sf_scrapbook_helper.ftl"),
                 "cs" => include_str!("../i18n/cs/sf_scrapbook_helper.ftl"),
                 "fr" => include_str!("../i18n/fr/sf_scrapbook_helper.ftl"),
+                "it" => include_str!("../i18n/it/sf_scrapbook_helper.ftl"),
+                "es" => include_str!("../i18n/es/sf_scrapbook_helper.ftl"),
+                "pl" => include_str!("../i18n/pl/sf_scrapbook_helper.ftl"),
+                "hu" => include_str!("../i18n/hu/sf_scrapbook_helper.ftl"),
                 other => panic!("no static include for {other}: {path}"),
             };
             let other_keys = keys(source);

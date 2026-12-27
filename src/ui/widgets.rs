@@ -501,9 +501,9 @@ pub(crate) const SERVER_CODE_WIDTH: f32 = 56.0;
 
 pub(crate) const ARENA_WIDTH: f32 = 58.0;
 
-pub(crate) const AUTO_BATTLE_WIDTH: f32 = 68.0;
+pub(crate) const AUTO_BATTLE_WIDTH: f32 = 76.0;
 
-pub(crate) const AUTO_LURE_WIDTH: f32 = 68.0;
+pub(crate) const AUTO_LURE_WIDTH: f32 = 76.0;
 
 pub(crate) const SCRAPBOOK_COUNT_WIDTH: f32 = 58.0;
 
