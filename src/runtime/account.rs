@@ -1,39 +1,24 @@
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use log::{info, warn};
 use nohash_hasher::IntMap;
-use sf_api::{
-    command::Command,
-    gamestate::{
-        GameState,
-        underworld::Underworld,
-        unlockables::{EquipmentIdent, ScrapBook},
-    },
-    session::Session,
-    simulate::Fighter,
-};
-use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender},
-    time::{Instant, Interval, MissedTickBehavior, interval_at, sleep},
-};
+use sf_api::command::Command;
+use sf_api::gamestate::GameState;
+use sf_api::gamestate::underworld::Underworld;
+use sf_api::gamestate::unlockables::{EquipmentIdent, ScrapBook};
+use sf_api::session::Session;
+use sf_api::simulate::Fighter;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, sleep};
 
 use super::engine::RuntimeInput;
-use crate::{
-    AccountIdent, AttackTarget, CharacterInfo, ServerID,
-    core::simulation::{
-        SimJob, SimKey, SimPriority, fighter_fingerprint, own_fighter,
-    },
-    model::player::{
-        AccountInfo, AccountStatus, LureTarget, PlayerAuth, ScrapbookInfo,
-        UnderworldInfo, WinrateState,
-    },
-    persist::config::CharacterConfig,
-};
+use crate::core::simulation::*;
+use crate::model::player::*;
+use crate::persist::config::CharacterConfig;
+use crate::{AccountIdent, AttackTarget, CharacterInfo, ServerID};
 
 const MAX_ATTACK_LOG: usize = 200;
 const MIN_ATTACK_INTERVAL: Duration = Duration::from_secs(10 * 60 + 15);

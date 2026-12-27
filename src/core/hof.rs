@@ -1,17 +1,14 @@
-use std::{
-    cmp::Ordering,
-    collections::{BTreeMap, HashMap, HashSet},
-    sync::{Arc, RwLock},
-};
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, RwLock};
 
 use ahash::RandomState;
 use chrono::{NaiveDate, Utc};
 use nohash_hasher::{IntMap, IntSet};
 use serde::{Deserialize, Serialize};
-use sf_api::{
-    gamestate::{character::Class, unlockables::EquipmentIdent},
-    simulate::Fighter,
-};
+use sf_api::gamestate::character::Class;
+use sf_api::gamestate::unlockables::EquipmentIdent;
+use sf_api::simulate::Fighter;
 
 pub const EQ_CUTOFF: usize = 4;
 pub const NAKED_MIN_LEVEL: u16 = 100;

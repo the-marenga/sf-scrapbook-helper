@@ -3,12 +3,10 @@ use std::collections::{HashMap, HashSet};
 use iced::widget::combo_box;
 use sf_api::session::{PWHash, ServerConnection};
 
-use crate::{
-    AccountID, AccountIdent, AccountInfo, AttemptID, View,
-    model::server::{ServerIdent, Servers},
-    persist::config::{Config, SFCharIdent},
-    runtime::{ImportEntry, ImportID},
-};
+use crate::model::server::{ServerIdent, Servers};
+use crate::persist::config::{Config, SFCharIdent};
+use crate::runtime::{ImportEntry, ImportID};
+use crate::{AccountID, AccountIdent, AccountInfo, AttemptID, View};
 
 #[derive(Debug, Clone)]
 pub enum LoginMessage {
@@ -427,19 +425,17 @@ pub fn prepare_login(
     })
 }
 
-use crate::app::Message as AppMessage;
+use LoginMessage as LoginMsg;
 use iced::Task;
 use log::error;
 use sf_api::sso::{SSOProvider, ServerLookup};
 
-use crate::{
-    model::server::CrawlingStatus,
-    persist::backup::{get_newest_backup, restore_backup},
-    persist::config::{AccountConfig, CharacterConfig, SFAccCharacter},
-    runtime::{Command, RuntimeHandle},
-    *,
-};
-use LoginMessage as LoginMsg;
+use crate::app::Message as AppMessage;
+use crate::model::server::CrawlingStatus;
+use crate::persist::backup::{get_newest_backup, restore_backup};
+use crate::persist::config::{AccountConfig, CharacterConfig, SFAccCharacter};
+use crate::runtime::{Command, RuntimeHandle};
+use crate::*;
 
 fn char_config_for(
     config: &Config,
@@ -1759,18 +1755,17 @@ impl App {
 
 // --- View ---------------------------------------------------------------
 
-use crate::app::Message;
-use crate::app::SystemMessage;
-use crate::get_server_code;
-use crate::ui::{style, widgets::*};
-use iced::{
-    Alignment, Element, Length, Padding,
-    widget::{
-        self, button, checkbox, column, container, pick_list, row, rule, space,
-        text, text_input,
-    },
+use iced::widget::{
+    self, button, checkbox, column, container, pick_list, row, rule, space,
+    text, text_input,
 };
+use iced::{Alignment, Element, Length, Padding};
 use iced_fonts::lucide;
+
+use crate::app::{Message, SystemMessage};
+use crate::get_server_code;
+use crate::ui::style;
+use crate::ui::widgets::*;
 fn saved_sf_accounts(config: &Config) -> Vec<String> {
     let mut names: Vec<String> = config
         .accounts
@@ -2203,10 +2198,15 @@ fn login_entry_modal<'a>(
             };
             match status {
                 SSOStatus::Waiting { .. } => column!(
-                    text(format!("Sign in through {provider} in your browser."))
-                        .size(12),
-                    muted_text("This step finishes automatically once authorization completes.")
-                        .size(11),
+                    text(format!(
+                        "Sign in through {provider} in your browser."
+                    ))
+                    .size(12),
+                    muted_text(
+                        "This step finishes automatically once authorization \
+                         completes."
+                    )
+                    .size(11),
                 )
                 .spacing(4)
                 .width(Length::Fill)
@@ -2223,8 +2223,10 @@ fn login_entry_modal<'a>(
                 .into(),
                 SSOStatus::Authenticated => column!(
                     text(format!("Signed in through {provider}.")).size(12),
-                    muted_text("Open the account list to choose characters to import.")
-                        .size(11),
+                    muted_text(
+                        "Open the account list to choose characters to import."
+                    )
+                    .size(11),
                 )
                 .spacing(4)
                 .width(Length::Fill)

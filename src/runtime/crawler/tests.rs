@@ -1,22 +1,14 @@
-use std::{
-    collections::BTreeMap,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
-use crate::{
-    core::{
-        crawl_queue::{CrawlerError, PagePlayer, WorkerQue},
-        hof::{CharacterInfo, HofIndex},
-    },
-    model::ids::QueID,
-};
+use crate::core::crawl_queue::{CrawlerError, PagePlayer, WorkerQue};
+use crate::core::hof::{CharacterInfo, HofIndex};
+use crate::model::ids::QueID;
 
 type PageHandler =
     Arc<dyn Fn(usize) -> Result<Vec<PagePlayer>, CrawlerError> + Send + Sync>;

@@ -3,14 +3,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sf_api::gamestate::{
-    character::Class, items::EquipmentSlot, unlockables::EquipmentIdent,
-};
+use sf_api::gamestate::character::Class;
+use sf_api::gamestate::items::EquipmentSlot;
+use sf_api::gamestate::unlockables::EquipmentIdent;
 
-use crate::{
-    core::{crawl_queue::CrawlingOrder, hof::CharacterInfo},
-    persist::backup::ZHofBackup,
-};
+use crate::core::crawl_queue::CrawlingOrder;
+use crate::core::hof::CharacterInfo;
+use crate::persist::backup::ZHofBackup;
 
 const MAGIC: &[u8; 6] = b"ZHOF3\0";
 const VERSION: u8 = 1;

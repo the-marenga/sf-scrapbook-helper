@@ -1,7 +1,5 @@
-use iced::{
-    Background, Border, Color, Shadow, Theme,
-    widget::{button, container, rule, text, text_input},
-};
+use iced::widget::{button, container, rule, text, text_input};
+use iced::{Background, Border, Color, Shadow, Theme};
 
 #[derive(Debug, Clone, Copy)]
 pub enum BadgeTone {

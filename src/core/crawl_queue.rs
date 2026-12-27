@@ -1,18 +1,14 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    fmt,
-};
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 
 use chrono::{DateTime, Local};
 use log::debug;
 use serde::{Deserialize, Serialize};
 use sf_api::error::SFError;
 
-use crate::{
-    PER_PAGE,
-    core::hof::{HofIndex, SharedHof, shared_hof},
-    model::ids::QueID,
-};
+use crate::PER_PAGE;
+use crate::core::hof::{HofIndex, SharedHof, shared_hof};
+use crate::model::ids::QueID;
 
 #[derive(Debug, Clone)]
 pub enum CrawlAction {
@@ -372,12 +368,10 @@ impl CrawlJobState {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CrawlAction::{Character, InitTodo, Page, Wait},
-        CrawlerError::{Generic, NotFound, RateLimit},
-        FailureOutcome::{Ignore, RecordFailure},
-        *,
-    };
+    use super::CrawlAction::{Character, InitTodo, Page, Wait};
+    use super::CrawlerError::{Generic, NotFound, RateLimit};
+    use super::FailureOutcome::{Ignore, RecordFailure};
+    use super::*;
     use crate::core::hof::CharacterInfo;
 
     fn queue_with(pages: Vec<usize>, accounts: Vec<String>) -> WorkerQue {

@@ -1,41 +1,31 @@
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    fmt::Write as _,
-    hash::{Hash, Hasher},
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use iced::futures::{SinkExt, Stream, future};
-use sf_api::{
-    session::{PWHash, ServerConnection, Session},
-    sso::SSOProvider,
+use sf_api::session::{PWHash, ServerConnection, Session};
+use sf_api::sso::SSOProvider;
+use tokio::sync::mpsc::{
+    UnboundedReceiver, UnboundedSender, unbounded_channel,
 };
-use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    task::spawn_blocking,
-    time::{MissedTickBehavior, interval},
-};
+use tokio::task::spawn_blocking;
+use tokio::time::{MissedTickBehavior, interval};
 
-use super::{
-    account::{AccountCommand, AccountCriteria, AccountInit, run_account},
-    auth,
-    crawler::{self, CrawlCommand, CrawlEvent},
-};
-use crate::{
-    AccountIdent, AttackTarget, AttemptID, CharacterInfo, Message, ServerID,
-    core::{
-        crawl_queue::CrawlJobState,
-        hof::{HofIndex, SharedHof},
-        ranking::{calc_per_player_count, find_best},
-        simulation::{SimJob, SimKey, SimPriority, simulate_winrate},
-    },
-    features::{
-        account::AccountMessage, crawling::CrawlingMessage, login::LoginMessage,
-    },
-    model::player::{AccountInfo, PlayerAuth},
-    persist::config::{CharacterConfig, SFCharIdent},
-};
+use super::account::*;
+use super::auth;
+use super::crawler::{self, CrawlCommand, CrawlEvent};
+use crate::core::crawl_queue::CrawlJobState;
+use crate::core::hof::{HofIndex, SharedHof};
+use crate::core::ranking::{calc_per_player_count, find_best};
+use crate::core::simulation::{SimJob, SimKey, SimPriority, simulate_winrate};
+use crate::features::account::AccountMessage;
+use crate::features::crawling::CrawlingMessage;
+use crate::features::login::LoginMessage;
+use crate::model::player::{AccountInfo, PlayerAuth};
+use crate::persist::config::{CharacterConfig, SFCharIdent};
+use crate::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImportID(pub(crate) u64);
@@ -1092,19 +1082,15 @@ mod tests {
 
     use chrono::{NaiveDate, Utc};
     use nohash_hasher::IntMap;
-    use sf_api::gamestate::{
-        character::Class, items::EquipmentSlot, unlockables::EquipmentIdent,
-    };
+    use sf_api::gamestate::character::Class;
+    use sf_api::gamestate::items::EquipmentSlot;
+    use sf_api::gamestate::unlockables::EquipmentIdent;
 
     use super::*;
-    use crate::{
-        AccountID,
-        core::{
-            hof::{CharacterInfo, shared_hof},
-            ranking::AttackTarget,
-        },
-        runtime::account::ScrapbookCriteria,
-    };
+    use crate::AccountID;
+    use crate::core::hof::{CharacterInfo, shared_hof};
+    use crate::core::ranking::AttackTarget;
+    use crate::runtime::account::ScrapbookCriteria;
 
     fn ident(server: ServerID, _id: u64) -> AccountIdent {
         AccountIdent {
@@ -1355,7 +1341,8 @@ mod tests {
                 find_best(&counts, &hof.player_info, 50, &invalid)
             };
             println!(
-                "iter {iter}: calc_per_player_count={calc_time:?}, find_best={:?} ({} counted, {} best)",
+                "iter {iter}: calc_per_player_count={calc_time:?}, \
+                 find_best={:?} ({} counted, {} best)",
                 start.elapsed(),
                 counts.len(),
                 best.len()

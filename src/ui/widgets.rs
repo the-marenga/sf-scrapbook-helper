@@ -1,19 +1,15 @@
-use crate::ui::style;
-use iced::{
-    Alignment, Element, Length, Theme,
-    alignment::Horizontal,
-    widget::{
-        self, Image, button, checkbox, column, container, progress_bar, row,
-        rule, space, text, tooltip,
-    },
+use iced::alignment::Horizontal;
+use iced::widget::{
+    self, Image, button, checkbox, column, container, progress_bar, row, rule,
+    space, text, tooltip,
 };
+use iced::{Alignment, Element, Length, Theme};
 use iced_fonts::lucide;
 
-use crate::{
-    ClassImages,
-    app::Message,
-    features::overview::{OverviewMessage, RowKey, RowStatusKind},
-};
+use crate::ClassImages;
+use crate::app::Message;
+use crate::features::overview::{OverviewMessage, RowKey, RowStatusKind};
+use crate::ui::style;
 
 pub(crate) type ButtonStyle = fn(&Theme, button::Status) -> button::Style;
 pub(crate) fn active_toolbar_button_style(active: bool) -> ButtonStyle {

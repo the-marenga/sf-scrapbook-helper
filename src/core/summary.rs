@@ -40,13 +40,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
-    use crate::{
-        core::{
-            crawl_queue::WorkerQue,
-            hof::{CharacterInfo, HofIndex},
-        },
-        model::ids::QueID,
-    };
+    use crate::core::crawl_queue::WorkerQue;
+    use crate::core::hof::{CharacterInfo, HofIndex};
+    use crate::model::ids::QueID;
 
     #[test]
     fn view_projects_progress_and_skip_flags() {

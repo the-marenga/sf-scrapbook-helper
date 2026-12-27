@@ -1,7 +1,8 @@
 use iced::{Task, Theme};
 
+use crate::ServerID;
 use crate::app::{App, Message};
-use crate::{ServerID, runtime::Command};
+use crate::runtime::Command;
 
 #[derive(Debug, Clone)]
 pub enum SettingsMessage {
@@ -115,13 +116,12 @@ impl App {
 
 // --- View ---------------------------------------------------------------
 
+use iced::widget::{checkbox, column, container, pick_list, row, space, text};
+use iced::{Alignment, Element, Length};
+use iced_aw::number_input;
+
 use crate::persist::config::Config;
 use crate::ui::widgets::*;
-use iced::{
-    Alignment, Element, Length,
-    widget::{checkbox, column, container, pick_list, row, space, text},
-};
-use iced_aw::number_input;
 
 pub(crate) fn settings_modal_content<'a>(
     config: &'a Config,
@@ -142,14 +142,16 @@ pub(crate) fn settings_modal_content<'a>(
         checkbox(config.auto_fetch_newest)
             .label("Auto-download newer HoF backup")
             .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoFetch(v))),
-        "Checks the shared online Hall of Fame backup on login and downloads it when it is newer than your local copy.",
+        "Checks the shared online Hall of Fame backup on login and downloads \
+         it when it is newer than your local copy.",
     );
 
     let auto_poll = checkbox_help_row(
         checkbox(config.auto_poll)
             .label("Keep characters logged in")
             .on_toggle(|v| Message::Settings(SettingsMessage::SetAutoPoll(v))),
-        "Periodically polls logged-in characters so their sessions stay alive and their tracked data stays fresh.",
+        "Periodically polls logged-in characters so their sessions stay alive \
+         and their tracked data stays fresh.",
     );
 
     let simulation_iterations =
@@ -159,7 +161,8 @@ pub(crate) fn settings_modal_content<'a>(
         .step(1_000);
     let simulation_iterations = setting_row(
         "Simulation iterations",
-        "Number of simulated fights per target when estimating winrate. Higher values are more accurate but take longer.",
+        "Number of simulated fights per target when estimating winrate. \
+         Higher values are more accurate but take longer.",
         8.0,
         simulation_iterations,
     );
@@ -171,7 +174,8 @@ pub(crate) fn settings_modal_content<'a>(
 
     let blacklist_threshold = setting_row(
         "Blacklist threshold",
-        "Hides players from attack target rankings after they have defeated you this many times.",
+        "Hides players from attack target rankings after they have defeated \
+         you this many times.",
         8.0,
         blacklist_threshold,
     );
