@@ -1,5 +1,5 @@
 # <img src="https://github.com/the-marenga/sf-scrapbook-helper/assets/107524538/e7bb7198-8f3f-434b-af4b-060269977d33" width="75" alt="Logo">  S&F Scrapbook Helper
-![Build Status](https://img.shields.io/github/actions/workflow/status/the-marenga/sf-scrapbook-helper/rust.yml?branch=main)  [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) [![Github All Releases](https://img.shields.io/github/downloads/the-marenga/sf-scrapbook-helper/total?logo=github)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest) [<img src='https://storage.ko-fi.com/cdn/kofi3.png?v=3' height='20'>](https://ko-fi.com/J3J0ULD4J)
+![Build Status](https://img.shields.io/github/actions/workflow/status/the-marenga/sf-scrapbook-helper/rust.yml?branch=main) [![Rust](https://img.shields.io/badge/built%20with-Rust-CE422B?logo=rust&logoColor=white&labelColor=1F1F1F)](https://www.rust-lang.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT) [![Github All Releases](https://img.shields.io/github/downloads/the-marenga/sf-scrapbook-helper/total?logo=github)](https://github.com/the-marenga/sf-scrapbook-helper/releases/latest) [<img src='https://storage.ko-fi.com/cdn/kofi3.png?v=3' height='20'>](https://ko-fi.com/J3J0ULD4J)
 
 Find players wearing items you haven't collected yet. Attack the best target manually (which may cost a mushroom), or enable auto-battle to attack automatically whenever your arena fight is free. Supports multiple normal, SF, Google and Steam accounts simultaneously.
 
@@ -49,7 +49,9 @@ If you want to have your account data (username+equipment) removed from the onli
 `remove_hof@marenga.dev`
 
 ## Support
-Found a bug or have a feature request? Open an [issue](https://github.com/the-marenga/sf-scrapbook-helper/issues).
+- **Found a bug?** Open a [bug report](https://github.com/the-marenga/sf-scrapbook-helper/issues/new?template=bug_report.md).
+- **Have an idea?** Open a [feature request](https://github.com/the-marenga/sf-scrapbook-helper/issues/new?template=feature-request.md).
+- **Enjoying the tool?** You can [buy me a coffee](https://ko-fi.com/J3J0ULD4J) to support development.
 
 ## Disclaimer
 Not affiliated with Shakes & Fidget or Playa Games.
