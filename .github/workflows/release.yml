@@ -1,64 +1,83 @@
+name: Release
+
 on:
   release:
-    types: [created]
+    types: [published]
+
+permissions:
+  contents: write
+
+env:
+  TAG_NAME: ${{ github.event.release.tag_name }}
 
 jobs:
   release:
     name: release ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-pc-windows-gnu
+          - target: x86_64-pc-windows-msvc
             archive: zip
             os: windows-latest
             exe_name: sf-scrapbook-helper.exe
+            rustflags: "-D warnings -C target-feature=+crt-static"
           - target: x86_64-unknown-linux-gnu
             archive: tar.gz
             os: ubuntu-latest
             exe_name: sf-scrapbook-helper
+            rustflags: "-D warnings"
           - target: x86_64-apple-darwin
             archive: zip
             os: macos-latest
             exe_name: sf-scrapbook-helper
+            rustflags: "-D warnings"
           - target: aarch64-apple-darwin
             archive: zip
             os: macos-latest
             exe_name: sf-scrapbook-helper
+            rustflags: "-D warnings"
     steps:
       - uses: actions/checkout@v7
+      - name: Check tag matches crate version
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "v$version" != "$TAG_NAME" ]; then
+            echo "::error::Release tag $TAG_NAME does not match Cargo.toml version v$version"
+            exit 1
+          fi
       - uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           target: ${{ matrix.target }}
-      - name: Build Executable
-        run: cargo b -r --target ${{ matrix.target }}
-      - name: Create ZIP archive
+      - name: Build executable
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
-          mkdir -p release
-          cp "./target/${{ matrix.target }}/release/${{ matrix.exe_name }}" "./release/${{ matrix.exe_name }}"
-          if [[ "${{ matrix.os }}" != "windows-latest" ]]; then
-          cd release
-          if [[ "${{ matrix.archive }}" == "tar.gz" ]]; then
-            tar -czf "sf-scrapbook-helper_${{ github.event.release.tag_name }}_${{ matrix.target }}.${{ matrix.archive }}" "${{ matrix.exe_name }}"
+          mkdir -p dist
+          artifact="sf-scrapbook-helper_${TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          cd "target/${{ matrix.target }}/release"
+          if [ "${{ matrix.archive }}" = "tar.gz" ]; then
+            tar -czf "$GITHUB_WORKSPACE/dist/$artifact" "${{ matrix.exe_name }}"
           else
-            zip -j "sf-scrapbook-helper_${{ github.event.release.tag_name }}_${{ matrix.target }}.${{ matrix.archive }}" "${{ matrix.exe_name }}"
+            zip -j "$GITHUB_WORKSPACE/dist/$artifact" "${{ matrix.exe_name }}"
           fi
-          cd ..
-          rm -f "./release/${{ matrix.exe_name }}"
-          else
-            cd release
-            pwsh -Command "Compress-Archive -Path '${{ matrix.exe_name }}' -DestinationPath 'sf-scrapbook-helper_${{ github.event.release.tag_name }}_${{ matrix.target }}.${{ matrix.archive }}'"
-            cd ..
-            pwsh -Command "Remove-Item './release/${{ matrix.exe_name }}'"
-          fi
-      - name: Upload build artifact to release
-        uses: ncipollo/release-action@v1
-        with:
-          artifacts: "./release/sf-scrapbook-helper_${{ github.event.release.tag_name }}_${{ matrix.target }}.${{ matrix.archive }}"
-          allowUpdates: true
-          omitBody: true
-          tag: ${{ github.event.release.tag_name }}
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $artifact = "sf-scrapbook-helper_${env:TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.exe_name }}" -DestinationPath "dist/$artifact"
+      - name: Upload to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact="sf-scrapbook-helper_${TAG_NAME}_${{ matrix.target }}.${{ matrix.archive }}"
+          gh release upload "$TAG_NAME" "dist/$artifact" --clobber
