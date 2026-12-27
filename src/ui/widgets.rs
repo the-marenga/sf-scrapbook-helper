@@ -51,12 +51,12 @@ pub(crate) fn toolbar_action<'a>(
 }
 
 pub(crate) fn done_button(message: Message) -> Element<'static, Message> {
-    modal_primary_button("Done", true, message)
+    modal_primary_button(crate::t!("common-done"), true, message)
 }
 
 pub(crate) fn checkbox_help_row<'a>(
     input: impl Into<Element<'a, Message>>,
-    hint: &'static str,
+    hint: impl Into<String>,
 ) -> Element<'a, Message> {
     let input: Element<'a, Message> = input.into();
     row!(input, help_icon(hint))
@@ -67,7 +67,7 @@ pub(crate) fn checkbox_help_row<'a>(
 
 pub(crate) fn option_row<'a>(
     input: impl Into<Element<'a, Message>>,
-    hint: &'static str,
+    hint: impl Into<String>,
 ) -> Element<'a, Message> {
     container(checkbox_help_row(input, hint))
         .padding([10, 14])
@@ -76,13 +76,13 @@ pub(crate) fn option_row<'a>(
 }
 
 pub(crate) fn setting_row<'a>(
-    label: &'static str,
-    hint: &'static str,
+    label: impl Into<String>,
+    hint: impl Into<String>,
     spacing: f32,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row!(
-        text(label).size(12),
+        text(label.into()).size(12),
         help_icon(hint),
         space::horizontal(),
         control.into(),
@@ -94,12 +94,12 @@ pub(crate) fn setting_row<'a>(
 }
 
 pub(crate) fn control_row<'a>(
-    label: &'static str,
-    hint: &'static str,
+    label: impl Into<String>,
+    hint: impl Into<String>,
     control: impl Into<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     row!(
-        text(label).size(12),
+        text(label.into()).size(12),
         help_icon(hint),
         space::horizontal(),
         control.into(),
@@ -275,24 +275,22 @@ pub(crate) fn table_action_button<'a>(
         .into()
 }
 
-pub(crate) fn class_name(
-    class: sf_api::gamestate::character::Class,
-) -> &'static str {
+pub(crate) fn class_name(class: sf_api::gamestate::character::Class) -> String {
     use sf_api::gamestate::character::Class;
     match class {
-        Class::Warrior => "Warrior",
-        Class::Mage => "Mage",
-        Class::Scout => "Scout",
-        Class::Assassin => "Assassin",
-        Class::BattleMage => "Battle Mage",
-        Class::Berserker => "Berserker",
-        Class::DemonHunter => "Demon Hunter",
-        Class::Druid => "Druid",
-        Class::Bard => "Bard",
-        Class::Necromancer => "Necromancer",
-        Class::Paladin => "Paladin",
-        Class::PlagueDoctor => "Plague Doctor",
-        Class::BloodWeaver => "Blood Weaver",
+        Class::Warrior => crate::t!("class-warrior"),
+        Class::Mage => crate::t!("class-mage"),
+        Class::Scout => crate::t!("class-scout"),
+        Class::Assassin => crate::t!("class-assassin"),
+        Class::BattleMage => crate::t!("class-battle-mage"),
+        Class::Berserker => crate::t!("class-berserker"),
+        Class::DemonHunter => crate::t!("class-demon-hunter"),
+        Class::Druid => crate::t!("class-druid"),
+        Class::Bard => crate::t!("class-bard"),
+        Class::Necromancer => crate::t!("class-necromancer"),
+        Class::Paladin => crate::t!("class-paladin"),
+        Class::PlagueDoctor => crate::t!("class-plague-doctor"),
+        Class::BloodWeaver => crate::t!("class-blood-weaver"),
     }
 }
 
@@ -314,8 +312,10 @@ pub(crate) fn class_cell<'a>(
                 .into(),
         };
     let hint = class
-        .map(|class| format!("Class: {}", class_name(class)))
-        .unwrap_or_else(|| "Class unavailable".to_string());
+        .map(|class| {
+            crate::t!("widgets-class-tooltip", class = class_name(class))
+        })
+        .unwrap_or_else(|| crate::t!("widgets-class-unavailable"));
     container(tip(content, hint))
         .width(Length::Fixed(width))
         .align_x(Horizontal::Center)
@@ -349,7 +349,7 @@ pub(crate) fn account_page_message(
 }
 
 pub(crate) fn stat_row<'a>(
-    label: &'static str,
+    label: impl Into<String>,
     value: impl Into<String>,
 ) -> Element<'a, Message> {
     row!(
@@ -363,7 +363,7 @@ pub(crate) fn stat_row<'a>(
     .into()
 }
 
-pub(crate) fn help_icon(hint: &'static str) -> Element<'static, Message> {
+pub(crate) fn help_icon(hint: impl Into<String>) -> Element<'static, Message> {
     tip(
         container(
             lucide::circle_help()
@@ -380,20 +380,28 @@ pub(crate) fn muted_text<'a>(content: impl Into<String>) -> text::Text<'a> {
 }
 
 pub(crate) fn table_header_label(
-    label: &'static str,
+    label: impl Into<String>,
 ) -> Element<'static, Message> {
-    text(label).size(12).style(style::muted_text_style).into()
+    text(label.into())
+        .size(12)
+        .style(style::muted_text_style)
+        .into()
 }
 
 pub(crate) fn header_tip<'a>(
-    label: &'static str,
+    label: impl Into<String>,
     hint: impl Into<String>,
 ) -> Element<'a, Message> {
     tip(table_header_label(label), hint)
 }
 
-pub(crate) fn header_label(label: &'static str) -> Element<'static, Message> {
-    text(label).size(10).style(style::muted_text_style).into()
+pub(crate) fn header_label(
+    label: impl Into<String>,
+) -> Element<'static, Message> {
+    text(label.into())
+        .size(10)
+        .style(style::muted_text_style)
+        .into()
 }
 
 pub(crate) fn fixed_cell<'a>(
@@ -493,9 +501,9 @@ pub(crate) const SERVER_CODE_WIDTH: f32 = 56.0;
 
 pub(crate) const ARENA_WIDTH: f32 = 58.0;
 
-pub(crate) const AUTO_BATTLE_WIDTH: f32 = 56.0;
+pub(crate) const AUTO_BATTLE_WIDTH: f32 = 76.0;
 
-pub(crate) const AUTO_LURE_WIDTH: f32 = 56.0;
+pub(crate) const AUTO_LURE_WIDTH: f32 = 76.0;
 
 pub(crate) const SCRAPBOOK_COUNT_WIDTH: f32 = 58.0;
 

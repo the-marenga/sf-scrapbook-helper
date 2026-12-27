@@ -29,6 +29,9 @@ pub struct Config {
     pub blacklist_threshold: usize,
     #[serde(default = "default_locale", skip)]
     pub num_format: CustomFormat,
+    /// UI language code (`en`, `de`, `cs`, `fr`); `None` follows the OS.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 fn default_locale() -> CustomFormat {
@@ -66,6 +69,7 @@ impl Default for Config {
             simulation_iterations: default_simulation_iterations(),
             blacklist_threshold: default_blacklist_threshhold(),
             num_format: default_locale(),
+            language: None,
         }
     }
 }

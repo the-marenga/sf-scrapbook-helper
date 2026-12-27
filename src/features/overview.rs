@@ -263,20 +263,20 @@ fn active_row(
     let (status_label, status_kind, status_detail, next_free_fight) =
         match &account.status {
             AccountStatus::LoggingIn | AccountStatus::LoggingInAgain => (
-                "Logging in".to_string(),
+                crate::t!("overview-status-logging-in"),
                 RowStatusKind::LoggingIn,
                 None,
                 None,
             ),
             AccountStatus::Idle => (
-                "Idle".to_string(),
+                crate::t!("overview-status-idle"),
                 RowStatusKind::Idle,
                 None,
                 account.next_free_fight,
             ),
             AccountStatus::Busy(reason) => (
                 if reason.is_empty() {
-                    "Busy".to_string()
+                    crate::t!("overview-status-busy")
                 } else {
                     reason.clone()
                 },
@@ -285,7 +285,7 @@ fn active_row(
                 account.next_free_fight,
             ),
             AccountStatus::FatalError(error) => (
-                "Error".to_string(),
+                crate::t!("overview-status-error"),
                 RowStatusKind::Error,
                 (!error.trim().is_empty()).then(|| error.clone()),
                 None,
@@ -331,7 +331,7 @@ fn saved_row(
         }),
         name,
         server_url,
-        status_label: "Logged out".to_string(),
+        status_label: crate::t!("overview-status-logged-out"),
         status_detail: None,
         status_kind: RowStatusKind::LoggedOut,
         online: false,
@@ -349,7 +349,7 @@ fn pending_row(entry: &ImportEntry) -> OverviewRow {
         kind: RowKind::Pending(entry.clone()),
         name: entry.ident.name.clone(),
         server_url: entry.ident.server.clone(),
-        status_label: "SSO pending".to_string(),
+        status_label: crate::t!("overview-status-sso-pending"),
         status_detail: None,
         status_kind: RowStatusKind::SsoPending,
         online: false,
@@ -490,34 +490,35 @@ fn crawling_display(server: &ServerInfo, config: &Config) -> CrawlingDisplay {
     match &server.crawling {
         CrawlingStatus::Waiting => CrawlingDisplay {
             kind: CrawlKind::Waiting,
-            label: "Waiting".into(),
-            tooltip: "Crawler waiting".into(),
+            label: crate::t!("overview-crawl-waiting"),
+            tooltip: crate::t!("overview-crawl-tooltip-waiting"),
         },
         CrawlingStatus::Restoring => CrawlingDisplay {
             kind: CrawlKind::Restoring,
-            label: "Restoring".into(),
-            tooltip: "Restoring crawler state".into(),
+            label: crate::t!("overview-crawl-restoring"),
+            tooltip: crate::t!("overview-crawl-tooltip-restoring"),
         },
         CrawlingStatus::CrawlingFailed(_) => CrawlingDisplay {
             kind: CrawlKind::Error,
-            label: "Error".into(),
-            tooltip: "Crawl failed".into(),
+            label: crate::t!("overview-crawl-error"),
+            tooltip: crate::t!("overview-crawl-tooltip-error"),
         },
         CrawlingStatus::Crawling { view, .. } => {
             let remaining = view.remaining;
             if remaining == 0 {
                 CrawlingDisplay {
                     kind: CrawlKind::Finished,
-                    label: "Finished".into(),
-                    tooltip: "Crawl finished".into(),
+                    label: crate::t!("overview-crawl-finished"),
+                    tooltip: crate::t!("overview-crawl-tooltip-finished"),
                 }
             } else {
                 CrawlingDisplay {
                     kind: CrawlKind::Crawling,
                     label: compact_count(remaining),
-                    tooltip: format!(
-                        "Crawler: {} remaining",
-                        remaining.to_formatted_string(&config.num_format)
+                    tooltip: crate::t!(
+                        "overview-crawl-tooltip-remaining",
+                        remaining =
+                            remaining.to_formatted_string(&config.num_format)
                     ),
                 }
             }
@@ -945,14 +946,14 @@ fn batch_actions<'a>(
 ) -> Element<'a, Message> {
     let login = toolbar_action(
         lucide::log_in().size(13.0),
-        text("Log in").size(12),
+        text(crate::t!("overview-log-in")).size(12),
         style::toolbar_success_button_style,
         login_enabled.then_some(Message::Overview(OverviewMessage::BatchLogin)),
     );
 
     let logout = toolbar_action(
         lucide::log_out().size(13.0),
-        text("Log out").size(12),
+        text(crate::t!("overview-log-out")).size(12),
         style::toolbar_danger_button_style,
         logout_enabled
             .then_some(Message::Overview(OverviewMessage::BatchLogout)),
@@ -961,16 +962,16 @@ fn batch_actions<'a>(
     let mut actions = row!(login, logout).spacing(4).align_y(Alignment::Center);
     actions = actions.push(toolbar_action(
         lucide::settings().size(13.0),
-        text("Settings").size(12),
+        text(crate::t!("overview-settings")).size(12),
         style::toolbar_button_style,
         settings_enabled
             .then_some(Message::Overview(OverviewMessage::OpenAccountSettings)),
     ));
 
     let forget_label = if overview.confirm_batch_forget {
-        "Remove?"
+        crate::t!("overview-remove-confirm")
     } else {
-        "Remove"
+        crate::t!("overview-remove")
     };
     actions = actions.push(toolbar_action(
         lucide::trash().size(13.0),
@@ -987,14 +988,15 @@ fn batch_actions<'a>(
 }
 
 fn search_box<'a>(overview: &'a OverviewState) -> Element<'a, Message> {
-    let input = text_input("Search characters or servers...", &overview.search)
-        .on_input(|value| {
-            Message::Overview(OverviewMessage::SearchChanged(value))
-        })
-        .padding([5, 8])
-        .size(12)
-        .style(style::search_input_style)
-        .width(Length::Fill);
+    let input =
+        text_input(&crate::t!("overview-search-placeholder"), &overview.search)
+            .on_input(|value| {
+                Message::Overview(OverviewMessage::SearchChanged(value))
+            })
+            .padding([5, 8])
+            .size(12)
+            .style(style::search_input_style)
+            .width(Length::Fill);
     row!(lucide::search().size(14.0), input)
         .spacing(6)
         .align_y(Alignment::Center)
@@ -1012,7 +1014,7 @@ pub(crate) fn app_bar<'a>(
     let overview_active =
         matches!(current_view, View::Overview | View::Account { .. });
     let settings_active = overview.settings_open;
-    let tab = |label: &'static str,
+    let tab = |label: String,
                active: bool,
                message: Message|
      -> Element<'static, Message> {
@@ -1025,7 +1027,7 @@ pub(crate) fn app_bar<'a>(
     let mut tabs = row!().spacing(8).align_y(Alignment::Center);
     if !matches!(current_view, View::Overview) {
         tabs = tabs.push(tab(
-            "Overview",
+            crate::t!("overview-tab"),
             overview_active,
             Message::Overview(OverviewMessage::ViewOverview),
         ));
@@ -1034,7 +1036,7 @@ pub(crate) fn app_bar<'a>(
 
     let global_settings = toolbar_action(
         lucide::settings().size(16.0),
-        text("Global Settings"),
+        text(crate::t!("settings-title")),
         active_toolbar_button_style(settings_active),
         Some(Message::Settings(SettingsMessage::OpenSettings)),
     );
@@ -1056,13 +1058,13 @@ pub(crate) fn app_bar<'a>(
                     lucide::x().size(13.0),
                     Message::Overview(OverviewMessage::ClearSelection),
                 ),
-                "Clear selection",
+                crate::t!("overview-clear-selection"),
             ));
         }
         bar = bar.push(search_box(overview));
         bar = bar.push(toolbar_action(
             lucide::user_plus().size(16.0),
-            text("Add Account"),
+            text(crate::t!("overview-add-account")),
             style::toolbar_accent_button_style,
             Some(Message::Login(LoginMessage::ViewAddAccount)),
         ));
@@ -1090,12 +1092,15 @@ pub(crate) fn view_overview<'a>(
     if rows.is_empty() {
         let empty = column![
             lucide::users().size(34.0),
-            text("No accounts yet").size(20),
-            muted_text("Add an account to start using the helper.").size(13),
+            text(crate::t!("overview-no-accounts")).size(20),
+            muted_text(crate::t!("overview-no-accounts-hint")).size(13),
             button(
-                row!(lucide::user_plus().size(16.0), text("Add Account"))
-                    .spacing(4)
-                    .align_y(Alignment::Center),
+                row!(
+                    lucide::user_plus().size(16.0),
+                    text(crate::t!("overview-add-account"))
+                )
+                .spacing(4)
+                .align_y(Alignment::Center),
             )
             .padding([6, 10])
             .style(button::primary)
@@ -1116,9 +1121,9 @@ pub(crate) fn view_overview<'a>(
     let table_card: Element<'a, Message> = if visible.is_empty() {
         let empty = column![
             lucide::search().size(30.0),
-            text("No matches").size(18),
-            muted_text("No characters match your search.").size(13),
-            button("Clear search")
+            text(crate::t!("overview-no-matches")).size(18),
+            muted_text(crate::t!("overview-no-matches-hint")).size(13),
+            button(text(crate::t!("overview-clear-search")))
                 .padding([5, 10])
                 .style(button::secondary)
                 .on_press(Message::Overview(OverviewMessage::SearchChanged(
@@ -1183,33 +1188,25 @@ pub(crate) fn account_settings_modal_content<'a>(
         .collect::<Vec<_>>()
         .join(", ");
 
-    let mut summary_row =
-        row!(text("Account Settings").size(14), space::horizontal())
-            .spacing(10)
-            .align_y(Alignment::Center)
-            .width(Length::Fill);
-    let summary = format!(
-        "{} selected account{}",
-        selected_rows.len(),
-        if selected_rows.len() == 1 { "" } else { "s" }
-    );
+    let mut summary_row = row!(
+        text(crate::t!("overview-account-settings")).size(14),
+        space::horizontal()
+    )
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .width(Length::Fill);
+    let summary =
+        crate::t!("overview-selected-accounts", count = selected_rows.len());
     summary_row =
         summary_row.push(tip(muted_text(summary).size(12), selected_names));
     if skipped > 0 {
-        let skipped_hint = format!(
-            "{skipped} selected {} no saved config and will be skipped.",
-            if skipped == 1 {
-                "account has"
-            } else {
-                "accounts have"
-            }
-        );
+        let skipped_hint = crate::t!("overview-skipped-hint", count = skipped);
         summary_row = summary_row.push(tip(
             row!(
                 lucide::triangle_alert()
                     .size(12.0)
                     .style(style::warning_text_style),
-                text(format!("{skipped} skipped")).size(11),
+                text(crate::t!("overview-skipped", count = skipped)).size(11),
             )
             .spacing(4)
             .align_y(Alignment::Center),
@@ -1233,12 +1230,12 @@ pub(crate) fn account_settings_modal_content<'a>(
     }
 
     let cancel = modal_button(
-        "Cancel",
+        crate::t!("common-cancel"),
         style::toolbar_button_style,
         Message::Overview(OverviewMessage::CloseAccountSettings),
     );
     let apply = modal_primary_button(
-        "Apply",
+        crate::t!("common-apply"),
         draft.is_dirty(),
         Message::Overview(OverviewMessage::ApplyAccountSettings),
     );
@@ -1258,15 +1255,16 @@ fn bulk_setting_row<'a>(
 ) -> Element<'a, Message> {
     let (label, hint) = match setting {
         BulkSetting::AutoLogin => (
-            "Auto-login", "Logs in automatically when the helper starts.",
+            crate::t!("overview-bulk-auto-login"),
+            crate::t!("overview-bulk-auto-login-hint"),
         ),
         BulkSetting::AutoBattle => (
-            "Auto-battle",
-            "Changes online accounts now; saved for the next login.",
+            crate::t!("overview-bulk-auto-battle"),
+            crate::t!("overview-bulk-auto-battle-hint"),
         ),
         BulkSetting::AutoLure => (
-            "Auto-lure",
-            "Changes online accounts now; saved for the next login.",
+            crate::t!("overview-bulk-auto-lure"),
+            crate::t!("overview-bulk-auto-lure-hint"),
         ),
     };
     let summary = setting_summary(configs.iter().copied(), setting);
@@ -1289,21 +1287,26 @@ fn bulk_setting_row<'a>(
                     lucide::triangle_alert()
                         .size(11.0)
                         .style(style::warning_text_style),
-                    text("Mixed").size(10),
+                    text(crate::t!("overview-bulk-mixed")).size(10),
                 )
                 .spacing(3)
                 .align_y(Alignment::Center),
             )
             .padding([1, 6])
             .style(style::neutral_badge_style),
-            format!(
-                "{enabled} enabled, {disabled} disabled across {} accounts",
-                enabled + disabled
-            ),
+            {
+                let total: usize = enabled + disabled;
+                crate::t!(
+                    "overview-bulk-mixed-tooltip",
+                    enabled = enabled,
+                    disabled = disabled,
+                    total = total
+                )
+            },
         ));
     }
     right = right.push(tri_choice(
-        "On",
+        crate::t!("overview-bulk-on"),
         current == TriChange::Enable,
         allow_on,
         Message::Overview(OverviewMessage::SetBulkSetting {
@@ -1312,7 +1315,7 @@ fn bulk_setting_row<'a>(
         }),
     ));
     right = right.push(tri_choice(
-        "Off",
+        crate::t!("overview-bulk-off"),
         current == TriChange::Disable,
         allow_off,
         Message::Overview(OverviewMessage::SetBulkSetting {
@@ -1329,7 +1332,7 @@ fn bulk_setting_row<'a>(
 }
 
 fn tri_choice<'a>(
-    label: &'static str,
+    label: String,
     selected: bool,
     enabled: bool,
     message: Message,
@@ -1343,11 +1346,14 @@ fn tri_choice<'a>(
     };
     let button = button(text(label).size(12)).padding([4, 12]).style(style);
     if selected {
-        tip(button.on_press(message), "Click again to leave unchanged")
+        tip(
+            button.on_press(message),
+            crate::t!("overview-bulk-click-again"),
+        )
     } else if enabled {
         button.on_press(message).into()
     } else {
-        tip(button, "Current value for all selected accounts")
+        tip(button, crate::t!("overview-bulk-current"))
     }
 }
 
@@ -1359,9 +1365,9 @@ fn overview_header<'a>(
     let select_all = tip(
         fixed_cell(CHECK_WIDTH, select_checkbox(all_selected, all_keys)),
         if all_selected {
-            "Clear selection"
+            crate::t!("overview-clear-selection")
         } else {
-            "Select all visible accounts"
+            crate::t!("overview-select-all")
         },
     );
     let contents = row!(
@@ -1370,22 +1376,37 @@ fn overview_header<'a>(
             STATUS_WIDTH,
             sort_icon_header(
                 lucide::activity().size(14.0).into(),
-                "Status",
+                crate::t!("overview-col-status"),
                 SortColumn::Status,
                 sort,
             )
         ),
         fixed_cell(
             SERVER_CODE_WIDTH,
-            sort_header("SERVER", SortColumn::Server, sort)
+            sort_header(
+                crate::t!("overview-col-server"),
+                SortColumn::Server,
+                sort,
+            )
         ),
-        name_cell(sort_header("CHARACTER", SortColumn::Character, sort)),
-        fixed_cell(ARENA_WIDTH, sort_header("ARENA", SortColumn::Arena, sort)),
+        name_cell(sort_header(
+            crate::t!("overview-col-character"),
+            SortColumn::Character,
+            sort,
+        )),
+        fixed_cell(
+            ARENA_WIDTH,
+            sort_header(
+                crate::t!("overview-col-arena"),
+                SortColumn::Arena,
+                sort
+            ),
+        ),
         fixed_cell(
             AUTO_BATTLE_WIDTH,
             sort_icon_header(
                 lucide::sword().size(14.0).into(),
-                "Auto-Battle",
+                crate::t!("overview-col-auto-battle"),
                 SortColumn::AutoBattle,
                 sort,
             )
@@ -1394,7 +1415,7 @@ fn overview_header<'a>(
             AUTO_LURE_WIDTH,
             sort_icon_header(
                 lucide::ghost().size(14.0).into(),
-                "Auto-Lure",
+                crate::t!("overview-col-auto-lure"),
                 SortColumn::AutoLure,
                 sort,
             )
@@ -1405,10 +1426,13 @@ fn overview_header<'a>(
                 lucide::book_open()
                     .size(14.0)
                     .style(style::muted_text_style),
-                "Scrapbook items",
+                crate::t!("overview-col-scrapbook"),
             )
         ),
-        fixed_cell(CRAWLING_STATUS_WIDTH, header_label("CRAWL")),
+        fixed_cell(
+            CRAWLING_STATUS_WIDTH,
+            header_label(crate::t!("overview-col-crawl"))
+        ),
     )
     .spacing(ROW_SPACING)
     .align_y(Alignment::Center)
@@ -1421,10 +1445,11 @@ fn overview_header<'a>(
 }
 
 fn sort_header<'a>(
-    label: &'static str,
+    label: impl Into<String>,
     column: SortColumn,
     current: Option<SortSpec>,
 ) -> Element<'a, Message> {
+    let label: String = label.into();
     let (active, suffix) = match current {
         Some(spec) if spec.column == column => (
             true,
@@ -1444,7 +1469,7 @@ fn sort_header<'a>(
 
 fn sort_icon_header<'a>(
     icon: Element<'a, Message>,
-    hint: &'static str,
+    hint: impl Into<String>,
     column: SortColumn,
     current: Option<SortSpec>,
 ) -> Element<'a, Message> {
@@ -1474,33 +1499,42 @@ fn status_cell(entry: &OverviewRow) -> Element<'static, Message> {
     let kind = entry.status_kind;
     let tone = status_tone(kind);
     let status_hint = match kind {
-        RowStatusKind::Idle => "Idle".to_string(),
-        RowStatusKind::Busy if entry.status_label == "Busy" => {
-            "Busy".to_string()
+        RowStatusKind::Idle => crate::t!("overview-status-idle"),
+        RowStatusKind::Busy
+            if entry.status_label == crate::t!("overview-status-busy") =>
+        {
+            crate::t!("overview-status-busy")
         }
-        RowStatusKind::Busy => format!("Busy: {}", entry.status_label),
-        RowStatusKind::LoggingIn => "Logging in".to_string(),
+        RowStatusKind::Busy => {
+            crate::t!(
+                "overview-status-busy-with",
+                reason = entry.status_label.clone()
+            )
+        }
+        RowStatusKind::LoggingIn => crate::t!("overview-status-logging-in"),
         RowStatusKind::Error => match &entry.status_detail {
-            Some(detail) => format!("Error: {detail}"),
-            None => "Error".to_string(),
+            Some(detail) => {
+                crate::t!("overview-status-error-with", error = detail.clone())
+            }
+            None => crate::t!("overview-status-error"),
         },
-        RowStatusKind::LoggedOut => "Logged out".to_string(),
-        RowStatusKind::SsoPending => "SSO pending".to_string(),
+        RowStatusKind::LoggedOut => crate::t!("overview-status-logged-out"),
+        RowStatusKind::SsoPending => crate::t!("overview-status-sso-pending"),
     };
     let (action_hint, action) = match &entry.kind {
         RowKind::Active(ident) => (
-            "Open account",
+            crate::t!("overview-action-open"),
             Message::Account(AccountMessage::ShowPlayer { ident: *ident }),
         ),
         RowKind::Saved(saved) => (
-            "Log in",
+            crate::t!("overview-action-log-in"),
             Message::Login(LoginMessage::LoginSaved {
                 server_id: saved.server_id,
                 name: saved.name.clone(),
             }),
         ),
         RowKind::Pending(pending) => (
-            "Continue login",
+            crate::t!("overview-action-continue-login"),
             Message::Login(LoginMessage::SSOImport { id: pending.id }),
         ),
     };
@@ -1537,11 +1571,11 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
                     lucide::circle_check()
                         .size(12.0)
                         .style(style::success_text_style),
-                    text("Ready").size(11),
+                    text(crate::t!("overview-arena-ready")).size(11),
                 )
                 .spacing(3)
                 .align_y(Alignment::Center),
-                "Arena fight ready",
+                crate::t!("overview-arena-ready-hint"),
             ),
         ),
         Some(time) => {
@@ -1563,9 +1597,9 @@ fn arena_cell(next: Option<DateTime<Local>>) -> Element<'static, Message> {
                     )
                     .spacing(3)
                     .align_y(Alignment::Center),
-                    format!(
-                        "Next free arena fight at {}",
-                        time.format("%H:%M:%S")
+                    crate::t!(
+                        "overview-next-arena",
+                        time = time.format("%H:%M:%S").to_string()
                     ),
                 ),
             )
@@ -1581,16 +1615,25 @@ fn auto_cell(
     name: &str,
 ) -> Element<'static, Message> {
     let setting = if is_battle {
-        "Auto-battle"
+        crate::t!("overview-auto-battle")
     } else {
-        "Auto-lure"
+        crate::t!("overview-auto-lure")
     };
     match (value, ident) {
         (Some(value), Some(ident)) => {
-            let hint = format!(
-                "{setting} for {name}: {}",
-                if value { "on" } else { "off" }
-            );
+            let hint = if value {
+                crate::t!(
+                    "overview-auto-tooltip-on",
+                    setting = setting.clone(),
+                    name = name
+                )
+            } else {
+                crate::t!(
+                    "overview-auto-tooltip-off",
+                    setting = setting.clone(),
+                    name = name
+                )
+            };
             let toggle = checkbox(value).size(14).on_toggle(move |nv| {
                 if is_battle {
                     Message::Account(AccountMessage::AutoBattle {
@@ -1609,12 +1652,30 @@ fn auto_cell(
         (Some(true), None) => {
             let icon =
                 lucide::check().size(14.0).style(style::success_text_style);
-            fixed_cell(width, tip(icon, format!("{setting} saved: on")))
+            fixed_cell(
+                width,
+                tip(
+                    icon,
+                    crate::t!(
+                        "overview-auto-saved-on",
+                        setting = setting.clone()
+                    ),
+                ),
+            )
         }
         (Some(false), None) => {
             let icon =
                 lucide::minus().size(14.0).style(style::muted_text_style);
-            fixed_cell(width, tip(icon, format!("{setting} saved: off")))
+            fixed_cell(
+                width,
+                tip(
+                    icon,
+                    crate::t!(
+                        "overview-auto-saved-off",
+                        setting = setting.clone()
+                    ),
+                ),
+            )
         }
         (None, _) => dash_cell(width),
     }
@@ -1672,7 +1733,8 @@ fn table_row<'a>(
     let name_cell_el: Element<'a, Message> = match &entry.kind {
         RowKind::Active(ident) => {
             let ident = *ident;
-            let open_hint = format!("Open {name}");
+            let open_hint =
+                crate::t!("overview-open-account-hint", name = name.clone());
             name_cell(tip(
                 button(text(name).size(13))
                     .padding(0)
@@ -1756,12 +1818,12 @@ fn table_row<'a>(
 
 pub(crate) fn view_overview_empty_hint() -> Element<'static, Message> {
     let header = subview_header(
-        "Account",
+        crate::t!("common-accounts"),
         Message::Overview(OverviewMessage::ViewOverview),
     );
     let body = column![
-        text("This account is no longer available").size(18),
-        button(text("Back to Overview").size(12))
+        text(crate::t!("overview-account-unavailable")).size(18),
+        button(text(crate::t!("overview-back-to-overview")).size(12))
             .padding([5, 10])
             .style(style::toolbar_accent_button_style)
             .on_press(Message::Overview(OverviewMessage::ViewOverview)),

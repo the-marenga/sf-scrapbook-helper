@@ -25,20 +25,27 @@ pub fn view_underworld<'a>(
 ) -> Element<'a, Message> {
     match &player.status {
         AccountStatus::LoggingIn => {
-            return account_page_message("Logging in...", false);
+            return account_page_message(crate::t!("common-logging-in"), false);
         }
         AccountStatus::Idle | AccountStatus::Busy(_) => {}
         AccountStatus::FatalError(err) => {
-            return account_page_message(format!("Error: {err}"), true);
+            return account_page_message(
+                crate::t!("common-error", error = err),
+                true,
+            );
         }
         AccountStatus::LoggingInAgain => {
-            return account_page_message("Logging in again...", false);
+            return account_page_message(
+                crate::t!("common-logging-in-again"),
+                false,
+            );
         }
     }
 
     let Some(info) = &player.underworld_info else {
         return account_page_message(
-            "Underworld is not unlocked for this account.", false,
+            crate::t!("underworld-not-unlocked"),
+            false,
         );
     };
 
@@ -56,17 +63,23 @@ pub fn view_underworld<'a>(
     let mut sidebar = column!(
         crate::features::crawling::crawler_panel(server, config),
         rule::horizontal(1).style(style::separator_style),
-        stat_row("Lured today", format!("{}/5", info.underworld.lured_today),),
         stat_row(
-            "Souls filled",
+            crate::t!("underworld-stat-lured"),
+            format!("{}/5", info.underworld.lured_today),
+        ),
+        stat_row(
+            crate::t!("underworld-stat-souls"),
             format!(
                 "{:.0}%",
                 (souls as f32 / souls_limit.max(1) as f32) * 100.0
             ),
         ),
-        stat_row("Avg unit level", format!("{avg_level:.0}")),
+        stat_row(
+            crate::t!("underworld-stat-avg-level"),
+            format!("{avg_level:.0}")
+        ),
         rule::horizontal(1).style(style::separator_style),
-        muted_text("Lure filter").size(11),
+        muted_text(crate::t!("underworld-lure-filter")).size(11),
     )
     .spacing(10)
     .width(Length::Fill);
@@ -78,38 +91,38 @@ pub fn view_underworld<'a>(
         })
     });
     sidebar = sidebar.push(control_row(
-        "Max level",
-        "Only include lure targets whose level is at most this value.",
+        crate::t!("underworld-max-level"),
+        crate::t!("underworld-max-level-hint"),
         max_lvl,
     ));
 
     sidebar = sidebar.push(rule::horizontal(1).style(style::separator_style));
     sidebar = sidebar.push(checkbox_help_row(
         checkbox(info.auto_lure)
-            .label("Auto-lure")
+            .label(crate::t!("underworld-auto-lure"))
             .on_toggle(|state| {
                 Message::Account(AccountMessage::AutoLure {
                     ident: player.ident,
                     state,
                 })
             }),
-        "Automatically lures a fresh target from the list while daily lures \
-         remain.",
+        crate::t!("underworld-auto-lure-hint"),
     ));
     sidebar = sidebar.push(tip(
-        button(text("Copy best lures").size(12))
+        button(text(crate::t!("underworld-copy-best-lures")).size(12))
             .padding([5, 10])
             .style(style::toolbar_button_style)
             .on_press(Message::Account(AccountMessage::CopyBestLures {
                 ident: player.ident,
             })),
-        "Copy the ranked list of lure targets to the clipboard.",
+        crate::t!("underworld-copy-best-lures-hint"),
     ));
 
     if !info.attack_log.is_empty() {
         sidebar =
             sidebar.push(rule::horizontal(1).style(style::separator_style));
-        sidebar = sidebar.push(muted_text("Recent lures").size(11));
+        sidebar = sidebar
+            .push(muted_text(crate::t!("underworld-recent-lures")).size(11));
         let mut log = column!().spacing(3).width(Length::Fill);
         for (time, target, won) in info.attack_log.iter().rev() {
             let icon = if *won {
@@ -140,21 +153,37 @@ pub fn view_underworld<'a>(
 
     let lure_limit_reached = info.underworld.lured_today >= 5;
     let table: Element<'a, Message> = if info.best.is_empty() {
-        empty_card(muted_text("No lure targets yet.").size(12))
+        empty_card(muted_text(crate::t!("underworld-no-targets")).size(12))
     } else {
         let header = table_header(
             row!(
                 fixed_cell(44.0, table_header_label("")),
-                fixed_cell(44.0, header_tip("Class", "Character class")),
-                fixed_cell(52.0, header_tip("Level", "Character level")),
                 fixed_cell(
-                    56.0,
+                    44.0,
                     header_tip(
-                        "Items", "Equipment items carried by the target",
+                        crate::t!("table-col-class"),
+                        crate::t!("table-col-class-hint"),
                     ),
                 ),
-                container(header_tip("Name", "Character name"))
-                    .width(Length::Fill),
+                fixed_cell(
+                    52.0,
+                    header_tip(
+                        crate::t!("table-col-level"),
+                        crate::t!("table-col-level-hint"),
+                    ),
+                ),
+                fixed_cell(
+                    76.0,
+                    header_tip(
+                        crate::t!("underworld-col-items"),
+                        crate::t!("underworld-col-items-hint"),
+                    ),
+                ),
+                container(header_tip(
+                    crate::t!("table-col-name"),
+                    crate::t!("table-col-name-hint"),
+                ))
+                .width(Length::Fill),
             )
             .spacing(6)
             .align_y(Alignment::Center)
@@ -173,7 +202,7 @@ pub fn view_underworld<'a>(
                     button(lure_icon)
                         .padding([4, 7])
                         .style(style::table_action_button_style),
-                    "Daily lure limit reached",
+                    crate::t!("underworld-daily-limit"),
                 )
             } else {
                 tip(
@@ -187,7 +216,7 @@ pub fn view_underworld<'a>(
                             },
                         }),
                     ),
-                    "Lure",
+                    crate::t!("underworld-lure"),
                 )
             };
             body = body.push(
@@ -200,7 +229,7 @@ pub fn view_underworld<'a>(
                             text(target.level.to_string()).size(12),
                         ),
                         fixed_cell(
-                            56.0,
+                            76.0,
                             text(target.equipment.len().to_string()).size(12),
                         ),
                         container(text(&target.name).size(12))

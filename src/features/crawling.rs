@@ -210,20 +210,20 @@ pub(crate) fn crawler_panel<'a>(
             lucide::hourglass()
                 .size(13.0)
                 .style(style::muted_text_style),
-            muted_text("Crawler waiting").size(12),
+            muted_text(crate::t!("crawling-waiting")).size(12),
         ),
         CrawlingStatus::Restoring => status_row(
             lucide::refresh_cw()
                 .size(13.0)
                 .style(style::muted_text_style),
-            muted_text("Loading server data...").size(12),
+            muted_text(crate::t!("crawling-restoring")).size(12),
         ),
         CrawlingStatus::CrawlingFailed(error) => tip(
             status_row(
                 lucide::triangle_alert()
                     .size(13.0)
                     .style(style::danger_text_style),
-                text("Crawling failed")
+                text(crate::t!("crawling-failed"))
                     .size(12)
                     .style(style::danger_text_style),
             ),
@@ -238,9 +238,10 @@ pub(crate) fn crawler_panel<'a>(
                     lucide::circle_check()
                         .size(13.0)
                         .style(style::success_text_style),
-                    muted_text(format!(
-                        "HoF complete · {}",
-                        crawled.to_formatted_string(&config.num_format)
+                    muted_text(crate::t!(
+                        "crawling-complete",
+                        crawled =
+                            crawled.to_formatted_string(&config.num_format)
                     ))
                     .size(12),
                 )
@@ -249,10 +250,11 @@ pub(crate) fn crawler_panel<'a>(
                     lucide::loader_circle()
                         .size(13.0)
                         .style(style::primary_text_style),
-                    text(format!(
-                        "Fetched {}/{}",
-                        crawled.to_formatted_string(&config.num_format),
-                        total.to_formatted_string(&config.num_format)
+                    text(crate::t!(
+                        "crawling-fetched",
+                        crawled =
+                            crawled.to_formatted_string(&config.num_format),
+                        total = total.to_formatted_string(&config.num_format)
                     ))
                     .size(12),
                 )
@@ -265,7 +267,7 @@ pub(crate) fn crawler_panel<'a>(
             lucide::settings().size(14.0),
             Message::Account(AccountMessage::SetCrawlerSettings { open: true }),
         ),
-        "Crawler settings",
+        crate::t!("crawling-settings-tooltip"),
     );
 
     let mut panel = column!(
@@ -296,7 +298,7 @@ pub(crate) fn crawler_modal_content<'a>(
     let sid = server.ident.id;
     let header = modal_header(
         row!(
-            text("Crawler Settings").size(14),
+            text(crate::t!("crawling-settings-title")).size(14),
             space::horizontal(),
             muted_text(get_server_code(&server.ident.url)).size(12),
         )
@@ -305,8 +307,8 @@ pub(crate) fn crawler_modal_content<'a>(
         .width(Length::Fill),
     );
 
-    let form_row = |label: &'static str,
-                    hint: &'static str,
+    let form_row = |label: String,
+                    hint: String,
                     control: Element<'a, Message>|
      -> Element<'a, Message> {
         setting_row(
@@ -334,12 +336,14 @@ pub(crate) fn crawler_modal_content<'a>(
             };
             let mut progress_block = column!(
                 row!(
-                    muted_text("Crawler progress").size(12),
+                    muted_text(crate::t!("crawling-progress")).size(12),
                     space::horizontal(),
-                    text(format!(
-                        "{} / {} · {percent}%",
-                        crawled.to_formatted_string(&config.num_format),
-                        total.to_formatted_string(&config.num_format),
+                    text(crate::t!(
+                        "crawling-progress-value",
+                        crawled =
+                            crawled.to_formatted_string(&config.num_format),
+                        total = total.to_formatted_string(&config.num_format),
+                        percent = percent,
                     ))
                     .size(12),
                 )
@@ -372,8 +376,8 @@ pub(crate) fn crawler_modal_content<'a>(
                 },
             );
             body_col = body_col.push(form_row(
-                "Crawl order",
-                "Order used to fetch Hall of Fame pages during a crawl.",
+                crate::t!("crawling-order-label"),
+                crate::t!("crawling-order-hint"),
                 order_picker.width(Length::Fill).into(),
             ));
 
@@ -388,8 +392,8 @@ pub(crate) fn crawler_modal_content<'a>(
                     })
                 });
             body_col = body_col.push(form_row(
-                "Min level",
-                "Only include players at or above this level.",
+                crate::t!("crawling-min-level-label"),
+                crate::t!("crawling-min-level-hint"),
                 min_input.into(),
             ));
 
@@ -402,14 +406,14 @@ pub(crate) fn crawler_modal_content<'a>(
                     })
                 });
             body_col = body_col.push(form_row(
-                "Max level",
-                "Only include players at or below this level.",
+                crate::t!("crawling-max-level-label"),
+                crate::t!("crawling-max-level-hint"),
                 max_input.into(),
             ));
 
             body_col = body_col.push(checkbox_help_row(
                 checkbox(view.only_in_guild)
-                    .label("Only players in a guild")
+                    .label(crate::t!("crawling-only-guild-label"))
                     .on_toggle(move |only_in_guild| {
                         Message::Crawling(
                             CrawlingMessage::CrawlerSetOnlyInGuild {
@@ -418,36 +422,34 @@ pub(crate) fn crawler_modal_content<'a>(
                             },
                         )
                     }),
-                "Only include players who are currently in a guild.",
+                crate::t!("crawling-only-guild-hint"),
             ));
 
             footer_actions.push(tip(
                 modal_button(
-                    "Clear HoF",
+                    crate::t!("crawling-clear-hof"),
                     style::toolbar_danger_button_style,
                     Message::Crawling(CrawlingMessage::ClearHof(sid)),
                 ),
-                "Discard local crawl progress and start over from the \
-                 server's player list.",
+                crate::t!("crawling-clear-hof-hint"),
             ));
             footer_actions.push(tip(
                 modal_button(
-                    "Save HoF",
+                    crate::t!("crawling-save-hof"),
                     style::toolbar_button_style,
                     Message::Crawling(CrawlingMessage::SaveHoF(sid)),
                 ),
-                "Save the current crawl progress to a local HoF backup.",
+                crate::t!("crawling-save-hof-hint"),
             ));
         }
         CrawlingStatus::Waiting => {
-            body_col = body_col.push(
-                muted_text("Crawler is waiting for player data.").size(12),
-            );
+            body_col = body_col
+                .push(muted_text(crate::t!("crawling-waiting-data")).size(12));
         }
         CrawlingStatus::Restoring => {
             body_col = body_col.push(status_row(
                 lucide::refresh_cw().size(13.0),
-                muted_text("Loading server data...").size(12),
+                muted_text(crate::t!("crawling-restoring")).size(12),
             ));
         }
         CrawlingStatus::CrawlingFailed(error) => {
@@ -457,7 +459,7 @@ pub(crate) fn crawler_modal_content<'a>(
                         lucide::triangle_alert()
                             .size(13.0)
                             .style(style::danger_text_style),
-                        text("Crawling failed").size(12),
+                        text(crate::t!("crawling-failed")).size(12),
                     ),
                     muted_text(error.clone()).size(11),
                 )
