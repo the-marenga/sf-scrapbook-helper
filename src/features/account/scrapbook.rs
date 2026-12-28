@@ -8,8 +8,8 @@ use num_format::ToFormattedString;
 
 use super::{
     account_page_message, checkbox_help_row, class_cell, control_row,
-    empty_card, fixed_cell, header_tip, muted_text, scrollable_card, stat_row,
-    style, table_action_button, table_header, table_header_label, tip,
+    empty_card, fixed_cell, header_tip, muted_text, primary_action_button,
+    scrollable_card, stat_row, style, table_header, table_header_label, tip,
 };
 use crate::ClassImages;
 use crate::app::Message;
@@ -268,7 +268,7 @@ pub fn view_scrapbook<'a>(
                 )
             } else {
                 tip(
-                    table_action_button(
+                    primary_action_button(
                         lucide::sword().size(14.0),
                         attack_message,
                     ),

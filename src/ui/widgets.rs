@@ -275,6 +275,17 @@ pub(crate) fn table_action_button<'a>(
         .into()
 }
 
+pub(crate) fn primary_action_button<'a>(
+    icon: impl Into<Element<'a, Message>>,
+    message: Message,
+) -> Element<'a, Message> {
+    button(icon)
+        .padding([5, 8])
+        .style(style::primary_action_button_style)
+        .on_press(message)
+        .into()
+}
+
 pub(crate) fn class_name(class: sf_api::gamestate::character::Class) -> String {
     use sf_api::gamestate::character::Class;
     match class {
