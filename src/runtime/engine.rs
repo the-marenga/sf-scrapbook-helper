@@ -376,7 +376,7 @@ impl BattleOrderBuckets {
         None
     }
 
-    fn on_decrement(&mut self, uid: u32, old_count: u32, new_count: u32) {
+    fn on_decrement(&mut self, uid: u32, old_count: u16, new_count: u16) {
         let old_bucket = old_count.min(10) as usize;
         let new_bucket = new_count.min(10) as usize;
         if old_bucket == new_bucket {

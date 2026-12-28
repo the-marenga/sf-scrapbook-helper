@@ -72,8 +72,8 @@ pub struct PlayerCounts {
 
 #[derive(Debug, Clone)]
 enum CountsInner {
-    Dense { values: Vec<u32>, touched: Vec<u32> },
-    Sparse(HashMap<u32, u32, RandomState>),
+    Dense { values: Vec<u16>, touched: Vec<u32> },
+    Sparse(HashMap<u32, u16, RandomState>),
 }
 
 impl PlayerCounts {
@@ -159,7 +159,7 @@ impl PlayerCounts {
         }
     }
 
-    pub fn get(&self, uid: &u32) -> Option<&u32> {
+    pub fn get(&self, uid: &u32) -> Option<&u16> {
         match &self.inner {
             CountsInner::Dense { values, .. } => {
                 values.get(*uid as usize).filter(|&&count| count > 0)
@@ -202,7 +202,7 @@ impl PlayerCounts {
         }
     }
 
-    fn iter(&self) -> Box<dyn Iterator<Item = (u32, u32)> + '_> {
+    fn iter(&self) -> Box<dyn Iterator<Item = (u32, u16)> + '_> {
         match &self.inner {
             CountsInner::Dense { values, touched } => {
                 Box::new(touched.iter().filter_map(move |&uid| {
