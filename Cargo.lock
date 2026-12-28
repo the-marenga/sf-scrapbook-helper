@@ -3639,10 +3639,10 @@ dependencies = [
 name = "sf-scrapbook-helper"
 version = "0.3.0"
 dependencies = [
- "ahash",
  "anyhow",
  "chrono",
  "fastrand",
+ "foldhash 0.2.0",
  "i18n-embed",
  "i18n-embed-fl",
  "iced",

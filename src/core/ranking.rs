@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use foldhash::fast::RandomState;
 use sf_api::gamestate::unlockables::EquipmentIdent;
 
 use super::hof::{CharacterInfo, HofIndex, PlayerIndex};
@@ -26,7 +27,7 @@ pub struct PlayerCounts {
 #[derive(Debug, Clone)]
 enum CountsInner {
     Dense { values: Vec<u32>, touched: Vec<u32> },
-    Sparse(HashMap<u32, u32>),
+    Sparse(HashMap<u32, u32, RandomState>),
 }
 
 impl PlayerCounts {
@@ -41,7 +42,9 @@ impl PlayerCounts {
                     touched: Vec::new(),
                 }
             }
-            _ => CountsInner::Sparse(HashMap::new()),
+            _ => CountsInner::Sparse(HashMap::with_hasher(
+                RandomState::default(),
+            )),
         };
         Self { inner }
     }

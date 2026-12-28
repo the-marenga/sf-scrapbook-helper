@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
-use ahash::RandomState;
 use chrono::{NaiveDate, Utc};
+use foldhash::fast::RandomState;
 use serde::{Deserialize, Serialize};
 use sf_api::gamestate::character::Class;
 use sf_api::gamestate::unlockables::EquipmentIdent;
@@ -86,7 +86,7 @@ enum PlayerIndexInner {
         len: usize,
     },
     Sparse {
-        map: HashMap<u32, CharacterInfo>,
+        map: HashMap<u32, CharacterInfo, RandomState>,
         max_uid: u32,
     },
 }
@@ -95,7 +95,7 @@ impl Default for PlayerIndex {
     fn default() -> Self {
         Self {
             inner: PlayerIndexInner::Sparse {
-                map: HashMap::new(),
+                map: HashMap::with_hasher(RandomState::default()),
                 max_uid: 0,
             },
         }
@@ -134,7 +134,8 @@ impl PlayerIndex {
         };
         let capacity = *len;
         let entries = std::mem::take(entries);
-        let mut map = HashMap::with_capacity(capacity);
+        let mut map =
+            HashMap::with_capacity_and_hasher(capacity, RandomState::default());
         let mut max_uid = 0;
         for (idx, entry) in entries.into_iter().enumerate() {
             if let Some(character) = entry {
