@@ -1553,7 +1553,9 @@ mod tests {
             sample.len()
         );
 
-        let scenarios: [(&str, fn(&CharacterInfo) -> CharacterInfo); 4] = [
+        type UpdateScenario =
+            (&'static str, fn(&CharacterInfo) -> CharacterInfo);
+        let scenarios: [UpdateScenario; 4] = [
             ("unchanged gear", CharacterInfo::clone),
             ("metadata only", |character| {
                 let mut updated = character.clone();
