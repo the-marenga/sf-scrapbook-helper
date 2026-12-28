@@ -94,18 +94,18 @@ impl PlayerCounts {
     fn retain(&mut self, mut keep: impl FnMut(u32) -> bool) {
         match &mut self.inner {
             CountsInner::Dense { values, touched } => {
-                let mut write = 0;
-                for read in 0..touched.len() {
-                    let uid = touched[read];
+                let mut write_idx = 0;
+                for read_idx in 0..touched.len() {
+                    let uid = touched[read_idx];
                     let idx = uid as usize;
                     if values[idx] > 0 && keep(uid) {
-                        touched[write] = uid;
-                        write += 1;
+                        touched[write_idx] = uid;
+                        write_idx += 1;
                     } else {
                         values[idx] = 0;
                     }
                 }
-                touched.truncate(write);
+                touched.truncate(write_idx);
             }
             CountsInner::Sparse(map) => {
                 map.retain(|&uid, count| *count > 0 && keep(uid));
@@ -203,40 +203,40 @@ pub fn find_best(
     max_out: usize,
     invalid: &HashSet<&str>,
 ) -> Vec<AttackTarget> {
-    if per_player_counts.is_empty() {
+    if per_player_counts.is_empty() || max_out == 0 {
         return Vec::new();
     }
-    // Prune the counts to make computation faster
-    let mut max = 1;
-    let mut counts = [(); 10].map(|_| vec![]);
+    let mut buckets = [(); 10].map(|_| vec![]);
     for (player, count) in per_player_counts.iter() {
-        if max_out == 1 && count < max || count == 0 {
+        if count == 0 {
             continue;
         }
-        max = max.max(count);
-        counts[(count as usize - 1).clamp(0, 9)].push(player);
+        buckets[(count as usize - 1).clamp(0, 9)].push(player);
     }
 
-    let mut best_players = Vec::new();
-    for (count, players) in counts.iter().enumerate().rev() {
-        best_players.extend(
-            players
-                .iter()
-                .flat_map(|a| player_info.get(a))
-                .filter(|a| !invalid.contains(&a.name.as_str()))
-                .map(|a| AttackTarget {
-                    missing: count + 1,
-                    info: a.to_owned(),
-                }),
-        );
-        if best_players.len() >= max_out {
+    let mut candidates: Vec<(usize, &CharacterInfo)> = Vec::new();
+    for (bucket, players) in buckets.iter().enumerate().rev() {
+        let missing = bucket + 1;
+        candidates.extend(players.iter().filter_map(|player| {
+            let info = player_info.get(player)?;
+            if invalid.contains(info.name.as_str()) {
+                return None;
+            }
+            Some((missing, info))
+        }));
+        if candidates.len() >= max_out {
             break;
         }
     }
-    best_players.sort_by(|a, b| b.cmp(a));
-    best_players.truncate(max_out);
-
-    best_players
+    candidates.sort_by(|a, b| b.cmp(a));
+    candidates.truncate(max_out);
+    candidates
+        .into_iter()
+        .map(|(missing, info)| AttackTarget {
+            missing,
+            info: info.clone(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -368,5 +368,27 @@ mod tests {
         let mut entries = counts.iter().collect::<Vec<_>>();
         entries.sort_unstable();
         assert_eq!(entries, vec![(1, 2), (3, 1)]);
+    }
+    #[test]
+    fn find_best_single_result_keeps_lower_count_when_higher_is_invalid() {
+        let hof = hof_with(&[
+            character(1, "valid", 100, 100, &[1]),
+            character(2, "filler", 100, 100, &[1]),
+            character(3, "invalid", 110, 100, &[1, 2, 3]),
+            character(4, "filler2", 100, 100, &[1]),
+        ]);
+        let mut counts = PlayerCounts::new(&hof.player_info);
+        assert!(matches!(counts.inner, CountsInner::Dense { .. }));
+        // Insert the higher count first so the old max_out == 1 pruning
+        // would have discarded the lower valid candidate.
+        for _ in 0..3 {
+            counts.increment(3);
+        }
+        counts.increment(1);
+        let invalid: HashSet<&str> = ["invalid"].into_iter().collect();
+        let best = find_best(&counts, &hof.player_info, 1, &invalid);
+        assert_eq!(best.len(), 1);
+        assert_eq!(best[0].info.name, "valid");
+        assert_eq!(best[0].missing, 1);
     }
 }
