@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, RwLock};
 
 use chrono::{NaiveDate, Utc};
@@ -64,8 +64,7 @@ impl Ord for CharacterInfo {
     }
 }
 
-pub type EquipmentIndex =
-    HashMap<EquipmentIdent, HashSet<u32, RandomState>, RandomState>;
+pub type EquipmentIndex = HashMap<EquipmentIdent, Vec<u32>, RandomState>;
 
 const DENSE_MAX_UID: u32 = 4_000_000;
 const DENSE_DENSITY_NUM: usize = 3;
@@ -277,9 +276,15 @@ impl HofIndex {
     /// indexes.
     pub fn insert(&mut self, character: CharacterInfo) {
         if let Some(old_info) = self.player_info.remove(&character.uid) {
-            for eq in &old_info.equipment {
-                if let Some(players) = self.equipment.get_mut(eq) {
-                    players.remove(&old_info.uid);
+            for (idx, eq) in old_info.equipment.iter().enumerate() {
+                if old_info.equipment[..idx].contains(eq) {
+                    continue;
+                }
+                if let Some(players) = self.equipment.get_mut(eq)
+                    && let Some(pos) =
+                        players.iter().position(|&uid| uid == old_info.uid)
+                {
+                    players.swap_remove(pos);
                 }
             }
             if old_info.equipment.len() < EQ_CUTOFF
@@ -288,8 +293,11 @@ impl HofIndex {
                 players.remove(&old_info.uid);
             }
         }
-        for eq in &character.equipment {
-            self.equipment.entry(*eq).or_default().insert(character.uid);
+        for (idx, eq) in character.equipment.iter().enumerate() {
+            if character.equipment[..idx].contains(eq) {
+                continue;
+            }
+            self.equipment.entry(*eq).or_default().push(character.uid);
         }
         if is_naked(&character) {
             self.naked
@@ -413,6 +421,24 @@ mod tests {
         assert_eq!(demoted.len(), 3);
         assert!(demoted.contains_key(&0));
         assert!(demoted.contains_key(&10_000_000));
+    }
+
+    #[test]
+    fn equipment_index_deduplicates_items_per_character() {
+        let mut hof = HofIndex::default();
+        let item = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 7,
+            color: 0,
+        };
+        let mut character = test_char(1, "dup", 150, 0);
+        character.equipment = vec![item, item];
+        hof.insert(character);
+
+        assert_eq!(hof.equipment.len(), 1);
+        let owners = hof.equipment.values().next().unwrap();
+        assert_eq!(owners, &vec![1]);
     }
 
     #[test]
