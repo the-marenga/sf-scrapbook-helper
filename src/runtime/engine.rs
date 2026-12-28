@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::futures::{SinkExt, Stream, future};
+use sf_api::gamestate::unlockables::EquipmentIdent;
 use sf_api::session::{PWHash, ServerConnection, Session};
 use sf_api::sso::SSOProvider;
 use tokio::sync::mpsc::{
@@ -18,7 +19,7 @@ use super::auth;
 use super::crawler::{self, CrawlCommand, CrawlEvent};
 use crate::core::crawl_queue::CrawlJobState;
 use crate::core::hof::{HofIndex, SharedHof};
-use crate::core::ranking::{calc_per_player_count, find_best};
+use crate::core::ranking::{PlayerCounts, calc_per_player_count, find_best};
 use crate::core::simulation::{SimJob, SimKey, SimPriority, simulate_winrate};
 use crate::features::account::AccountMessage;
 use crate::features::crawling::CrawlingMessage;
@@ -329,11 +330,121 @@ fn compute_ranked(
     }
 }
 
+const BATTLE_ORDER_PRUNE_INTERVAL: usize = 8;
+const BUCKET_ORDER_MAX_UID: u32 = 8_000_000;
+
+struct BattleOrderBuckets {
+    buckets: [Vec<u32>; 11],
+    positions: Vec<u32>,
+}
+
+impl BattleOrderBuckets {
+    fn new(
+        per_player_counts: &PlayerCounts,
+        hof: &HofIndex,
+        invalid: &HashSet<&str>,
+    ) -> Option<Self> {
+        if !hof.player_info.is_dense() {
+            return None;
+        }
+        let max_uid = hof.player_info.max_uid()?;
+        if max_uid > BUCKET_ORDER_MAX_UID {
+            return None;
+        }
+        let mut buckets: [Vec<u32>; 11] = std::array::from_fn(|_| Vec::new());
+        let mut positions = vec![u32::MAX; max_uid as usize + 1];
+        for uid in 0..=max_uid {
+            let Some(count) = per_player_counts.get(&uid) else {
+                continue;
+            };
+            let Some(info) = hof.player_info.get(&uid) else {
+                continue;
+            };
+            if invalid.contains(info.name.as_str()) {
+                continue;
+            }
+            let bucket = (*count).min(10) as usize;
+            if bucket == 0 {
+                continue;
+            }
+            positions[uid as usize] = buckets[bucket].len() as u32;
+            buckets[bucket].push(uid);
+        }
+        Some(Self { buckets, positions })
+    }
+
+    fn highest(&self) -> Option<u32> {
+        for bucket in (1..=10).rev() {
+            if let Some(&uid) = self.buckets[bucket].last() {
+                return Some(uid);
+            }
+        }
+        None
+    }
+
+    fn on_decrement(&mut self, uid: u32, old_count: u32, new_count: u32) {
+        let old_bucket = old_count.min(10) as usize;
+        let new_bucket = new_count.min(10) as usize;
+        if old_bucket == new_bucket {
+            return;
+        }
+        let idx = uid as usize;
+        let pos = self.positions[idx];
+        if pos == u32::MAX {
+            return;
+        }
+        let list = &mut self.buckets[old_bucket];
+        let removed_pos = pos as usize;
+        let Some(last) = list.pop() else {
+            return;
+        };
+        if removed_pos < list.len() {
+            list[removed_pos] = last;
+            self.positions[last as usize] = pos;
+        }
+        self.positions[idx] = u32::MAX;
+        if new_bucket > 0 {
+            let list = &mut self.buckets[new_bucket];
+            self.positions[idx] = list.len() as u32;
+            list.push(uid);
+        }
+    }
+}
+
+fn apply_battle_target(
+    info: &CharacterInfo,
+    hof: &HofIndex,
+    scrapbook: &mut HashSet<EquipmentIdent>,
+    per_player_counts: &mut PlayerCounts,
+    mut buckets: Option<&mut BattleOrderBuckets>,
+) {
+    for eq in info.equipment.iter().filter(|eq| !scrapbook.contains(*eq)) {
+        let Some(players) = hof.equipment.get(eq) else {
+            continue;
+        };
+        for &player in players {
+            let Some(old_count) = per_player_counts.get(&player).copied()
+            else {
+                continue;
+            };
+            per_player_counts.decrement(player);
+            if let Some(buckets) = buckets.as_deref_mut() {
+                buckets.on_decrement(
+                    player,
+                    old_count,
+                    old_count.saturating_sub(1),
+                );
+            }
+        }
+    }
+    scrapbook.extend(info.equipment.iter().copied());
+}
+
 fn compute_battle_order(
     criteria: AccountCriteria,
     shared_hof: SharedHof,
     invalid_names: HashSet<String>,
-    mut best: Option<AttackTarget>,
+    best: Option<AttackTarget>,
     blacklist_threshold: usize,
 ) -> Option<String> {
     let hof_guard = shared_hof.read().unwrap();
@@ -348,30 +459,62 @@ fn compute_battle_order(
         blacklist_threshold,
     );
     let mut target_list = Vec::new();
-    let mut loop_count = 0;
-    while let Some(target) = best {
-        if loop_count > 300 || target.missing == 0 {
-            break;
+    let mut buckets =
+        BattleOrderBuckets::new(&per_player_counts, hof, &invalid);
+
+    if let Some(mut buckets) = buckets.take() {
+        let Some(first) = best else {
+            return Some(String::new());
+        };
+        if first.missing == 0 {
+            return Some(String::new());
         }
-        loop_count += 1;
-        for eq in target
-            .info
-            .equipment
-            .iter()
-            .filter(|eq| !scrapbook.contains(*eq))
-        {
-            let Some(players) = hof.equipment.get(eq) else {
-                continue;
+        let mut loop_count = 1;
+        apply_battle_target(
+            &first.info,
+            hof,
+            &mut scrapbook,
+            &mut per_player_counts,
+            Some(&mut buckets),
+        );
+        target_list.push(first.info.name);
+
+        while loop_count <= 300 {
+            let Some(uid) = buckets.highest() else {
+                break;
             };
-            for player in players {
-                per_player_counts.decrement(*player);
-            }
+            let Some(info) = hof.player_info.get(&uid) else {
+                break;
+            };
+            apply_battle_target(
+                info,
+                hof,
+                &mut scrapbook,
+                &mut per_player_counts,
+                Some(&mut buckets),
+            );
+            target_list.push(info.name.clone());
+            loop_count += 1;
         }
-        scrapbook.extend(target.info.equipment);
-        target_list.push(target.info.name);
-        best = find_best(&per_player_counts, &hof.player_info, 1, &invalid)
-            .into_iter()
-            .next();
+    } else {
+        let mut best = best;
+        let mut loop_count = 0;
+        while let Some(target) = best {
+            if loop_count > 300 || target.missing == 0 {
+                break;
+            }
+            loop_count += 1;
+            apply_battle_target(
+                &target.info, hof, &mut scrapbook, &mut per_player_counts, None,
+            );
+            target_list.push(target.info.name);
+            if loop_count % BATTLE_ORDER_PRUNE_INTERVAL == 0 {
+                per_player_counts.prune_zero();
+            }
+            best = find_best(&per_player_counts, &hof.player_info, 1, &invalid)
+                .into_iter()
+                .next();
+        }
     }
     Some(target_list.join("/"))
 }

@@ -137,6 +137,25 @@ impl PlayerCounts {
         self.len() == 0
     }
 
+    pub(crate) fn prune_zero(&mut self) {
+        match &mut self.inner {
+            CountsInner::Dense { values, touched } => {
+                let mut write_idx = 0;
+                for read_idx in 0..touched.len() {
+                    let uid = touched[read_idx];
+                    if values[uid as usize] > 0 {
+                        touched[write_idx] = uid;
+                        write_idx += 1;
+                    }
+                }
+                touched.truncate(write_idx);
+            }
+            CountsInner::Sparse(map) => {
+                map.retain(|_, count| *count > 0);
+            }
+        }
+    }
+
     fn iter(&self) -> Box<dyn Iterator<Item = (u32, u32)> + '_> {
         match &self.inner {
             CountsInner::Dense { values, touched } => {
@@ -390,5 +409,30 @@ mod tests {
         assert_eq!(best.len(), 1);
         assert_eq!(best[0].info.name, "valid");
         assert_eq!(best[0].missing, 1);
+    }
+    #[test]
+    fn prune_zero_removes_dead_touched_entries() {
+        let hof = hof_with(&[
+            character(1, "one", 100, 100, &[1]),
+            character(2, "two", 100, 100, &[1]),
+            character(3, "three", 100, 100, &[1]),
+            character(4, "four", 100, 100, &[1]),
+        ]);
+        let mut counts = PlayerCounts::new(&hof.player_info);
+        assert!(matches!(counts.inner, CountsInner::Dense { .. }));
+        for uid in 1..=4 {
+            counts.increment(uid);
+        }
+        counts.decrement(2);
+        counts.decrement(4);
+        counts.decrement(4);
+        assert_eq!(counts.len(), 4);
+        counts.prune_zero();
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts.get(&2), None);
+        assert_eq!(counts.get(&4), None);
+        let mut entries = counts.iter().collect::<Vec<_>>();
+        entries.sort_unstable();
+        assert_eq!(entries, vec![(1, 1), (3, 1)]);
     }
 }
