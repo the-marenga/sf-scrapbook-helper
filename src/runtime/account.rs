@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use log::{info, warn};
-use nohash_hasher::IntMap;
 use sf_api::command::Command;
 use sf_api::gamestate::GameState;
 use sf_api::gamestate::underworld::Underworld;
@@ -70,7 +69,7 @@ pub(super) struct ScrapbookCriteria {
     pub items: HashSet<EquipmentIdent>,
     pub max_level: u16,
     pub max_attributes: u32,
-    pub blacklist: IntMap<u32, (String, usize)>,
+    pub blacklist: HashMap<u32, (String, usize)>,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +117,7 @@ struct RuntimeScrapbook {
     min_winrate: u8,
     winrates: HashMap<u32, CachedWinrate>,
     pending_sims: HashMap<u32, PendingSim>,
-    blacklist: IntMap<u32, (String, usize)>,
+    blacklist: HashMap<u32, (String, usize)>,
     attack_log: Vec<(DateTime<Local>, AttackTarget, bool)>,
     auto_battle: bool,
 }
@@ -141,7 +140,7 @@ impl RuntimeScrapbook {
             min_winrate: 50,
             winrates: HashMap::new(),
             pending_sims: HashMap::new(),
-            blacklist: IntMap::default(),
+            blacklist: HashMap::new(),
             attack_log: Vec::new(),
             auto_battle: config.auto_battle,
         })

@@ -22,8 +22,10 @@ macro_rules! t {
 }
 
 pub use core::crawl_queue::*;
-pub use core::hof::{CharacterInfo, HofIndex};
-pub use core::ranking::{AttackTarget, calc_per_player_count, find_best};
+pub use core::hof::{CharacterInfo, HofIndex, PlayerIndex};
+pub use core::ranking::{
+    AttackTarget, PlayerCounts, calc_per_player_count, find_best,
+};
 pub use core::summary::CrawlView;
 
 pub use app::{AccountPage, App, ClassIconData, ClassImages, Message, View};

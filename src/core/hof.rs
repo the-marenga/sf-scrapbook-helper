@@ -1,10 +1,9 @@
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, RwLock};
 
 use ahash::RandomState;
 use chrono::{NaiveDate, Utc};
-use nohash_hasher::{IntMap, IntSet};
 use serde::{Deserialize, Serialize};
 use sf_api::gamestate::character::Class;
 use sf_api::gamestate::unlockables::EquipmentIdent;
@@ -68,12 +67,202 @@ impl Ord for CharacterInfo {
 pub type EquipmentIndex =
     HashMap<EquipmentIdent, HashSet<u32, RandomState>, RandomState>;
 
+const DENSE_MAX_UID: u32 = 4_000_000;
+const DENSE_DENSITY_NUM: usize = 3;
+const DENSE_DENSITY_DEN: usize = 4;
+
+/// UID-indexed player store. Switches to a dense array when UIDs are dense
+/// enough to make it worthwhile, otherwise falls back to a sparse map so
+/// sparse servers and large future UIDs do not waste memory.
+#[derive(Debug, Clone)]
+pub struct PlayerIndex {
+    inner: PlayerIndexInner,
+}
+
+#[derive(Debug, Clone)]
+enum PlayerIndexInner {
+    Dense {
+        entries: Vec<Option<CharacterInfo>>,
+        len: usize,
+    },
+    Sparse {
+        map: HashMap<u32, CharacterInfo>,
+        max_uid: u32,
+    },
+}
+
+impl Default for PlayerIndex {
+    fn default() -> Self {
+        Self {
+            inner: PlayerIndexInner::Sparse {
+                map: HashMap::new(),
+                max_uid: 0,
+            },
+        }
+    }
+}
+
+impl PlayerIndex {
+    fn should_densify(len: usize, max_uid: u32) -> bool {
+        if len == 0 || max_uid > DENSE_MAX_UID {
+            return false;
+        }
+        let span = max_uid as usize + 1;
+        len.saturating_mul(DENSE_DENSITY_DEN)
+            >= span.saturating_mul(DENSE_DENSITY_NUM)
+    }
+
+    fn densify(&mut self) {
+        let PlayerIndexInner::Sparse { map, max_uid } = &mut self.inner else {
+            return;
+        };
+        let max_uid = *max_uid;
+        let map = std::mem::take(map);
+        let len = map.len();
+        let mut entries = vec![None; max_uid as usize + 1];
+        for (uid, character) in map {
+            if let Some(slot) = entries.get_mut(uid as usize) {
+                *slot = Some(character);
+            }
+        }
+        self.inner = PlayerIndexInner::Dense { entries, len };
+    }
+
+    fn sparsify(&mut self) {
+        let PlayerIndexInner::Dense { entries, len } = &mut self.inner else {
+            return;
+        };
+        let capacity = *len;
+        let entries = std::mem::take(entries);
+        let mut map = HashMap::with_capacity(capacity);
+        let mut max_uid = 0;
+        for (idx, entry) in entries.into_iter().enumerate() {
+            if let Some(character) = entry {
+                let uid = idx as u32;
+                max_uid = max_uid.max(uid);
+                map.insert(uid, character);
+            }
+        }
+        self.inner = PlayerIndexInner::Sparse { map, max_uid };
+    }
+
+    pub fn insert(
+        &mut self,
+        uid: u32,
+        character: CharacterInfo,
+    ) -> Option<CharacterInfo> {
+        let should_sparsify = match &self.inner {
+            PlayerIndexInner::Dense { entries, .. } => {
+                let idx = uid as usize;
+                idx > DENSE_MAX_UID as usize
+                    && idx > entries.len().saturating_mul(2)
+            }
+            PlayerIndexInner::Sparse { .. } => false,
+        };
+        if should_sparsify {
+            self.sparsify();
+        }
+
+        let old = match &mut self.inner {
+            PlayerIndexInner::Dense { entries, len } => {
+                let idx = uid as usize;
+                if idx >= entries.len() {
+                    entries.resize(idx + 1, None);
+                }
+                let old = entries[idx].replace(character);
+                if old.is_none() {
+                    *len += 1;
+                }
+                old
+            }
+            PlayerIndexInner::Sparse { map, max_uid } => {
+                let old = map.insert(uid, character);
+                if uid > *max_uid {
+                    *max_uid = uid;
+                }
+                old
+            }
+        };
+
+        let should_densify = match &self.inner {
+            PlayerIndexInner::Sparse { map, max_uid } => {
+                Self::should_densify(map.len(), *max_uid)
+            }
+            PlayerIndexInner::Dense { .. } => false,
+        };
+        if should_densify {
+            self.densify();
+        }
+        old
+    }
+
+    pub fn remove(&mut self, uid: &u32) -> Option<CharacterInfo> {
+        match &mut self.inner {
+            PlayerIndexInner::Dense { entries, len } => {
+                let idx = *uid as usize;
+                let old = entries.get_mut(idx)?.take()?;
+                *len -= 1;
+                Some(old)
+            }
+            PlayerIndexInner::Sparse { map, .. } => map.remove(uid),
+        }
+    }
+
+    pub fn get(&self, uid: &u32) -> Option<&CharacterInfo> {
+        match &self.inner {
+            PlayerIndexInner::Dense { entries, .. } => {
+                entries.get(*uid as usize).and_then(Option::as_ref)
+            }
+            PlayerIndexInner::Sparse { map, .. } => map.get(uid),
+        }
+    }
+
+    pub fn contains_key(&self, uid: &u32) -> bool {
+        self.get(uid).is_some()
+    }
+
+    pub fn values(&self) -> Box<dyn Iterator<Item = &CharacterInfo> + '_> {
+        match &self.inner {
+            PlayerIndexInner::Dense { entries, .. } => {
+                Box::new(entries.iter().filter_map(Option::as_ref))
+            }
+            PlayerIndexInner::Sparse { map, .. } => Box::new(map.values()),
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match &self.inner {
+            PlayerIndexInner::Dense { len, .. } => *len,
+            PlayerIndexInner::Sparse { map, .. } => map.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub(crate) fn is_dense(&self) -> bool {
+        matches!(self.inner, PlayerIndexInner::Dense { .. })
+    }
+
+    pub fn max_uid(&self) -> Option<u32> {
+        match &self.inner {
+            PlayerIndexInner::Dense { entries, len } => {
+                (*len != 0).then(|| entries.len().saturating_sub(1) as u32)
+            }
+            PlayerIndexInner::Sparse { map, max_uid } => {
+                (!map.is_empty()).then_some(*max_uid)
+            }
+        }
+    }
+}
+
 /// Indexed Hall of Fame data used for target ranking and backup/restore.
 #[derive(Debug, Clone, Default)]
 pub struct HofIndex {
-    pub player_info: IntMap<u32, CharacterInfo>,
+    pub player_info: PlayerIndex,
     pub equipment: EquipmentIndex,
-    pub naked: BTreeMap<u16, IntSet<u32>>,
+    pub naked: BTreeMap<u16, BTreeSet<u32>>,
 }
 
 pub type SharedHof = Arc<RwLock<HofIndex>>;
@@ -189,6 +378,40 @@ mod tests {
         hof.insert(test_char(1, "p1", 122, 0));
         assert!(hof.naked.get(&122).is_some_and(|set| set.contains(&1)));
         assert!(hof.equipment.values().all(|players| !players.contains(&1)));
+    }
+
+    #[test]
+    fn player_index_uses_dense_and_sparse_backing_as_appropriate() {
+        let mut dense = PlayerIndex::default();
+        for uid in 1..=100 {
+            dense.insert(uid, test_char(uid, "player", 150, 0));
+        }
+        assert!(matches!(dense.inner, PlayerIndexInner::Dense { .. }));
+        assert_eq!(dense.len(), 100);
+        assert_eq!(dense.get(&42).unwrap().uid, 42);
+        assert!(dense.contains_key(&100));
+        assert_eq!(dense.values().count(), 100);
+        dense.remove(&42);
+        assert!(!dense.contains_key(&42));
+        assert_eq!(dense.len(), 99);
+
+        // A very sparse UID range stays in the sparse fallback.
+        let mut sparse = PlayerIndex::default();
+        sparse.insert(10_000_000, test_char(10_000_000, "far", 150, 0));
+        assert!(matches!(sparse.inner, PlayerIndexInner::Sparse { .. }));
+        assert_eq!(sparse.get(&10_000_000).unwrap().uid, 10_000_000);
+
+        // A dense index receiving a huge new UID falls back to sparse
+        // instead of allocating a huge vector.
+        let mut demoted = PlayerIndex::default();
+        demoted.insert(0, test_char(0, "zero", 150, 0));
+        demoted.insert(1, test_char(1, "one", 150, 0));
+        assert!(matches!(demoted.inner, PlayerIndexInner::Dense { .. }));
+        demoted.insert(10_000_000, test_char(10_000_000, "far", 150, 0));
+        assert!(matches!(demoted.inner, PlayerIndexInner::Sparse { .. }));
+        assert_eq!(demoted.len(), 3);
+        assert!(demoted.contains_key(&0));
+        assert!(demoted.contains_key(&10_000_000));
     }
 
     #[test]

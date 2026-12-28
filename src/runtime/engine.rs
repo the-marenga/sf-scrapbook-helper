@@ -364,8 +364,7 @@ fn compute_battle_order(
                 continue;
             };
             for player in players {
-                let ppc = per_player_counts.entry(*player).or_insert(1);
-                *ppc = ppc.saturating_sub(1);
+                per_player_counts.decrement(*player);
             }
         }
         scrapbook.extend(target.info.equipment);
@@ -1081,7 +1080,6 @@ mod tests {
     use std::collections::HashSet;
 
     use chrono::{NaiveDate, Utc};
-    use nohash_hasher::IntMap;
     use sf_api::gamestate::character::Class;
     use sf_api::gamestate::items::EquipmentSlot;
     use sf_api::gamestate::unlockables::EquipmentIdent;
@@ -1141,7 +1139,7 @@ mod tests {
                 items: HashSet::new(),
                 max_level: 150,
                 max_attributes: 999,
-                blacklist: IntMap::default(),
+                blacklist: HashMap::new(),
             }),
             underworld_max_level: Some(200),
         }
@@ -1317,14 +1315,14 @@ mod tests {
             items: HashSet::new(),
             max_level: 9999,
             max_attributes: 9_999_999,
-            blacklist: IntMap::default(),
+            blacklist: HashMap::new(),
         });
         crit.underworld_max_level = None;
         runtime.criteria.insert(account, crit);
         runtime.hof.insert(server, job.hof.clone());
 
         let scrapbook_items = HashSet::new();
-        let blacklist = IntMap::default();
+        let blacklist = HashMap::new();
         let invalid: HashSet<&str> = HashSet::new();
         for iter in 0..3 {
             let start = Instant::now();

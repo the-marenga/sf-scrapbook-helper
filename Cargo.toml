@@ -33,7 +33,6 @@ log4rs = { version = "1.4.0", default-features = false, features = [
     "pattern_encoder",
     "simple_writer",
 ] }
-nohash-hasher = "0.2"
 num-format = "0.4.4"
 open = "5.4"
 postcard = { version = "1", features = ["use-std"] }
