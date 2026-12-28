@@ -311,8 +311,13 @@ impl HofIndex {
     /// indexes.
     pub fn insert(&mut self, character: CharacterInfo) {
         if let Some(old_info) = self.player_info.remove(&character.uid) {
+            let new_naked = is_naked(&character);
+            let old_naked = is_naked(&old_info);
+
             for (idx, eq) in old_info.equipment.iter().enumerate() {
-                if old_info.equipment[..idx].contains(eq) {
+                if old_info.equipment[..idx].contains(eq)
+                    || character.equipment.contains(eq)
+                {
                     continue;
                 }
                 if let Some(players) = self.equipment.get_mut(eq)
@@ -322,23 +327,39 @@ impl HofIndex {
                     players.swap_remove(pos);
                 }
             }
-            if old_info.equipment.len() < EQ_CUTOFF
+            if old_naked
+                && (old_info.level != character.level || !new_naked)
                 && let Some(players) = self.naked.get_mut(&old_info.level)
             {
                 players.remove(&old_info.uid);
             }
-        }
-        for (idx, eq) in character.equipment.iter().enumerate() {
-            if character.equipment[..idx].contains(eq) {
-                continue;
+            for (idx, eq) in character.equipment.iter().enumerate() {
+                if character.equipment[..idx].contains(eq)
+                    || old_info.equipment.contains(eq)
+                {
+                    continue;
+                }
+                self.equipment.entry(*eq).or_default().push(character.uid);
             }
-            self.equipment.entry(*eq).or_default().push(character.uid);
-        }
-        if is_naked(&character) {
-            self.naked
-                .entry(character.level)
-                .or_default()
-                .insert(character.uid);
+            if new_naked && (character.level != old_info.level || !old_naked) {
+                self.naked
+                    .entry(character.level)
+                    .or_default()
+                    .insert(character.uid);
+            }
+        } else {
+            for (idx, eq) in character.equipment.iter().enumerate() {
+                if character.equipment[..idx].contains(eq) {
+                    continue;
+                }
+                self.equipment.entry(*eq).or_default().push(character.uid);
+            }
+            if is_naked(&character) {
+                self.naked
+                    .entry(character.level)
+                    .or_default()
+                    .insert(character.uid);
+            }
         }
         self.player_info.insert(character.uid, character);
     }
@@ -396,6 +417,17 @@ mod tests {
             level,
             ..Default::default()
         }
+    }
+
+    fn test_char_with(
+        uid: u32,
+        name: &str,
+        level: u16,
+        equipment: Vec<EquipmentIdent>,
+    ) -> CharacterInfo {
+        let mut character = test_char(uid, name, level, 0);
+        character.equipment = equipment;
+        character
     }
 
     #[test]
@@ -497,6 +529,84 @@ mod tests {
         assert_eq!(demoted.len(), 3);
         assert!(demoted.contains_key(&0));
         assert!(demoted.contains_key(&10_000_000));
+    }
+
+    #[test]
+    fn equipment_diff_updates_only_changed_owner_lists() {
+        let mut hof = HofIndex::default();
+        let a = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 1,
+            color: 0,
+        };
+        let b = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 2,
+            color: 0,
+        };
+        let c = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 3,
+            color: 0,
+        };
+        let mut first = test_char(2, "second", 150, 0);
+        first.equipment = vec![a, b];
+        hof.insert(first);
+        let mut player = test_char(1, "first", 150, 0);
+        player.equipment = vec![a, b];
+        hof.insert(player);
+
+        // Unchanged gear must not remove/re-add (which would reorder owners).
+        hof.insert(test_char_with(1, "first", 151, vec![a, b]));
+        assert_eq!(hof.equipment[&a], vec![2, 1]);
+        assert_eq!(hof.equipment[&b], vec![2, 1]);
+
+        // Swap b for c: only b/c owner lists change; a order is untouched.
+        hof.insert(test_char_with(1, "first", 151, vec![a, c]));
+        assert_eq!(hof.equipment[&a], vec![2, 1]);
+        assert_eq!(hof.equipment[&b], vec![2]);
+        assert_eq!(hof.equipment[&c], vec![1]);
+
+        // Remove c and add b again.
+        hof.insert(test_char_with(1, "first", 151, vec![a, b]));
+        assert_eq!(hof.equipment[&a], vec![2, 1]);
+        assert_eq!(hof.equipment[&b], vec![2, 1]);
+        assert!(hof.equipment[&c].is_empty());
+    }
+
+    #[test]
+    fn equipment_diff_handles_duplicates_and_metadata_only_updates() {
+        let mut hof = HofIndex::default();
+        let a = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 1,
+            color: 0,
+        };
+        let b = EquipmentIdent {
+            class: None,
+            typ: EquipmentSlot::Hat,
+            model_id: 2,
+            color: 0,
+        };
+        let mut character = test_char(1, "dup", 150, 0);
+        character.equipment = vec![a, a, b];
+        hof.insert(character);
+        assert_eq!(hof.equipment[&a], vec![1]);
+        assert_eq!(hof.equipment[&b], vec![1]);
+
+        // Deduplicated representation is logically unchanged.
+        let mut same_gear = test_char(1, "renamed", 160, 0);
+        same_gear.equipment = vec![a, b, b];
+        same_gear.stats = Some(999);
+        hof.insert(same_gear);
+        assert_eq!(hof.equipment[&a], vec![1]);
+        assert_eq!(hof.equipment[&b], vec![1]);
+        assert_eq!(hof.player_info.get(&1).unwrap().name, "renamed");
+        assert_eq!(hof.player_info.get(&1).unwrap().stats, Some(999));
     }
 
     #[test]

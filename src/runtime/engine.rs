@@ -1525,4 +1525,78 @@ mod tests {
             order.len()
         );
     }
+    #[tokio::test]
+    #[ignore = "manual benchmark; set ZHOF_BENCH or use zhof/f8sfgamenet.zhof3"]
+    async fn bench_update_real_hof() {
+        let path = std::env::var("ZHOF_BENCH")
+            .unwrap_or_else(|_| "zhof/f8sfgamenet.zhof3".to_string());
+        let backup = crate::persist::backup::ZHofBackup::read_from(
+            std::path::Path::new(&path),
+        )
+        .await
+        .expect("read backup");
+        let job =
+            crate::persist::backup::restore_backup(Some(Box::new(backup)), 0)
+                .await;
+        let base = job.hof.read().unwrap().clone();
+
+        let sample: Vec<CharacterInfo> = {
+            let players: Vec<&CharacterInfo> = base
+                .player_info
+                .values()
+                .filter(|character| !character.equipment.is_empty())
+                .collect();
+            let step = (players.len() / 20_000).max(1);
+            players
+                .into_iter()
+                .step_by(step)
+                .take(20_000)
+                .map(CharacterInfo::clone)
+                .collect()
+        };
+        println!(
+            "{} sampled players from {path} for update benchmark",
+            sample.len()
+        );
+
+        let scenarios: [(&str, fn(&CharacterInfo) -> CharacterInfo); 4] = [
+            ("unchanged gear", CharacterInfo::clone),
+            ("metadata only", |character| {
+                let mut updated = character.clone();
+                updated.stats = Some(updated.stats.unwrap_or_default() + 1);
+                updated.fetch_date = Some(Utc::now().date_naive());
+                updated
+            }),
+            ("single item swap", |character| {
+                let mut updated = character.clone();
+                if let Some(item) = updated.equipment.first_mut() {
+                    item.color = item.color.wrapping_add(1);
+                }
+                updated
+            }),
+            ("full gear swap", |character| {
+                let mut updated = character.clone();
+                for item in &mut updated.equipment {
+                    item.color = item.color.wrapping_add(1);
+                }
+                updated
+            }),
+        ];
+
+        for (label, make_update) in scenarios {
+            let updates: Vec<CharacterInfo> =
+                sample.iter().map(make_update).collect();
+            let mut hof = base.clone();
+            let start = Instant::now();
+            for character in updates {
+                hof.insert(character);
+            }
+            let elapsed = start.elapsed();
+            println!(
+                "update {label}: {elapsed:?} ({:?}/update, {} updates)",
+                elapsed / sample.len() as u32,
+                sample.len()
+            );
+        }
+    }
 }
