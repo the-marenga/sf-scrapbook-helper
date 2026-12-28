@@ -2394,12 +2394,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nohash-hasher"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bf50223579dc7cdcfb3bfcacf7069ff68243f8c363f62ffa99cf000a6b9c451"
-
-[[package]]
 name = "num-bigint"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3645,10 +3639,10 @@ dependencies = [
 name = "sf-scrapbook-helper"
 version = "0.3.0"
 dependencies = [
- "ahash",
  "anyhow",
  "chrono",
  "fastrand",
+ "foldhash 0.2.0",
  "i18n-embed",
  "i18n-embed-fl",
  "iced",
@@ -3657,7 +3651,6 @@ dependencies = [
  "image",
  "log",
  "log4rs",
- "nohash-hasher",
  "num-format",
  "open",
  "postcard",

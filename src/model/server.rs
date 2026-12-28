@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::hash::Hasher;
+use std::hash::{BuildHasher, Hasher};
 
 use sf_api::session::ServerConnection;
 
@@ -18,7 +18,7 @@ pub enum CrawlingStatus {
 
 pub struct ServerInfo {
     pub ident: ServerIdent,
-    pub accounts: HashMap<AccountID, AccountInfo, ahash::RandomState>,
+    pub accounts: HashMap<AccountID, AccountInfo, foldhash::fast::RandomState>,
     pub crawling: CrawlingStatus,
     pub connection: ServerConnection,
 }
@@ -40,7 +40,7 @@ impl ServerIdent {
             .collect();
         let ident: String =
             url.chars().filter(|a| a.is_alphanumeric()).collect();
-        let mut hasher = ahash::AHasher::default();
+        let mut hasher = foldhash::fast::FixedState::default().build_hasher();
         hasher.write(ident.as_bytes());
         let id = hasher.finish();
         ServerIdent {
@@ -52,7 +52,9 @@ impl ServerIdent {
 }
 
 #[derive(Default)]
-pub struct Servers(pub HashMap<ServerID, ServerInfo, ahash::RandomState>);
+pub struct Servers(
+    pub HashMap<ServerID, ServerInfo, foldhash::fast::RandomState>,
+);
 
 impl Servers {
     pub fn get_or_insert_default(
