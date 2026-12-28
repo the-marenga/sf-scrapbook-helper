@@ -286,13 +286,7 @@ fn compute_ranked(
                 scrapbook.max_attributes, &scrapbook.blacklist,
                 blacklist_threshold,
             );
-            let mut best = find_best(&counts, &hof.player_info, 50, &invalid);
-            best.sort_by(|a, b| {
-                b.missing
-                    .cmp(&a.missing)
-                    .then(a.info.stats.cmp(&b.info.stats))
-                    .then(a.info.level.cmp(&b.info.level))
-            });
+            let best = find_best(&counts, &hof.player_info, 50, &invalid);
             for target in &best {
                 mark_old(&target.info.name, target.is_old());
             }
