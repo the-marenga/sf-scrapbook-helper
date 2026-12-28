@@ -102,6 +102,34 @@ impl Default for PlayerIndex {
 }
 
 impl PlayerIndex {
+    pub(crate) fn preallocate(
+        player_count: usize,
+        max_uid: Option<u32>,
+    ) -> Self {
+        match max_uid {
+            Some(max_uid)
+                if max_uid <= DENSE_MAX_UID
+                    && Self::should_densify(player_count, max_uid) =>
+            {
+                Self {
+                    inner: PlayerIndexInner::Dense {
+                        entries: vec![None; max_uid as usize + 1],
+                        len: 0,
+                    },
+                }
+            }
+            _ => Self {
+                inner: PlayerIndexInner::Sparse {
+                    map: HashMap::with_capacity_and_hasher(
+                        player_count,
+                        RandomState::default(),
+                    ),
+                    max_uid: 0,
+                },
+            },
+        }
+    }
+
     fn should_densify(len: usize, max_uid: u32) -> bool {
         if len == 0 || max_uid > DENSE_MAX_UID {
             return false;
@@ -245,6 +273,13 @@ impl PlayerIndex {
         matches!(self.inner, PlayerIndexInner::Dense { .. })
     }
 
+    pub(crate) fn shrink_to_fit(&mut self) {
+        match &mut self.inner {
+            PlayerIndexInner::Dense { entries, .. } => entries.shrink_to_fit(),
+            PlayerIndexInner::Sparse { map, .. } => map.shrink_to_fit(),
+        }
+    }
+
     pub fn max_uid(&self) -> Option<u32> {
         match &self.inner {
             PlayerIndexInner::Dense { entries, len } => {
@@ -310,6 +345,24 @@ impl HofIndex {
 
     pub fn is_empty(&self) -> bool {
         self.player_info.is_empty()
+    }
+
+    pub(crate) fn preallocated_for(characters: &[CharacterInfo]) -> Self {
+        let max_uid = characters.iter().map(|character| character.uid).max();
+        let player_info = PlayerIndex::preallocate(characters.len(), max_uid);
+        Self {
+            player_info,
+            equipment: HashMap::with_hasher(RandomState::default()),
+            naked: BTreeMap::new(),
+        }
+    }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.player_info.shrink_to_fit();
+        for owners in self.equipment.values_mut() {
+            owners.shrink_to_fit();
+        }
+        self.equipment.shrink_to_fit();
     }
 }
 
@@ -387,6 +440,29 @@ mod tests {
         hof.insert(test_char(1, "p1", 122, 0));
         assert!(hof.naked.get(&122).is_some_and(|set| set.contains(&1)));
         assert!(hof.equipment.values().all(|players| !players.contains(&1)));
+    }
+
+    #[test]
+    fn preallocated_hof_reserves_exact_player_capacity() {
+        let characters: Vec<CharacterInfo> =
+            (1..=10).map(|uid| test_char(uid, "p", 150, 3)).collect();
+        let mut hof = HofIndex::preallocated_for(&characters);
+        assert!(matches!(
+            hof.player_info.inner,
+            PlayerIndexInner::Dense { .. }
+        ));
+        let PlayerIndexInner::Dense { entries, .. } = &hof.player_info.inner
+        else {
+            panic!("expected dense player index");
+        };
+        assert_eq!(entries.capacity(), 11);
+        for character in characters {
+            hof.insert(character);
+        }
+        assert_eq!(hof.equipment.len(), 3);
+        assert!(hof.equipment.values().all(|owners| owners.len() == 10));
+        hof.shrink_to_fit();
+        assert!(hof.equipment.values().all(|owners| owners.capacity() == 10));
     }
 
     #[test]

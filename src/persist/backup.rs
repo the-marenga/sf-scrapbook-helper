@@ -37,7 +37,7 @@ pub async fn restore_backup(
     let que_id = QueID::new();
     backup.order.apply_order(&mut backup.todo_pages);
 
-    let mut hof = HofIndex::default();
+    let mut hof = HofIndex::preallocated_for(&backup.characters);
     for (idx, character) in backup.characters.into_iter().enumerate() {
         if idx % 10_001 == 10_000 {
             // This loop can take a few seconds, so we make sure this does
@@ -46,6 +46,7 @@ pub async fn restore_backup(
         }
         hof.insert(character);
     }
+    hof.shrink_to_fit();
 
     let que = WorkerQue {
         que_id,
