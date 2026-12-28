@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -109,6 +110,38 @@ struct PendingSim {
     priority: SimPriority,
 }
 
+fn compare_winrate_best_first(
+    a: Option<WinrateState>,
+    b: Option<WinrateState>,
+) -> Ordering {
+    fn group(state: Option<WinrateState>) -> u8 {
+        match state {
+            Some(WinrateState::Ready(_)) => 0,
+            Some(WinrateState::Pending) => 1,
+            None => 2,
+        }
+    }
+    group(a).cmp(&group(b)).then_with(|| match (a, b) {
+        (
+            Some(WinrateState::Ready(a_value)),
+            Some(WinrateState::Ready(b_value)),
+        ) => b_value.cmp(&a_value),
+        _ => Ordering::Equal,
+    })
+}
+
+fn compare_scrapbook_targets(
+    a: &AttackTarget,
+    a_winrate: Option<WinrateState>,
+    b: &AttackTarget,
+    b_winrate: Option<WinrateState>,
+) -> Ordering {
+    b.missing
+        .cmp(&a.missing)
+        .then_with(|| compare_winrate_best_first(a_winrate, b_winrate))
+        .then_with(|| a.cmp(b))
+}
+
 struct RuntimeScrapbook {
     scrapbook: ScrapBook,
     best: Vec<AttackTarget>,
@@ -168,31 +201,57 @@ impl RuntimeScrapbook {
         })
     }
 
+    fn winrate_state(
+        &self,
+        target: &AttackTarget,
+        own_fp: Option<u64>,
+        iterations: u32,
+    ) -> Option<WinrateState> {
+        let own_fp = own_fp?;
+        let key = Self::current_key(target, own_fp, iterations)?;
+        let uid = target.info.uid;
+        if let Some(cached) = self.winrates.get(&uid)
+            && cached.key == key
+        {
+            return Some(WinrateState::Ready(cached.value));
+        }
+        if let Some(pending) = self.pending_sims.get(&uid)
+            && pending.key == key
+        {
+            return Some(WinrateState::Pending);
+        }
+        None
+    }
+
+    fn ordered_best(
+        &self,
+        own_fp: Option<u64>,
+        iterations: u32,
+    ) -> Vec<(&AttackTarget, Option<WinrateState>)> {
+        let mut ordered: Vec<_> = self
+            .best
+            .iter()
+            .map(|target| {
+                let state = self.winrate_state(target, own_fp, iterations);
+                (target, state)
+            })
+            .collect();
+        ordered.sort_by(|(a, a_state), (b, b_state)| {
+            compare_scrapbook_targets(a, *a_state, b, *b_state)
+        });
+        ordered
+    }
+
     fn snapshot(&self, own_fp: Option<u64>, iterations: u32) -> ScrapbookInfo {
         let mut best = Vec::new();
         let mut winrates = HashMap::new();
-        for target in &self.best {
-            let uid = target.info.uid;
-            let state = own_fp.and_then(|own_fp| {
-                let key = Self::current_key(target, own_fp, iterations)?;
-                if let Some(cached) = self.winrates.get(&uid)
-                    && cached.key == key
-                {
-                    return Some(WinrateState::Ready(cached.value));
-                }
-                if let Some(pending) = self.pending_sims.get(&uid)
-                    && pending.key == key
-                {
-                    return Some(WinrateState::Pending);
-                }
-                None
-            });
+        for (target, state) in self.ordered_best(own_fp, iterations) {
             if let Some(WinrateState::Ready(value)) = state
                 && value < self.min_winrate
             {
                 continue;
             }
-            winrates.extend(state.map(|state| (uid, state)));
+            winrates.extend(state.map(|state| (target.info.uid, state)));
             best.push(target.clone());
         }
         ScrapbookInfo {
@@ -206,6 +265,68 @@ impl RuntimeScrapbook {
             auto_battle: self.auto_battle,
         }
     }
+}
+
+enum AutoBattleAction {
+    Attack(AttackTarget),
+    RequestSimulation {
+        target_uid: u32,
+        key: SimKey,
+        target: Arc<Fighter>,
+    },
+    Wait,
+}
+
+fn auto_battle_action(
+    si: &RuntimeScrapbook,
+    own_fp: Option<u64>,
+    iterations: u32,
+    min_winrate: u8,
+) -> AutoBattleAction {
+    let ordered = si.ordered_best(own_fp, iterations);
+    if min_winrate == 0 {
+        return ordered
+            .into_iter()
+            .find(|(target, _)| !target.is_old())
+            .map(|(target, _)| AutoBattleAction::Attack(target.clone()))
+            .unwrap_or(AutoBattleAction::Wait);
+    }
+    let Some(own_fp) = own_fp else {
+        return AutoBattleAction::Wait;
+    };
+    for (target, state) in ordered {
+        if target.is_old() {
+            continue;
+        }
+        match state {
+            Some(WinrateState::Ready(value)) => {
+                if value >= min_winrate {
+                    return AutoBattleAction::Attack(target.clone());
+                }
+            }
+            Some(WinrateState::Pending) => {
+                return AutoBattleAction::Wait;
+            }
+            None => {
+                let Some(target_fighter) =
+                    target.info.fighter.as_ref().cloned()
+                else {
+                    continue;
+                };
+                let key = SimKey {
+                    own_fp,
+                    target_fp: fighter_fingerprint(&target_fighter),
+                    iterations,
+                };
+                return AutoBattleAction::RequestSimulation {
+                    target_uid: target.info.uid,
+                    key,
+                    target: target_fighter,
+                };
+            }
+        }
+    }
+    AutoBattleAction::Wait
 }
 
 struct RuntimeUnderworld {
@@ -441,12 +562,6 @@ impl AccountActor {
     fn pick_auto_battle_target(&mut self) -> Option<AttackTarget> {
         let min_winrate =
             self.scrapbook_info.as_ref().map(|si| si.min_winrate)?;
-        if min_winrate == 0 {
-            return ready_fresh_target(
-                &self.scrapbook_info.as_ref()?.best,
-                |a| a.is_old(),
-            );
-        }
         let (total_len, fresh_len) = {
             let best = &self.scrapbook_info.as_ref()?.best;
             (best.len(), best.iter().filter(|a| !a.is_old()).count())
@@ -454,54 +569,38 @@ impl AccountActor {
         if total_len == 0 || (fresh_len as f32 / total_len as f32) < 0.9 {
             return None;
         }
-        let (own_fp, own) = self.ensure_own_fighter()?;
         let iterations = self.simulation_iterations;
-        let mut attack = None;
-        let mut request = None;
-        {
+        let (own_fp, own) = if min_winrate == 0 {
+            (self.own_fighter.as_ref().map(|(fp, _)| *fp), None)
+        } else {
+            let (own_fp, own) = self.ensure_own_fighter()?;
+            (Some(own_fp), Some(own))
+        };
+        let action = {
             let Some(si) = &self.scrapbook_info else {
                 return None;
             };
-            for target in si.best.iter().filter(|a| !a.is_old()) {
-                let uid = target.info.uid;
-                let Some(target_fighter) =
-                    target.info.fighter.as_ref().cloned()
-                else {
-                    continue;
-                };
-                let key = SimKey {
-                    own_fp,
-                    target_fp: fighter_fingerprint(&target_fighter),
-                    iterations,
-                };
-                if let Some(cached) = si.winrates.get(&uid)
-                    && cached.key == key
-                {
-                    if cached.value >= min_winrate {
-                        attack = Some(target.clone());
-                        break;
-                    }
-                    continue;
-                }
-                if let Some(pending) = si.pending_sims.get(&uid)
-                    && pending.key == key
-                {
-                    break;
-                }
-                request = Some((uid, key, target_fighter));
-                break;
-            }
-        }
-        if let Some((uid, key, target_fighter)) = request {
-            self.request_simulation(
-                uid,
+            auto_battle_action(si, own_fp, iterations, min_winrate)
+        };
+        match action {
+            AutoBattleAction::Attack(target) => Some(target),
+            AutoBattleAction::RequestSimulation {
+                target_uid,
                 key,
-                own,
-                target_fighter,
-                SimPriority::Background,
-            );
+                target,
+            } => {
+                let own = own?;
+                self.request_simulation(
+                    target_uid,
+                    key,
+                    own,
+                    target,
+                    SimPriority::Background,
+                );
+                None
+            }
+            AutoBattleAction::Wait => None,
         }
-        attack
     }
 
     fn with_scrapbook(
@@ -991,7 +1090,181 @@ pub(super) async fn run_account(
 
 #[cfg(test)]
 mod tests {
+    use sf_api::gamestate::social::OtherPlayer;
+
     use super::*;
+
+    const OWN_FP: u64 = 42;
+    const ITERATIONS: u32 = 1000;
+
+    fn test_target(
+        uid: u32,
+        name: &str,
+        missing: usize,
+        stats: u32,
+        fresh: bool,
+    ) -> AttackTarget {
+        let fighter = fighter_from_other_player(&OtherPlayer::default());
+        AttackTarget {
+            missing,
+            info: CharacterInfo {
+                name: name.to_string(),
+                uid,
+                level: 100,
+                stats: Some(stats),
+                fetch_date: fresh.then(|| chrono::Utc::now().date_naive()),
+                fighter: Some(Arc::new(fighter)),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn key_for(target: &AttackTarget) -> SimKey {
+        SimKey {
+            own_fp: OWN_FP,
+            target_fp: fighter_fingerprint(
+                target.info.fighter.as_deref().unwrap(),
+            ),
+            iterations: ITERATIONS,
+        }
+    }
+
+    fn runtime_scrapbook(best: Vec<AttackTarget>) -> RuntimeScrapbook {
+        RuntimeScrapbook {
+            scrapbook: ScrapBook {
+                items: HashSet::new(),
+                monster: HashSet::new(),
+            },
+            best,
+            max_level: 150,
+            max_attributes: 1000,
+            min_winrate: 50,
+            winrates: HashMap::new(),
+            pending_sims: HashMap::new(),
+            blacklist: HashMap::new(),
+            attack_log: Vec::new(),
+            auto_battle: true,
+        }
+    }
+
+    fn set_ready(si: &mut RuntimeScrapbook, target: &AttackTarget, value: u8) {
+        si.winrates.insert(
+            target.info.uid,
+            CachedWinrate {
+                key: key_for(target),
+                value,
+            },
+        );
+    }
+
+    fn set_pending(si: &mut RuntimeScrapbook, target: &AttackTarget) {
+        si.pending_sims.insert(
+            target.info.uid,
+            PendingSim {
+                request_id: 1,
+                key: key_for(target),
+                priority: SimPriority::Focused,
+            },
+        );
+    }
+
+    #[test]
+    fn scrapbook_results_sort_by_missing_then_winrate() {
+        let high_missing = test_target(1, "high-missing", 3, 500, false);
+        let best_ready = test_target(2, "best-ready", 2, 400, false);
+        let mid_ready = test_target(3, "mid-ready", 2, 300, false);
+        let pending = test_target(4, "pending", 2, 100, false);
+        let low_unknown = test_target(5, "low-unknown", 2, 100, false);
+        let high_unknown = test_target(6, "high-unknown", 2, 200, false);
+        let filtered = test_target(7, "filtered", 2, 50, false);
+        let mut si = runtime_scrapbook(vec![
+            high_unknown.clone(),
+            low_unknown,
+            pending.clone(),
+            filtered.clone(),
+            mid_ready.clone(),
+            best_ready.clone(),
+            high_missing.clone(),
+        ]);
+        set_ready(&mut si, &high_missing, 60);
+        set_ready(&mut si, &best_ready, 95);
+        set_ready(&mut si, &mid_ready, 80);
+        set_pending(&mut si, &pending);
+        set_ready(&mut si, &filtered, 40);
+
+        let snapshot = si.snapshot(Some(OWN_FP), ITERATIONS);
+        let uids: Vec<u32> = snapshot.best.iter().map(|t| t.info.uid).collect();
+        assert_eq!(uids, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(snapshot.winrates.get(&1), Some(&WinrateState::Ready(60)));
+        assert_eq!(snapshot.winrates.get(&4), Some(&WinrateState::Pending));
+        assert!(!snapshot.winrates.contains_key(&5));
+        assert!(!snapshot.best.iter().any(|t| t.info.uid == 7));
+    }
+
+    #[test]
+    fn auto_battle_uses_scrapbook_order_and_prefers_highest_winrate() {
+        let lower = test_target(1, "lower", 2, 100, true);
+        let higher = test_target(2, "higher", 2, 200, true);
+        let mut si = runtime_scrapbook(vec![lower.clone(), higher.clone()]);
+        set_ready(&mut si, &lower, 70);
+        set_ready(&mut si, &higher, 95);
+        match auto_battle_action(&si, Some(OWN_FP), ITERATIONS, 50) {
+            AutoBattleAction::Attack(target) => {
+                assert_eq!(target.info.uid, 2);
+            }
+            _ => panic!("expected attack"),
+        }
+
+        // Missing count is still the primary key.
+        let high_missing = test_target(3, "high-missing", 3, 900, true);
+        let low_missing = test_target(4, "low-missing", 2, 100, true);
+        let mut si =
+            runtime_scrapbook(vec![low_missing.clone(), high_missing.clone()]);
+        set_ready(&mut si, &low_missing, 99);
+        set_ready(&mut si, &high_missing, 55);
+        match auto_battle_action(&si, Some(OWN_FP), ITERATIONS, 50) {
+            AutoBattleAction::Attack(target) => {
+                assert_eq!(target.info.uid, 3);
+            }
+            _ => panic!("expected attack"),
+        }
+
+        // A ready winrate below the threshold is skipped; an unknown target
+        // triggers a background simulation.
+        let below = test_target(5, "below", 2, 50, true);
+        let unknown = test_target(6, "unknown", 2, 100, true);
+        let mut si = runtime_scrapbook(vec![below.clone(), unknown.clone()]);
+        set_ready(&mut si, &below, 40);
+        match auto_battle_action(&si, Some(OWN_FP), ITERATIONS, 50) {
+            AutoBattleAction::RequestSimulation { target_uid, .. } => {
+                assert_eq!(target_uid, 6);
+            }
+            _ => panic!("expected simulation request"),
+        }
+
+        // Pending sorts ahead of unknown, so we wait instead of requesting.
+        let pending = test_target(7, "pending", 2, 25, true);
+        let unknown = test_target(8, "unknown", 2, 100, true);
+        let mut si = runtime_scrapbook(vec![pending.clone(), unknown]);
+        set_pending(&mut si, &pending);
+        assert!(matches!(
+            auto_battle_action(&si, Some(OWN_FP), ITERATIONS, 50),
+            AutoBattleAction::Wait
+        ));
+
+        // A zero minimum still uses the winrate-sorted order.
+        let low = test_target(9, "low", 2, 100, true);
+        let high = test_target(10, "high", 2, 200, true);
+        let mut si = runtime_scrapbook(vec![low.clone(), high.clone()]);
+        set_ready(&mut si, &low, 60);
+        set_ready(&mut si, &high, 90);
+        match auto_battle_action(&si, Some(OWN_FP), ITERATIONS, 0) {
+            AutoBattleAction::Attack(target) => {
+                assert_eq!(target.info.uid, 10);
+            }
+            _ => panic!("expected attack"),
+        }
+    }
 
     #[test]
     fn ready_fresh_target_requires_ninety_percent_fresh() {
