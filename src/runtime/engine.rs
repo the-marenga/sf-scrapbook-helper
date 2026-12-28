@@ -286,13 +286,7 @@ fn compute_ranked(
                 scrapbook.max_attributes, &scrapbook.blacklist,
                 blacklist_threshold,
             );
-            let mut best = find_best(&counts, &hof.player_info, 50, &invalid);
-            best.sort_by(|a, b| {
-                b.missing
-                    .cmp(&a.missing)
-                    .then(a.info.stats.cmp(&b.info.stats))
-                    .then(a.info.level.cmp(&b.info.level))
-            });
+            let best = find_best(&counts, &hof.player_info, 50, &invalid);
             for target in &best {
                 mark_old(&target.info.name, target.is_old());
             }
@@ -382,7 +376,7 @@ impl BattleOrderBuckets {
         None
     }
 
-    fn on_decrement(&mut self, uid: u32, old_count: u32, new_count: u32) {
+    fn on_decrement(&mut self, uid: u32, old_count: u16, new_count: u16) {
         let old_bucket = old_count.min(10) as usize;
         let new_bucket = new_count.min(10) as usize;
         if old_bucket == new_bucket {
@@ -1524,5 +1518,81 @@ mod tests {
             order.matches('/').count() + 1,
             order.len()
         );
+    }
+    #[tokio::test]
+    #[ignore = "manual benchmark; set ZHOF_BENCH or use zhof/f8sfgamenet.zhof3"]
+    async fn bench_update_real_hof() {
+        let path = std::env::var("ZHOF_BENCH")
+            .unwrap_or_else(|_| "zhof/f8sfgamenet.zhof3".to_string());
+        let backup = crate::persist::backup::ZHofBackup::read_from(
+            std::path::Path::new(&path),
+        )
+        .await
+        .expect("read backup");
+        let job =
+            crate::persist::backup::restore_backup(Some(Box::new(backup)), 0)
+                .await;
+        let base = job.hof.read().unwrap().clone();
+
+        let sample: Vec<CharacterInfo> = {
+            let players: Vec<&CharacterInfo> = base
+                .player_info
+                .values()
+                .filter(|character| !character.equipment.is_empty())
+                .collect();
+            let step = (players.len() / 20_000).max(1);
+            players
+                .into_iter()
+                .step_by(step)
+                .take(20_000)
+                .map(CharacterInfo::clone)
+                .collect()
+        };
+        println!(
+            "{} sampled players from {path} for update benchmark",
+            sample.len()
+        );
+
+        type UpdateScenario =
+            (&'static str, fn(&CharacterInfo) -> CharacterInfo);
+        let scenarios: [UpdateScenario; 4] = [
+            ("unchanged gear", CharacterInfo::clone),
+            ("metadata only", |character| {
+                let mut updated = character.clone();
+                updated.stats = Some(updated.stats.unwrap_or_default() + 1);
+                updated.fetch_date = Some(Utc::now().date_naive());
+                updated
+            }),
+            ("single item swap", |character| {
+                let mut updated = character.clone();
+                if let Some(item) = updated.equipment.first_mut() {
+                    item.color = item.color.wrapping_add(1);
+                }
+                updated
+            }),
+            ("full gear swap", |character| {
+                let mut updated = character.clone();
+                for item in &mut updated.equipment {
+                    item.color = item.color.wrapping_add(1);
+                }
+                updated
+            }),
+        ];
+
+        for (label, make_update) in scenarios {
+            let updates: Vec<CharacterInfo> =
+                sample.iter().map(make_update).collect();
+            let mut hof = base.clone();
+            let start = Instant::now();
+            for character in updates {
+                hof.insert(character);
+            }
+            let elapsed = start.elapsed();
+            println!(
+                "update {label}: {elapsed:?} ({:?}/update, {} updates)",
+                elapsed / sample.len() as u32,
+                sample.len()
+            );
+        }
     }
 }

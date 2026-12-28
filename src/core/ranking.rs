@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use foldhash::fast::RandomState;
@@ -7,10 +8,55 @@ use super::hof::{CharacterInfo, HofIndex, PlayerIndex};
 
 const DENSE_COUNTS_MAX_UID: u32 = 8_000_000;
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub struct AttackTarget {
     pub missing: usize,
     pub info: CharacterInfo,
+}
+
+fn compare_selection_best_first(
+    a_missing: usize,
+    a: &CharacterInfo,
+    b_missing: usize,
+    b: &CharacterInfo,
+) -> Ordering {
+    b_missing
+        .cmp(&a_missing)
+        .then_with(|| a.level.cmp(&b.level))
+        .then_with(|| b.name.cmp(&a.name))
+        .then_with(|| b.uid.cmp(&a.uid))
+}
+
+fn compare_display_best_first(
+    a_missing: usize,
+    a: &CharacterInfo,
+    b_missing: usize,
+    b: &CharacterInfo,
+) -> Ordering {
+    b_missing
+        .cmp(&a_missing)
+        .then_with(|| {
+            a.stats
+                .unwrap_or(u32::MAX)
+                .cmp(&b.stats.unwrap_or(u32::MAX))
+        })
+        .then_with(|| a.level.cmp(&b.level))
+        .then_with(|| b.name.cmp(&a.name))
+        .then_with(|| b.uid.cmp(&a.uid))
+}
+
+impl PartialOrd for AttackTarget {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for AttackTarget {
+    fn cmp(&self, other: &Self) -> Ordering {
+        compare_display_best_first(
+            self.missing, &self.info, other.missing, &other.info,
+        )
+    }
 }
 
 impl AttackTarget {
@@ -26,8 +72,8 @@ pub struct PlayerCounts {
 
 #[derive(Debug, Clone)]
 enum CountsInner {
-    Dense { values: Vec<u32>, touched: Vec<u32> },
-    Sparse(HashMap<u32, u32, RandomState>),
+    Dense { values: Vec<u16>, touched: Vec<u32> },
+    Sparse(HashMap<u32, u16, RandomState>),
 }
 
 impl PlayerCounts {
@@ -113,7 +159,7 @@ impl PlayerCounts {
         }
     }
 
-    pub fn get(&self, uid: &u32) -> Option<&u32> {
+    pub fn get(&self, uid: &u32) -> Option<&u16> {
         match &self.inner {
             CountsInner::Dense { values, .. } => {
                 values.get(*uid as usize).filter(|&&count| count > 0)
@@ -156,7 +202,7 @@ impl PlayerCounts {
         }
     }
 
-    fn iter(&self) -> Box<dyn Iterator<Item = (u32, u32)> + '_> {
+    fn iter(&self) -> Box<dyn Iterator<Item = (u32, u16)> + '_> {
         match &self.inner {
             CountsInner::Dense { values, touched } => {
                 Box::new(touched.iter().filter_map(move |&uid| {
@@ -247,8 +293,17 @@ pub fn find_best(
             break;
         }
     }
-    candidates.sort_by(|a, b| b.cmp(a));
-    candidates.truncate(max_out);
+    let select_cmp = |a: &(usize, &CharacterInfo),
+                      b: &(usize, &CharacterInfo)| {
+        compare_selection_best_first(a.0, a.1, b.0, b.1)
+    };
+    if candidates.len() > max_out {
+        candidates.select_nth_unstable_by(max_out, select_cmp);
+        candidates.truncate(max_out);
+    }
+    candidates.sort_unstable_by(|a, b| {
+        compare_display_best_first(a.0, a.1, b.0, b.1)
+    });
     candidates
         .into_iter()
         .map(|(missing, info)| AttackTarget {
@@ -388,6 +443,55 @@ mod tests {
         entries.sort_unstable();
         assert_eq!(entries, vec![(1, 2), (3, 1)]);
     }
+    #[test]
+    fn find_best_uses_canonical_ranking_order_and_top_k() {
+        let hof = hof_with(&[
+            character(1, "a", 100, 200, &[1, 2]),
+            character(2, "b", 100, 100, &[1, 2]),
+            character(3, "c", 90, 100, &[1, 2]),
+            character(4, "z", 90, 100, &[1, 2]),
+            character(5, "low", 100, 50, &[1, 2]),
+        ]);
+        let scrapbook = HashSet::new();
+        let blacklist = HashMap::default();
+        let counts =
+            calc_per_player_count(&hof, &scrapbook, 150, 600, &blacklist, 2);
+        let invalid = HashSet::new();
+
+        // Top-K selection ignores stats so membership stays stable while
+        // stats are refreshed: level 90, lexicographically larger name.
+        let best = find_best(&counts, &hof.player_info, 2, &invalid);
+        assert_eq!(best.len(), 2);
+        assert_eq!(best[0].info.name, "z");
+        assert_eq!(best[1].info.name, "c");
+
+        // Output is ordered for display with stats as a secondary key.
+        let all = find_best(&counts, &hof.player_info, 10, &invalid);
+        let names: Vec<&str> =
+            all.iter().map(|target| target.info.name.as_str()).collect();
+        assert_eq!(names, vec!["low", "z", "c", "b", "a"]);
+    }
+
+    #[test]
+    fn find_best_sorts_unknown_stats_after_known_stats() {
+        let mut hof = HofIndex::default();
+        hof.insert(character(1, "known", 100, 100, &[1]));
+        let mut unknown = character(2, "unknown", 100, 0, &[1]);
+        unknown.stats = None;
+        hof.insert(unknown);
+        let scrapbook = HashSet::new();
+        let blacklist = HashMap::default();
+        let counts =
+            calc_per_player_count(&hof, &scrapbook, 150, 600, &blacklist, 2);
+        let invalid = HashSet::new();
+        let best = find_best(&counts, &hof.player_info, 2, &invalid);
+        let names: Vec<&str> = best
+            .iter()
+            .map(|target| target.info.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["known", "unknown"]);
+    }
+
     #[test]
     fn find_best_single_result_keeps_lower_count_when_higher_is_invalid() {
         let hof = hof_with(&[
